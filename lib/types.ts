@@ -19,7 +19,25 @@ export interface Item {
 }
 export interface Supplier { id: string; name: string; gst: string; address: string; phone: string; email: string; whatsapp?: string; deleted?: boolean; }
 export interface Customer { id: string; name: string; gst: string; address: string; phone: string; email: string; deleted?: boolean; }
-export interface Job { id: string; code: string; name: string; customer: string; status: "Open" | "In Progress" | "Completed"; deleted?: boolean; firmId?: string; }
+export interface Job {
+  id: string; code: string; name: string; customer: string;
+  status: "Open" | "In Progress" | "Completed"; deleted?: boolean; firmId?: string;
+  /** Factory Board (production surveillance): job abhi kis stage par hai,
+   *  kab se wahi atka hai, kis machine/operator par hai, target vs done. */
+  stage?: string; stageSince?: string; machine?: string; operator?: string;
+  targetQty?: number; doneQty?: number;
+}
+
+/** Ek din ki floor entry — supervisor sirf 3 number daalta hai
+ *  (good / reject / downtime reason), baaki board khud banta hai.
+ *  Piece-rate hisaab sirf QC-pass (goodQty) par banta hai. */
+export interface FloorEntry {
+  id: string; date: string; jobId?: string; machine: string; operator: string;
+  stage?: string; targetQty: number; goodQty: number; rejectQty: number;
+  downtimeMins: number; downtimeReason?: string;
+  /** ₹ per QC-pass piece. Store Keeper ko server mask karke bhejta hai. */
+  pieceRate: number; advance?: number; createdBy?: string;
+}
 
 /** One of the group's companies (3 firms, Manager-editable in Company
  *  Settings). Documents snapshot the firm at creation so editing settings
@@ -100,6 +118,8 @@ export interface ProductionReceiptLine {
 export interface ProductionReceipt {
   id: string; number: string; date: string; assemblyJobId: string; itemId: string;
   qty: number; lines: ProductionReceiptLine[]; varianceNote?: string; createdBy?: string;
+  /** Yield board ke liye: kis machine/operator par bana. */
+  machine?: string; operator?: string;
   /** Manager-only override when no BOM exists — reason compulsory. */
   overrideReason?: string;
 }
@@ -125,12 +145,17 @@ export interface ChallanLine {
   itemId: string; qty: number; returnedQty: number; scrappedQty: number;
   /** Item received back if different (e.g. machined semi-finished item). */
   returnItemId?: string;
+  /** Job-worker ko kitna % loss allowed hai (plating/handling). Isse zyada
+   *  scrap/short ho to "Bahar Kitna Paisa Phansa" screen laal flag deti hai. */
+  allowedLossPct?: number;
 }
 export interface Challan extends FirmRef {
   id: string; number: string; date: string;
   kind: "Returnable" | "Non-Returnable";
   purpose: "Job Work" | "Repair" | "Demo" | "Return to Supplier" | "Other";
   partyName: string; partyType: "Job Worker" | "Supplier" | "Customer" | "Other";
+  /** Job-worker ka WhatsApp number — overdue reminder wa.me se ready milta hai. */
+  partyPhone?: string;
   expectedReturnDate: string; lines: ChallanLine[];
   status: "Open" | "Partially Returned" | "Closed"; createdBy?: string;
   rejectionId?: string; purchaseReturnId?: string;
@@ -156,6 +181,7 @@ export interface DB {
   boms: Bom[]; assemblyJobs: AssemblyJob[]; productionReceipts: ProductionReceipt[];
   finishedUnits: FinishedUnit[]; dispatches: Dispatch[]; salesReturns: SalesReturn[];
   challans: Challan[]; challanReturns: ChallanReturn[]; purchaseReturns: PurchaseReturn[];
+  floorEntries: FloorEntry[];
   firms: Firm[];
   counters: Record<string, number>;
 }

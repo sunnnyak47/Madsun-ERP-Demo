@@ -10,6 +10,7 @@ import { useFilterParam, scrollToId } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
 import FirmSelect from "@/components/FirmSelect";
 import { stampFirm } from "@/lib/firms";
+import { jobWorkerAgeing } from "@/lib/owner-control";
 
 export default function Challans() {
   const { db, act, role, saving } = useStore();
@@ -27,6 +28,7 @@ export default function Challans() {
   const [f, setF] = useState({
     kind: "Returnable", purpose: "Job Work", partyName: "", partyType: "Job Worker",
     expectedReturnDate: todayISO(), itemId: "", qty: "", returnItemId: "",
+    partyPhone: "", allowedLossPct: "1",
   });
   const createChallan = () => done(act((d) => {
     if (role === "purchase") return "Purchase role cannot create delivery challans.";
@@ -44,9 +46,11 @@ export default function Challans() {
       kind: f.kind as "Returnable" | "Non-Returnable",
       purpose: f.purpose as never, partyName: f.partyName.trim(),
       partyType: f.partyType as never,
+      partyPhone: f.partyPhone.trim() || undefined,
       expectedReturnDate: f.kind === "Returnable" ? f.expectedReturnDate : "",
       lines: [{ itemId: it.id, qty: +f.qty, returnedQty: 0, scrappedQty: 0,
-        returnItemId: f.returnItemId || undefined }],
+        returnItemId: f.returnItemId || undefined,
+        allowedLossPct: f.kind === "Returnable" ? (+f.allowedLossPct || 0) : undefined }],
       status: (f.kind === "Returnable" ? "Open" : "Closed") as "Open" | "Closed",
     };
     stampFirm(d, challan, firmId || undefined);
@@ -143,6 +147,15 @@ export default function Challans() {
       {overdue.length > 0 && <div className="alert alert-error">
         {overdue.length} returnable challan(s) OVERDUE: {overdue.map((c) => `${c.number} (${c.partyName}, expected ${fmtDate(c.expectedReturnDate)})`).join(" · ")}
       </div>}
+      {(() => { const bahar = jobWorkerAgeing(db); return bahar.rows.length > 0 && (
+        <div className="alert alert-info">
+          🏭 <strong>Bahar kitna paisa phansa:</strong>{" "}
+          {role !== "store_keeper"
+            ? <>{inr(Math.round(bahar.totalValue))} ka maal job-worker ke paas hai
+              {bahar.overdueCount > 0 && <> — {inr(Math.round(bahar.overdueValue))} overdue</>}</>
+            : <>{bahar.rows.length} challan bahar, {bahar.overdueCount} overdue</>}
+          {" "}<Link href="/control#bahar">Ageing + WhatsApp reminder dekho →</Link>
+        </div>); })()}
 
       <div className="grid grid-2">
         <section className="card">
@@ -163,6 +176,10 @@ export default function Challans() {
             {f.kind === "Returnable" && <>
               <Field label="Expected Return Date *"><input type="date" value={f.expectedReturnDate}
                 onChange={(e) => setF({ ...f, expectedReturnDate: e.target.value })} /></Field>
+              <Field label="Party WhatsApp Number (reminder ke liye)"><input value={f.partyPhone}
+                onChange={(e) => setF({ ...f, partyPhone: e.target.value })} placeholder="98XXXXXXXX" /></Field>
+              <Field label="Allowed Loss % (isse zyada scrap = laal flag)"><input type="number" inputMode="decimal" min="0" step="0.1" value={f.allowedLossPct}
+                onChange={(e) => setF({ ...f, allowedLossPct: e.target.value })} /></Field>
               <Field label="Item Received Back (if different — machined item)"><select value={f.returnItemId}
                 onChange={(e) => setF({ ...f, returnItemId: e.target.value })}>
                 <option value="">Same item comes back</option>

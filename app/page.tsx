@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useStore, stockOf, poPendingQty } from "@/lib/store";
 import { fmtDate, inr, todayISO } from "@/lib/types";
 import { Badge, StockCell, statusTone } from "@/components/ui";
+import { ControlTower, DailySummary } from "@/components/ControlTower";
 
 export default function Dashboard() {
   const { db, role } = useStore();
@@ -33,7 +34,10 @@ export default function Dashboard() {
           <p className="muted">Factory store, purchase, QC &amp; job-work control — DEMO data</p>
         </div>
       </div>
-      <p className="muted" style={{ margin: "0 0 10px" }}>Kisi bhi card par tap/click karo — wahi data khulega, wahi se kaam bhi ho jayega.</p>
+      <ControlTower db={db} showMoney={role !== "store_keeper"} />
+      <div className="mt"><DailySummary db={db} showMoney={role !== "store_keeper"} /></div>
+      <p className="muted mt" style={{ marginBottom: 10 }}>Kisi bhi card par tap/click karo — wahi data khulega, wahi se kaam bhi ho jayega.
+        Poora owner view: <Link href="/control">🎯 Owner Control →</Link></p>
       <div className="grid grid-4">
         <Link className="card stat-card" href="/items?filter=all" aria-label={`Total Items ${activeItems.length} — open item list`}>
           <div className="stat-label">Total Items</div><div className="stat-num">{activeItems.length}</div>

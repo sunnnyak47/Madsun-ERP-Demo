@@ -150,6 +150,8 @@ export function maskRates(db: DB): DB {
   const copy: DB = JSON.parse(JSON.stringify(db));
   for (const i of copy.items) i.rate = 0;
   for (const p of copy.pos) for (const l of p.lines) l.rate = 0;
+  // Piece-rate / advance bhi paisa hai — Store Keeper ko nahi dikhta.
+  for (const e of copy.floorEntries ?? []) { e.pieceRate = 0; e.advance = 0; }
   return copy;
 }
 
@@ -228,6 +230,11 @@ function restoreRates(prev: DB, next: DB) {
     // Store Keeper rates dekh nahi sakta, par approved PR se PO bana sakta
     // hai — naye PO par item master ka sahi rate server laga deta hai.
     else if (!poRate.has(p.id)) l.rate = rate.get(l.itemId) ?? l.rate;
+  }
+  const floorRate = new Map((prev.floorEntries ?? []).map((e) => [e.id, e]));
+  for (const e of next.floorEntries ?? []) {
+    const old = floorRate.get(e.id);
+    if (old) { e.pieceRate = old.pieceRate; e.advance = old.advance; }
   }
 }
 
@@ -525,7 +532,7 @@ export function emptyDB(): DB {
     gateEntries: [], grns: [], rejections: [], movements: [], ledger: [],
     boms: [], assemblyJobs: [], productionReceipts: [], finishedUnits: [],
     dispatches: [], salesReturns: [], challans: [], challanReturns: [],
-    purchaseReturns: [], firms: [], counters: {},
+    purchaseReturns: [], floorEntries: [], firms: [], counters: {},
   } as DB);
 }
 
@@ -818,7 +825,8 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     "items", "suppliers", "customers", "jobs", "prs", "pos",
     "gateEntries", "grns", "rejections", "movements", "ledger",
     "boms", "assemblyJobs", "productionReceipts", "finishedUnits",
-    "dispatches", "salesReturns", "challans", "challanReturns", "purchaseReturns", "firms",
+    "dispatches", "salesReturns", "challans", "challanReturns", "purchaseReturns",
+    "floorEntries", "firms",
   ];
   for (const key of arrays) {
     if (!Array.isArray(next[key])) return `Invalid data: ${key} is missing.`;
@@ -856,6 +864,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     ["delivery challan", prev.challans, next.challans],
     ["challan return", prev.challanReturns, next.challanReturns],
     ["purchase return", prev.purchaseReturns, next.purchaseReturns],
+    ["floor entry", prev.floorEntries, next.floorEntries],
   ];
   for (const [label, before, after] of collections) {
     const afterIds = new Set(after.map((x) => x.id));
@@ -1165,8 +1174,23 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         newIds(prev.dispatches, next.dispatches).length ||
         newIds(prev.challans, next.challans).length ||
         newIds(prev.challanReturns, next.challanReturns).length ||
-        newIds(prev.salesReturns, next.salesReturns).length)
+        newIds(prev.salesReturns, next.salesReturns).length ||
+        newIds(prev.floorEntries, next.floorEntries).length)
       return "Purchase role cannot create production, dispatch or challan documents. Store Keeper or Manager login is needed.";
+  }
+
+  // Floor entry (Factory Board) sanity: machine/operator compulsory,
+  // quantities kabhi negative nahi, downtime ho to reason compulsory.
+  for (const e of next.floorEntries) {
+    if (!e.machine?.trim() || !e.operator?.trim())
+      return "Floor entry mein machine aur operator ka naam compulsory hai.";
+    for (const v of [e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.pieceRate])
+      if (!Number.isFinite(v) || v < 0)
+        return `Floor entry (${e.machine} / ${e.operator}) mein galat number hai.`;
+    if (e.downtimeMins > 0 && !e.downtimeReason?.trim())
+      return `Machine ${e.machine} band rahi to downtime ka reason likhna compulsory hai.`;
+    if (e.jobId && !next.jobs.some((j) => j.id === e.jobId))
+      return "Floor entry ka job nahi mila.";
   }
 
   // BOM sanity.

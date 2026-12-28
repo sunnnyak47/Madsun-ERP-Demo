@@ -19,6 +19,7 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
     title: "Overview",
     links: [
       ["/", "Dashboard", "🏠"],
+      ["/control", "Owner Control", "🎯"],
       ["/alerts", "Alerts", "🔔"],
       ["/reports", "Reports", "📊"],
     ],

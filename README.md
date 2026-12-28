@@ -7,6 +7,44 @@ nahi hai; har page par DEMO banner dikhta hai.
 
 Price pitch ke liye: **pehli baar ₹9,999 (setup, data import, training, custom software, pehla saal hosting/support; EMI ₹834/month × 12), uske baad ₹4,999/year renewal (EMI ₹417/month × 12).**
 
+## Owner Control — demo ka dum (`/control`)
+
+Dashboard ki pehli screen aur sidebar ka **🎯 Owner Control** page. Research
+(28 Dec 2026) ke basis par chune gaye 7 feature, dummy data ke saath jeevant:
+
+1. **Aaj Kya Atka Hai** (Dashboard + `/control`) — pending approval, pending QC,
+   overdue job-worker challan, dispatch-bill pending, low stock, rate hike,
+   dead stock, atka job — har ek ₹ value + kitne din se atka + ek-tap action.
+   Saath mein **Daily Owner Summary** — ek button se WhatsApp-ready text
+   (copy + wa.me share, paid API nahi).
+2. **Bahar Kitna Paisa Phansa** (`/control#bahar`) — job-worker ageing: kis ke
+   paas kitna maal, kitne din se, ₹ value, expected return date, allowed loss
+   se zyada scrap par laal flag, wa.me reminder ready.
+3. **Yield / Leakage Variance Board** (`/control#yield`) — machine/job-wise
+   expected (BOM) vs actual consumption, scrap %, laal flag, "is mahine ₹X
+   extra gaya".
+4. **Rate Badha! Alert** (`/control#rate` + Purchase page) — supplier ka naya
+   rate purane se badha to flag (kitna %, saal ka asar ₹ mein); PO banate time
+   rate upar daalte hi warning.
+5. **Factory Board** (`/control#factory`) — kaunsa job kahan atka (stage + din),
+   machine-wise aaj ka target vs actual, operator-wise output, downtime reason,
+   piece-rate hisaab sirf QC-pass quantity par. Roz ki floor entry sirf
+   3 number: good, reject, downtime reason.
+6. **Soya Hua Paisa** (`/control#dead`) — dead stock 30/60/90+ din buckets
+   ₹ value ke saath; PR banate time warning agar item pehle se pada hai.
+7. **Stockout Shield** (`/control#stockout`) — days-cover ("sirf 1.2 din ka
+   stock bacha"), ek click auto PR draft, duplicate purchase check (open PO
+   hai to warning + PR block), supplier ko WhatsApp-ready PO message.
+
+Store Keeper ko rates/₹ values nahi dikhte (server mask karke bhejta hai,
+piece-rate bhi) — ₹ sirf Manager/Purchase screens par dikhta hai.
+Rate-hike aur dead-stock ke alert bhi bante hain (Alerts page se on/off).
+
+**3-minute demo flow:** Dashboard tower (30 sec) → Rate Badha live PO warning
+(30 sec) → Bahar phansa paisa + wa.me reminder (30 sec) → Yield board laal
+machine (30 sec) → Factory Board atka job + band machine (30 sec) →
+Soya hua paisa + Stockout Shield + price (30 sec).
+
 ## Niche presets — demo kaise badlein
 
 Ek hi demo hai, teen niche presets hain (`lib/niche-presets.ts`):

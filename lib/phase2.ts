@@ -15,7 +15,7 @@ export function normalizeDB(db: DB): DB {
   ["items", "suppliers", "customers", "jobs", "prs", "pos", "gateEntries",
    "grns", "rejections", "movements", "ledger", "boms", "assemblyJobs",
    "productionReceipts", "finishedUnits", "dispatches", "salesReturns",
-   "challans", "challanReturns", "purchaseReturns", "firms"].forEach(arr);
+   "challans", "challanReturns", "purchaseReturns", "floorEntries", "firms"].forEach(arr);
   if (!d.counters || typeof d.counters !== "object") d.counters = {};
   for (const item of db.items) {
     if (typeof item.avgDailyUse !== "number") item.avgDailyUse = 0;

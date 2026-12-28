@@ -67,6 +67,10 @@ export default function Reports() {
     <>
       <h1>Reports</h1>
       <p className="sub">Store, production, dispatch and accounts-proof reports. CSV opens directly in Excel.</p>
+      <div className="alert alert-info">
+        🎯 Owner wali reports — Aaj Kya Atka Hai, Bahar Phansa Paisa, Rate Badha, Soya Hua Paisa,
+        Stockout Shield — <a href="/control">Owner Control page</a> par ek saath milti hain.
+      </div>
 
       <section className="card">
         <div className="flex" style={{ justifyContent: "space-between" }}>

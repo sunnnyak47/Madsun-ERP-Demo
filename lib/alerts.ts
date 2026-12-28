@@ -4,7 +4,8 @@ import { getPool } from "./db";
 import { appEnv, emailSuppressed } from "./env";
 import { loadState, writeAudit } from "./server-state";
 import type { AuthUser, DB, Role } from "./types";
-import { COMPANY, ROLE_LABEL } from "./types";
+import { COMPANY, ROLE_LABEL, inr } from "./types";
+import { rateHikes, deadStock } from "./owner-control";
 
 /**
  * Phase 5 alert engine.
@@ -20,7 +21,8 @@ import { COMPANY, ROLE_LABEL } from "./types";
 
 export type AlertType =
   | "low_stock" | "pr_approval" | "po_overdue"
-  | "challan" | "accounts_followup" | "daily_digest";
+  | "challan" | "accounts_followup" | "daily_digest"
+  | "rate_hike" | "dead_stock";
 
 export const ALERT_LABEL: Record<AlertType, string> = {
   low_stock: "Low stock / out of stock",
@@ -29,6 +31,8 @@ export const ALERT_LABEL: Record<AlertType, string> = {
   challan: "Returnable challan due / overdue",
   accounts_followup: "Accounts follow-up (GRN bill / dispatch invoice)",
   daily_digest: "Daily morning digest (8:00 AM IST)",
+  rate_hike: "Supplier rate badha (Manager + Purchase)",
+  dead_stock: "Soya hua paisa — dead stock 90+ din (Manager)",
 };
 
 export interface AlertSettings {
@@ -39,6 +43,7 @@ export const DEFAULT_SETTINGS: AlertSettings = {
   enabled: {
     low_stock: true, pr_approval: true, po_overdue: true,
     challan: true, accounts_followup: true, daily_digest: true,
+    rate_hike: true, dead_stock: true,
   },
   recipients: { manager: [], purchase: [], store_keeper: [] },
 };
@@ -333,6 +338,33 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
       link: "/dispatch", roles: ["purchase", "manager"],
     });
   }
+
+  // Rate Badha! → Manager + Purchase (hafte mein ek baar per item)
+  for (const h of rateHikes(db, today)) {
+    events.push({
+      type: "rate_hike",
+      dedupeKey: `rate_hike:${h.itemId}:${h.newDate}`,
+      title: `Rate badha: ${h.itemName} +${h.hikePct}%`,
+      body: `${h.itemName} (${h.supplierName}): purana rate ${inr(h.prevRate)}/${h.unit} (${h.prevDate}), naya ${inr(h.newRate)}/${h.unit} (${h.newDate}). Saal ka asar ~${inr(h.annualImpact)} (estimate). Supplier se baat karein.`,
+      link: "/control#rate", roles: ["manager", "purchase"],
+    });
+  }
+
+  // Soya Hua Paisa 90+ din → Manager (hafte mein ek baar summary)
+  const dead = deadStock(db, today);
+  if (dead.value90 > 0) {
+    const weekKey = today.slice(0, 4) + "-W" + Math.ceil(
+      (daysBetween(today.slice(0, 4) + "-01-01", today) + 1) / 7);
+    events.push({
+      type: "dead_stock",
+      dedupeKey: `dead_stock:${weekKey}`,
+      title: `Soya hua paisa: ${inr(Math.round(dead.value90))} ka stock 90+ din se pada hai`,
+      body: dead.rows.filter((r) => r.bucket === "90+")
+        .map((r) => `${r.item.name}: ${r.stock} ${r.item.unit} (${inr(Math.round(r.value))}, ${r.idleDays} din)`)
+        .join("; ") + ". Bechne / use karne ka plan banayein.",
+      link: "/control#dead", roles: ["manager"],
+    });
+  }
   return events;
 }
 
@@ -348,6 +380,8 @@ export function digestLines(db: DB, today = istDate()): string[] {
     `PO delivery overdue: ${count("po_overdue")}`,
     `Returnable challan due/overdue: ${count("challan")}`,
     `Accounts follow-up (bill/invoice baki): ${count("accounts_followup")}`,
+    `Rate badha (pichle 60 din): ${count("rate_hike")} item`,
+    `Soya hua paisa (90+ din dead stock): ${inr(Math.round(deadStock(db, today).value90))}`,
     `Kal (${yesterday}): GRN ${db.grns.filter((g) => g.date === yesterday).length}, issue/return/scrap entries ${yMovements.length}, dispatch ${db.dispatches.filter((d) => d.date === yesterday).length}`,
   ];
   return lines;

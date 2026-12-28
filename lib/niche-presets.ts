@@ -37,6 +37,10 @@ export interface NichePreset {
   jobs: [string, string][]; // [job name, customer index as string]
   jobWorkers: [string, string][]; // [party, kaam]
   rejectFault: string;
+  /** Factory Board ke liye: machine, operator aur production stage ke naam. */
+  machines: string[]; operators: string[]; stages: string[];
+  /** Piece-rate ka base ₹/piece (demo) — operator hisaab isi se banta hai. */
+  pieceRateBase: number;
 }
 
 const R = "Raw Material" as Category, B = "Bought-Out" as Category,
@@ -130,6 +134,10 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
       ["Precision Grinding Works (Demo)", "Cylindrical grinding"],
       ["Blackodising Unit (Demo)", "Black oxide coating"],
     ],
+    machines: ["CNC Turning-1", "CNC Turning-2", "Milling M-3", "Drilling D-2", "Grinding G-1", "Assembly Line"],
+    operators: ["Ramesh Kumar", "Suresh Pal", "Vikram Singh", "Anil Kumar", "Deepak Raj", "Mohan Lal"],
+    stages: ["Cutting", "Turning", "Milling", "Drilling", "Heat Treatment (Bahar)", "Grinding", "Assembly", "Final QC", "Packing"],
+    pieceRateBase: 2.5,
   },
   "cycle-parts": {
     id: "cycle-parts", label: "Cycle Parts",
@@ -216,6 +224,10 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
       ["Powder Coating Co. (Demo)", "Powder coating"],
       ["Polishing Works (Demo)", "Buffing / polishing"],
     ],
+    machines: ["Rim Rolling R-1", "Spoke Threading S-2", "Frame Welding W-1", "Tube Bending B-1", "Press P-3", "Paint Shop"],
+    operators: ["Gurpreet Singh", "Balwinder Singh", "Harjeet Singh", "Raj Kumar", "Sunil Kumar", "Pawan Kumar"],
+    stages: ["Rolling", "Welding", "Bending", "Chrome Plating (Bahar)", "Painting", "Assembly", "Final QC", "Packing"],
+    pieceRateBase: 3.5,
   },
   "fasteners": {
     id: "fasteners", label: "Fasteners",
@@ -302,5 +314,9 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
       ["Hot Dip Galvanising (Demo)", "Galvanising"],
       ["Blackodising Unit (Demo)", "Black oxide coating"],
     ],
+    machines: ["Heading H-1", "Heading H-2", "Thread Rolling T-1", "Nut Tapping N-1", "Washer Press P-2", "Sorting & Packing"],
+    operators: ["Jaswinder Singh", "Kuldeep Singh", "Manpreet Singh", "Ravi Kumar", "Amit Kumar", "Naresh Kumar"],
+    stages: ["Wire Drawing", "Heading", "Thread Rolling", "Tapping", "Heat Treatment (Bahar)", "Zinc Plating (Bahar)", "Sorting / QC", "Packing"],
+    pieceRateBase: 1.8,
   },
 };

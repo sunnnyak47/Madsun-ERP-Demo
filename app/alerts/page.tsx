@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import { ROLE_LABEL, type Role } from "@/lib/types";
 
-type AlertType = "low_stock" | "pr_approval" | "po_overdue" | "challan" | "accounts_followup" | "daily_digest";
+type AlertType = "low_stock" | "pr_approval" | "po_overdue" | "challan" | "accounts_followup" | "daily_digest" | "rate_hike" | "dead_stock";
 const LABELS: Record<AlertType, string> = {
   low_stock: "Low stock / out of stock (Manager + Purchase)",
   pr_approval: "PR approval pending (Manager)",
@@ -12,6 +12,8 @@ const LABELS: Record<AlertType, string> = {
   challan: "Returnable challan due / overdue (Store Keeper + Manager)",
   accounts_followup: "Accounts follow-up — GRN bill / dispatch invoice (Purchase + Manager)",
   daily_digest: "Daily morning digest 8:00 AM IST (sab roles)",
+  rate_hike: "Supplier rate badha (Manager + Purchase)",
+  dead_stock: "Soya hua paisa — dead stock 90+ din (Manager)",
 };
 interface Settings { enabled: Record<AlertType, boolean>; recipients: Record<Role, string[]>; }
 interface Notif { id: string; type: string; title: string; body: string; link: string; createdAt: string; read: boolean; }

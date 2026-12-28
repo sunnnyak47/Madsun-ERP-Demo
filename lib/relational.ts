@@ -25,6 +25,7 @@ export const RELATIONAL_TABLES = [
   "boss_boms", "boss_assembly_jobs", "boss_production_receipts",
   "boss_dispatches", "boss_finished_serials", "boss_sales_returns",
   "boss_challans", "boss_challan_returns", "boss_purchase_returns",
+  "boss_floor_entries",
 ] as const;
 
 let relationalSchemaReady: Promise<void> | null = null;
@@ -303,6 +304,30 @@ async function ensureRelationalSchemaOnce(client: Q) {
   ALTER TABLE boss_grns ADD COLUMN IF NOT EXISTS qc_remarks TEXT;
   ALTER TABLE boss_firms ADD COLUMN IF NOT EXISTS billing_address TEXT NOT NULL DEFAULT '';
   ALTER TABLE boss_firms ADD COLUMN IF NOT EXISTS delivery_address TEXT NOT NULL DEFAULT '';
+  -- Owner Control (28 Dec 2026): Factory Board floor entries, job stage,
+  -- job-worker allowed loss + WhatsApp number, yield machine/operator.
+  CREATE TABLE IF NOT EXISTS boss_floor_entries (
+    id TEXT PRIMARY KEY, date TEXT NOT NULL,
+    job_id TEXT REFERENCES boss_jobs(id),
+    machine TEXT NOT NULL, operator TEXT NOT NULL, stage TEXT,
+    target_qty NUMERIC NOT NULL DEFAULT 0 CHECK (target_qty >= 0),
+    good_qty NUMERIC NOT NULL DEFAULT 0 CHECK (good_qty >= 0),
+    reject_qty NUMERIC NOT NULL DEFAULT 0 CHECK (reject_qty >= 0),
+    downtime_mins NUMERIC NOT NULL DEFAULT 0 CHECK (downtime_mins >= 0),
+    downtime_reason TEXT,
+    piece_rate NUMERIC NOT NULL DEFAULT 0 CHECK (piece_rate >= 0),
+    advance NUMERIC NOT NULL DEFAULT 0 CHECK (advance >= 0),
+    created_by TEXT);
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS stage TEXT;
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS stage_since TEXT;
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS machine TEXT;
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS operator TEXT;
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS target_qty NUMERIC;
+  ALTER TABLE boss_jobs ADD COLUMN IF NOT EXISTS done_qty NUMERIC;
+  ALTER TABLE boss_challans ADD COLUMN IF NOT EXISTS party_phone TEXT;
+  ALTER TABLE boss_challan_lines ADD COLUMN IF NOT EXISTS allowed_loss_pct NUMERIC;
+  ALTER TABLE boss_production_receipts ADD COLUMN IF NOT EXISTS machine TEXT;
+  ALTER TABLE boss_production_receipts ADD COLUMN IF NOT EXISTS operator TEXT;
   `);
 }
 
@@ -332,6 +357,7 @@ export function stateCounts(db: DB): Record<string, number> {
     sales_returns: db.salesReturns.length, challans: db.challans.length,
     challan_returns: db.challanReturns.length,
     purchase_returns: db.purchaseReturns.length,
+    floor_entries: (db.floorEntries ?? []).length,
   };
 }
 
@@ -395,8 +421,8 @@ export async function syncRelational(
       boss_finished_serials, boss_challans, boss_dispatches,
       boss_production_receipts, boss_assembly_jobs, boss_boms,
       boss_rejection_notes, boss_grns, boss_gate_entries, boss_purchase_orders,
-      boss_purchase_requisitions, boss_jobs, boss_customers, boss_suppliers,
-      boss_items, boss_firms, boss_document_sequences
+      boss_floor_entries, boss_purchase_requisitions, boss_jobs, boss_customers,
+      boss_suppliers, boss_items, boss_firms, boss_document_sequences
       RESTART IDENTITY CASCADE`);
   }
 
@@ -420,9 +446,9 @@ export async function syncRelational(
      ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,gst=EXCLUDED.gst,address=EXCLUDED.address,phone=EXCLUDED.phone,email=EXCLUDED.email,deleted=EXCLUDED.deleted`,
     ch("customers", db.customers).map((x) => [x.id, x.name, x.gst, x.address, x.phone, x.email, !!x.deleted]));
   await upsert(client,
-    `INSERT INTO boss_jobs (id,code,name,customer,status,deleted,firm_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code,name=EXCLUDED.name,customer=EXCLUDED.customer,status=EXCLUDED.status,deleted=EXCLUDED.deleted,firm_id=EXCLUDED.firm_id`,
-    ch("jobs", db.jobs).map((j) => [j.id, j.code, j.name, j.customer, j.status, !!j.deleted, j.firmId ?? null]));
+    `INSERT INTO boss_jobs (id,code,name,customer,status,deleted,firm_id,stage,stage_since,machine,operator,target_qty,done_qty) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code,name=EXCLUDED.name,customer=EXCLUDED.customer,status=EXCLUDED.status,deleted=EXCLUDED.deleted,firm_id=EXCLUDED.firm_id,stage=EXCLUDED.stage,stage_since=EXCLUDED.stage_since,machine=EXCLUDED.machine,operator=EXCLUDED.operator,target_qty=EXCLUDED.target_qty,done_qty=EXCLUDED.done_qty`,
+    ch("jobs", db.jobs).map((j) => [j.id, j.code, j.name, j.customer, j.status, !!j.deleted, j.firmId ?? null, j.stage ?? null, j.stageSince ?? null, j.machine ?? null, j.operator ?? null, j.targetQty ?? null, j.doneQty ?? null]));
   await upsert(client,
     `INSERT INTO boss_purchase_requisitions (id,number,date,item_id,qty,requested_by,reason,status,auto,created_by,decided_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -466,9 +492,9 @@ export async function syncRelational(
      ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status`,
     ch("assemblyJobs", db.assemblyJobs).map((a) => [a.id, a.number, a.date, a.itemId, a.qty, a.status, a.createdBy ?? null, a.firmId ?? null, a.firmSnapshot ? JSON.stringify(a.firmSnapshot) : null]));
   await upsert(client,
-    `INSERT INTO boss_production_receipts (id,number,date,assembly_job_id,item_id,qty,variance_note,created_by,override_reason)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
-    ch("productionReceipts", db.productionReceipts).map((r) => [r.id, r.number, r.date, r.assemblyJobId, r.itemId, r.qty, r.varianceNote ?? null, r.createdBy ?? null, r.overrideReason ?? null]));
+    `INSERT INTO boss_production_receipts (id,number,date,assembly_job_id,item_id,qty,variance_note,created_by,override_reason,machine,operator)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+    ch("productionReceipts", db.productionReceipts).map((r) => [r.id, r.number, r.date, r.assemblyJobId, r.itemId, r.qty, r.varianceNote ?? null, r.createdBy ?? null, r.overrideReason ?? null, r.machine ?? null, r.operator ?? null]));
   await upsert(client,
     `INSERT INTO boss_dispatches (id,number,date,customer_id,order_number,transporter,lr_number,vehicle,invoiced,invoice_number,invoiced_date,created_by,firm_id,firm_snapshot)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
@@ -484,10 +510,10 @@ export async function syncRelational(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status`,
     ch("salesReturns", db.salesReturns).map((r) => [r.id, r.number, r.date, r.customerId, r.itemId, r.qty, r.serial ?? null, r.reason, r.status, r.createdBy ?? null, r.dispatchId ?? null, r.firmId ?? null, r.firmSnapshot ? JSON.stringify(r.firmSnapshot) : null]));
   await upsert(client,
-    `INSERT INTO boss_challans (id,number,date,kind,purpose,party_name,party_type,expected_return_date,status,created_by,rejection_id,purchase_return_id,machining_bill_number,machining_bill_amount,machining_bill_date,machining_bill_received,firm_id,firm_snapshot)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
-     ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,machining_bill_number=EXCLUDED.machining_bill_number,machining_bill_amount=EXCLUDED.machining_bill_amount,machining_bill_date=EXCLUDED.machining_bill_date,machining_bill_received=EXCLUDED.machining_bill_received`,
-    ch("challans", db.challans).map((c) => [c.id, c.number, c.date, c.kind, c.purpose, c.partyName, c.partyType, c.expectedReturnDate, c.status, c.createdBy ?? null, c.rejectionId ?? null, c.purchaseReturnId ?? null, c.machiningBillNumber ?? null, c.machiningBillAmount ?? null, c.machiningBillDate ?? null, !!c.machiningBillReceived, c.firmId ?? null, c.firmSnapshot ? JSON.stringify(c.firmSnapshot) : null]));
+    `INSERT INTO boss_challans (id,number,date,kind,purpose,party_name,party_type,expected_return_date,status,created_by,rejection_id,purchase_return_id,machining_bill_number,machining_bill_amount,machining_bill_date,machining_bill_received,firm_id,firm_snapshot,party_phone)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19)
+     ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,machining_bill_number=EXCLUDED.machining_bill_number,machining_bill_amount=EXCLUDED.machining_bill_amount,machining_bill_date=EXCLUDED.machining_bill_date,machining_bill_received=EXCLUDED.machining_bill_received,party_phone=EXCLUDED.party_phone`,
+    ch("challans", db.challans).map((c) => [c.id, c.number, c.date, c.kind, c.purpose, c.partyName, c.partyType, c.expectedReturnDate, c.status, c.createdBy ?? null, c.rejectionId ?? null, c.purchaseReturnId ?? null, c.machiningBillNumber ?? null, c.machiningBillAmount ?? null, c.machiningBillDate ?? null, !!c.machiningBillReceived, c.firmId ?? null, c.firmSnapshot ? JSON.stringify(c.firmSnapshot) : null, c.partyPhone ?? null]));
   await upsert(client,
     `INSERT INTO boss_challan_returns (id,number,date,challan_id,note,created_by) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
     ch("challanReturns", db.challanReturns).map((r) => [r.id, r.number, r.date, r.challanId, r.note ?? null, r.createdBy ?? null]));
@@ -496,6 +522,12 @@ export async function syncRelational(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
      ON CONFLICT (id) DO UPDATE SET challan_id=EXCLUDED.challan_id,debit_note_number=EXCLUDED.debit_note_number,debit_note_date=EXCLUDED.debit_note_date,debit_note_amount=EXCLUDED.debit_note_amount`,
     ch("purchaseReturns", db.purchaseReturns).map((r) => [r.id, r.number, r.date, r.grnId, r.supplierId, r.reason, r.createdBy ?? null, r.challanId ?? null, r.debitNoteNumber ?? null, r.debitNoteDate ?? null, r.debitNoteAmount ?? null, r.firmId ?? null, r.firmSnapshot ? JSON.stringify(r.firmSnapshot) : null]));
+
+  await upsert(client,
+    `INSERT INTO boss_floor_entries (id,date,job_id,machine,operator,stage,target_qty,good_qty,reject_qty,downtime_mins,downtime_reason,piece_rate,advance,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     ON CONFLICT (id) DO UPDATE SET date=EXCLUDED.date,job_id=EXCLUDED.job_id,machine=EXCLUDED.machine,operator=EXCLUDED.operator,stage=EXCLUDED.stage,target_qty=EXCLUDED.target_qty,good_qty=EXCLUDED.good_qty,reject_qty=EXCLUDED.reject_qty,downtime_mins=EXCLUDED.downtime_mins,downtime_reason=EXCLUDED.downtime_reason,piece_rate=EXCLUDED.piece_rate,advance=EXCLUDED.advance`,
+    ch("floorEntries", db.floorEntries ?? []).map((e) => [e.id, e.date, e.jobId ?? null, e.machine, e.operator, e.stage ?? null, e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.downtimeReason ?? null, e.pieceRate, e.advance ?? 0, e.createdBy ?? null]));
 
   // Lines: replace per parent (received/returned quantities legitimately change).
   const lines = async (table: string, parentCol: string, parentId: string, sql: string, rows: unknown[][]) => {
@@ -524,8 +556,8 @@ export async function syncRelational(
     `INSERT INTO boss_dispatch_lines (dispatch_id,item_id,qty,serials) VALUES ($1,$2,$3,$4::jsonb)`,
     d.lines.map((l) => [d.id, l.itemId, l.qty, JSON.stringify(l.serials)]));
   for (const c of ch("challans", db.challans)) await lines("boss_challan_lines", "challan_id", c.id,
-    `INSERT INTO boss_challan_lines (challan_id,item_id,qty,returned_qty,scrapped_qty,return_item_id) VALUES ($1,$2,$3,$4,$5,$6)`,
-    c.lines.map((l) => [c.id, l.itemId, l.qty, l.returnedQty, l.scrappedQty, l.returnItemId ?? null]));
+    `INSERT INTO boss_challan_lines (challan_id,item_id,qty,returned_qty,scrapped_qty,return_item_id,allowed_loss_pct) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    c.lines.map((l) => [c.id, l.itemId, l.qty, l.returnedQty, l.scrappedQty, l.returnItemId ?? null, l.allowedLossPct ?? null]));
   for (const r of ch("challanReturns", db.challanReturns)) await lines("boss_challan_return_lines", "return_id", r.id,
     `INSERT INTO boss_challan_return_lines (return_id,item_id,accepted_qty,scrapped_qty,return_item_id) VALUES ($1,$2,$3,$4,$5)`,
     r.lines.map((l) => [r.id, l.itemId, l.acceptedQty, l.scrappedQty, l.returnItemId ?? null]));
@@ -541,6 +573,7 @@ export async function syncRelational(
     if (ids.length === 0) { await client.query(`DELETE FROM ${table}`); return; }
     await client.query(`DELETE FROM ${table} WHERE id <> ALL($1::text[])`, [ids]);
   };
+  await prune("boss_floor_entries", "floorEntries", (db.floorEntries ?? []).map((x) => x.id));
   await prune("boss_purchase_returns", "purchaseReturns", db.purchaseReturns.map((x) => x.id));
   await prune("boss_challan_returns", "challanReturns", db.challanReturns.map((x) => x.id));
   await prune("boss_sales_returns", "salesReturns", db.salesReturns.map((x) => x.id));
@@ -609,6 +642,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     purchaseReturnLines,
     sequences,
     firms,
+    floorEntries,
   ] = await Promise.all([
     q("SELECT * FROM boss_items ORDER BY code"),
     q("SELECT * FROM boss_suppliers ORDER BY name"),
@@ -642,6 +676,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     q("SELECT * FROM boss_purchase_return_lines"),
     q("SELECT * FROM boss_document_sequences"),
     q("SELECT * FROM boss_firms ORDER BY is_default DESC, name").catch(() => []),
+    q("SELECT * FROM boss_floor_entries ORDER BY date DESC").catch(() => []),
   ]);
   const by = <T,>(rows: Record<string, unknown>[], key: string, map: (r: Record<string, unknown>) => T) => {
     const m = new Map<string, T[]>();
@@ -655,7 +690,7 @@ export async function loadRelational(client: Q): Promise<DB> {
   const bomL = by(bomLines, "bom_id", (r) => ({ itemId: s(r.item_id), qtyPerUnit: n(r.qty_per_unit) }));
   const recL = by(receiptLines, "receipt_id", (r) => ({ itemId: s(r.item_id), qtyUsed: n(r.qty_used), bomQty: n(r.bom_qty), issuedQty: n(r.issued_qty) }));
   const dspL = by(dispatchLines, "dispatch_id", (r) => ({ itemId: s(r.item_id), qty: n(r.qty), serials: (r.serials as string[]) ?? [] }));
-  const chL = by(challanLines, "challan_id", (r) => ({ itemId: s(r.item_id), qty: n(r.qty), returnedQty: n(r.returned_qty), scrappedQty: n(r.scrapped_qty), returnItemId: opt(r.return_item_id) }));
+  const chL = by(challanLines, "challan_id", (r) => ({ itemId: s(r.item_id), qty: n(r.qty), returnedQty: n(r.returned_qty), scrappedQty: n(r.scrapped_qty), returnItemId: opt(r.return_item_id), allowedLossPct: r.allowed_loss_pct == null ? undefined : n(r.allowed_loss_pct) }));
   const chrL = by(challanReturnLines, "return_id", (r) => ({ itemId: s(r.item_id), acceptedQty: n(r.accepted_qty), scrappedQty: n(r.scrapped_qty), returnItemId: opt(r.return_item_id) }));
   const prrL = by(purchaseReturnLines, "return_id", (r) => ({ itemId: s(r.item_id), qty: n(r.qty) }));
 
@@ -663,7 +698,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     items: items.map((r) => ({ id: s(r.id), code: s(r.code), name: s(r.name), category: s(r.category) as DB["items"][0]["category"], unit: s(r.unit), rate: n(r.rate), reorderLevel: n(r.reorder_level), reorderQty: n(r.reorder_qty), moq: n(r.moq), binLocation: s(r.bin_location), storeNumber: s(r.store_number), deliveryDays: n(r.delivery_days), safetyStock: n(r.safety_stock), avgDailyUse: n(r.avg_daily_use), issueType: s(r.issue_type) as DB["items"][0]["issueType"], deleted: r.deleted === true })),
     suppliers: suppliers.map((r) => ({ id: s(r.id), name: s(r.name), gst: s(r.gst), address: s(r.address), phone: s(r.phone), email: s(r.email), whatsapp: s(r.whatsapp), deleted: r.deleted === true })),
     customers: customers.map((r) => ({ id: s(r.id), name: s(r.name), gst: s(r.gst), address: s(r.address), phone: s(r.phone), email: s(r.email), deleted: r.deleted === true })),
-    jobs: jobs.map((r) => ({ id: s(r.id), code: s(r.code), name: s(r.name), customer: s(r.customer), status: s(r.status) as DB["jobs"][0]["status"], deleted: r.deleted === true, firmId: opt(r.firm_id) })),
+    jobs: jobs.map((r) => ({ id: s(r.id), code: s(r.code), name: s(r.name), customer: s(r.customer), status: s(r.status) as DB["jobs"][0]["status"], deleted: r.deleted === true, firmId: opt(r.firm_id), stage: opt(r.stage), stageSince: opt(r.stage_since), machine: opt(r.machine), operator: opt(r.operator), targetQty: r.target_qty == null ? undefined : n(r.target_qty), doneQty: r.done_qty == null ? undefined : n(r.done_qty) })),
     prs: prs.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), itemId: s(r.item_id), qty: n(r.qty), requestedBy: s(r.requested_by), reason: s(r.reason), status: s(r.status) as DB["prs"][0]["status"], auto: r.auto === true, createdBy: opt(r.created_by), decidedBy: opt(r.decided_by) })),
     pos: pos.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), supplierId: s(r.supplier_id), prId: opt(r.pr_id), expectedDate: s(r.expected_date), status: s(r.status) as DB["pos"][0]["status"], approvedBy: s(r.approved_by), createdBy: opt(r.created_by), directReason: opt(r.direct_reason), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["pos"][0]["firmSnapshot"]) ?? undefined, lines: poL.get(s(r.id)) ?? [] })),
     gateEntries: gates.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), supplierInvoice: s(r.supplier_invoice), vehicle: s(r.vehicle), status: s(r.status) as DB["gateEntries"][0]["status"], createdBy: opt(r.created_by), kind: (s(r.kind) || "Normal") as DB["gateEntries"][0]["kind"], replacementForRejectionId: opt(r.replacement_for_rejection_id), replacementForPurchaseReturnId: opt(r.replacement_for_purchase_return_id), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["gateEntries"][0]["firmSnapshot"]) ?? undefined, invoiceDate: opt(r.invoice_date), transporter: opt(r.transporter), qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: gateL.get(s(r.id)) ?? [] })),
@@ -673,14 +708,15 @@ export async function loadRelational(client: Q): Promise<DB> {
     ledger: ledger.map((r) => ({ id: s(r.id), date: s(r.date), itemId: s(r.item_id), docNumber: s(r.doc_number), type: s(r.type), qtyIn: n(r.qty_in), qtyOut: n(r.qty_out), note: s(r.note), createdBy: opt(r.created_by) })),
     boms: boms.map((r) => ({ id: s(r.id), itemId: s(r.item_id), note: opt(r.note), createdBy: opt(r.created_by), lines: bomL.get(s(r.id)) ?? [] })),
     assemblyJobs: assemblyJobs.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), itemId: s(r.item_id), qty: n(r.qty), status: s(r.status) as DB["assemblyJobs"][0]["status"], createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["assemblyJobs"][0]["firmSnapshot"]) ?? undefined })),
-    productionReceipts: receipts.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), assemblyJobId: s(r.assembly_job_id), itemId: s(r.item_id), qty: n(r.qty), varianceNote: opt(r.variance_note), createdBy: opt(r.created_by), overrideReason: opt(r.override_reason), lines: recL.get(s(r.id)) ?? [] })),
+    productionReceipts: receipts.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), assemblyJobId: s(r.assembly_job_id), itemId: s(r.item_id), qty: n(r.qty), varianceNote: opt(r.variance_note), createdBy: opt(r.created_by), overrideReason: opt(r.override_reason), machine: opt(r.machine), operator: opt(r.operator), lines: recL.get(s(r.id)) ?? [] })),
     finishedUnits: finished.map((r) => ({ id: s(r.id), itemId: s(r.item_id), serial: s(r.serial), testReport: s(r.test_report), testDate: s(r.test_date), warrantyStart: s(r.warranty_start), status: s(r.status) as DB["finishedUnits"][0]["status"], customerId: opt(r.customer_id), dispatchId: opt(r.dispatch_id), dispatchDate: opt(r.dispatch_date), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["finishedUnits"][0]["firmSnapshot"]) ?? undefined })),
     dispatches: dispatches.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), customerId: s(r.customer_id), orderNumber: s(r.order_number), transporter: s(r.transporter), lrNumber: s(r.lr_number), vehicle: s(r.vehicle), invoiced: r.invoiced === true, invoiceNumber: opt(r.invoice_number), invoicedDate: opt(r.invoiced_date), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["dispatches"][0]["firmSnapshot"]) ?? undefined, lines: dspL.get(s(r.id)) ?? [] })),
     salesReturns: salesReturns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), customerId: s(r.customer_id), itemId: s(r.item_id), qty: n(r.qty), serial: opt(r.serial), reason: s(r.reason), status: s(r.status) as DB["salesReturns"][0]["status"], createdBy: opt(r.created_by), dispatchId: opt(r.dispatch_id), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["salesReturns"][0]["firmSnapshot"]) ?? undefined })),
-    challans: challans.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), kind: s(r.kind) as DB["challans"][0]["kind"], purpose: s(r.purpose) as DB["challans"][0]["purpose"], partyName: s(r.party_name), partyType: s(r.party_type) as DB["challans"][0]["partyType"], expectedReturnDate: s(r.expected_return_date), status: s(r.status) as DB["challans"][0]["status"], createdBy: opt(r.created_by), rejectionId: opt(r.rejection_id), purchaseReturnId: opt(r.purchase_return_id), machiningBillNumber: opt(r.machining_bill_number), machiningBillAmount: r.machining_bill_amount == null ? undefined : n(r.machining_bill_amount), machiningBillDate: opt(r.machining_bill_date), machiningBillReceived: r.machining_bill_received === true, firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["challans"][0]["firmSnapshot"]) ?? undefined, lines: chL.get(s(r.id)) ?? [] })),
+    challans: challans.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), kind: s(r.kind) as DB["challans"][0]["kind"], purpose: s(r.purpose) as DB["challans"][0]["purpose"], partyName: s(r.party_name), partyType: s(r.party_type) as DB["challans"][0]["partyType"], partyPhone: opt(r.party_phone), expectedReturnDate: s(r.expected_return_date), status: s(r.status) as DB["challans"][0]["status"], createdBy: opt(r.created_by), rejectionId: opt(r.rejection_id), purchaseReturnId: opt(r.purchase_return_id), machiningBillNumber: opt(r.machining_bill_number), machiningBillAmount: r.machining_bill_amount == null ? undefined : n(r.machining_bill_amount), machiningBillDate: opt(r.machining_bill_date), machiningBillReceived: r.machining_bill_received === true, firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["challans"][0]["firmSnapshot"]) ?? undefined, lines: chL.get(s(r.id)) ?? [] })),
     challanReturns: challanReturns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), challanId: s(r.challan_id), note: opt(r.note), createdBy: opt(r.created_by), lines: chrL.get(s(r.id)) ?? [] })),
     purchaseReturns: purchaseReturns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), grnId: s(r.grn_id), supplierId: s(r.supplier_id), reason: s(r.reason), createdBy: opt(r.created_by), challanId: opt(r.challan_id), debitNoteNumber: opt(r.debit_note_number), debitNoteDate: opt(r.debit_note_date), debitNoteAmount: r.debit_note_amount == null ? undefined : n(r.debit_note_amount), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["purchaseReturns"][0]["firmSnapshot"]) ?? undefined, lines: prrL.get(s(r.id)) ?? [] })),
     firms: firms.map((r) => ({ id: s(r.id), name: s(r.name), address: s(r.billing_address) || s(r.address), billingAddress: s(r.billing_address) || s(r.address), deliveryAddress: s(r.delivery_address), gstin: s(r.gstin), state: s(r.state), stateCode: s(r.state_code), pan: s(r.pan), phone: s(r.phone), email: s(r.email), bankDetails: s(r.bank_details), terms: s(r.terms), isDefault: r.is_default === true, deleted: r.deleted === true })),
+    floorEntries: floorEntries.map((r) => ({ id: s(r.id), date: s(r.date), jobId: opt(r.job_id), machine: s(r.machine), operator: s(r.operator), stage: opt(r.stage), targetQty: n(r.target_qty), goodQty: n(r.good_qty), rejectQty: n(r.reject_qty), downtimeMins: n(r.downtime_mins), downtimeReason: opt(r.downtime_reason), pieceRate: n(r.piece_rate), advance: n(r.advance), createdBy: opt(r.created_by) })),
     counters: Object.fromEntries(sequences.map((r) => [s(r.prefix), n(r.last_value)])),
   } as DB);
 }

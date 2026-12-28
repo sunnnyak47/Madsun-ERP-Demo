@@ -124,6 +124,11 @@ export default function Production() {
         components are issued against it, and the production receipt adds sub-assemblies to stock.
         If component use differs from BOM, the system warns before saving.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
+      <div className="alert alert-info">
+        🔧 <strong>Factory Board + Yield/Leakage:</strong> kaunsa job kahan atka, machine target vs
+        actual, operator hisaab aur BOM se extra gaya material ₹ mein —{" "}
+        <a href="/control#factory">Owner Control par dekho →</a>
+      </div>
       {filter === "open-jobs" && <FilterBanner title="Assembly Jobs Open" count={shownJobs.length} onClear={() => setFilter("")} />}
 
       <div className="grid grid-2">

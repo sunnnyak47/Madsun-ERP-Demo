@@ -10,6 +10,7 @@ import { useFilterParam, scrollToId } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
 import FirmSelect from "@/components/FirmSelect";
 import { stampFirm } from "@/lib/firms";
+import { deadStockOf, openPoCover, lastPoRate } from "@/lib/owner-control";
 
 export default function Purchase() {
   const { db, act, role, user, saving } = useStore();
@@ -265,6 +266,26 @@ export default function Purchase() {
             <Field label="Quantity"><input type="number" inputMode="decimal" min="0" value={pr.qty} onChange={(e) => setPr({ ...pr, qty: e.target.value })} /></Field>
             <Field label="Reason"><input value={pr.reason} onChange={(e) => setPr({ ...pr, reason: e.target.value })} /></Field>
           </div>
+          {pr.itemId && (() => {
+            const it = item(pr.itemId);
+            if (!it) return null;
+            const dead = deadStockOf(db, it.id);
+            const cover = openPoCover(db, it.id);
+            const stock = stockOf(db, it.id);
+            const daysCover = it.avgDailyUse > 0 ? Math.round((stock / it.avgDailyUse) * 10) / 10 : null;
+            return (<>
+              {dead && <div className="alert alert-error" role="alert">
+                ⚠ <strong>Ruko!</strong> {it.name} pehle se <strong>{dead.idleDays} din se pada hai</strong> —
+                stock {dead.stock} {it.unit}{role !== "store_keeper" ? ` (${inr(Math.round(dead.value))} ka soya hua paisa)` : ""}.
+                Phir bhi order karna hai to reason mein wajah likho.</div>}
+              {cover.qty > 0 && <div className="alert alert-error" role="alert">
+                ⚠ <strong>Duplicate purchase check:</strong> isi item ka {cover.qty} {it.unit} open PO
+                {" "}{cover.numbers.join(", ")} par pehle se raaste mein hai.</div>}
+              {daysCover !== null && daysCover <= 3 && !dead && <div className="alert alert-info" role="status">
+                🛡️ Stockout Shield: {it.name} ka sirf <strong>{daysCover} din ka stock</strong> bacha hai
+                ({stock} {it.unit}) — PR abhi banao, production rukegi nahi.</div>}
+            </>);
+          })()}
           <button className="btn" disabled={saving} onClick={createPR}>{saving ? "Please wait…" : "Create PR"}</button>
           <div className="table-wrap mt"><table className="pr-table">
             <thead><tr><th>PR</th><th>Item / Qty</th><th>Status</th><th></th></tr></thead>
@@ -304,6 +325,23 @@ export default function Purchase() {
               <Field label="Qty"><input type="number" inputMode="decimal" min="0" value={l.qty} onChange={(e) => { const c = [...poLines]; c[idx].qty = e.target.value; setPoLines(c); }} /></Field>
               {role !== "store_keeper" && <Field label="Rate (₹)"><input type="number" inputMode="decimal" min="0" value={l.rate} onChange={(e) => { const c = [...poLines]; c[idx].rate = e.target.value; setPoLines(c); }} /></Field>}
             </div>))}
+          {role !== "store_keeper" && poLines.map((l, idx) => {
+            if (!l.itemId || !(+l.rate > 0)) return null;
+            const last = lastPoRate(db, l.itemId, po.supplierId || undefined) ?? lastPoRate(db, l.itemId);
+            if (!last || +l.rate <= last.rate) return null;
+            const it = item(l.itemId);
+            const hikePct = Math.round(((+l.rate - last.rate) / last.rate) * 1000) / 10;
+            const orderExtra = (+l.qty || 0) * (+l.rate - last.rate);
+            const annual = Math.round((+l.rate - last.rate) * (it?.avgDailyUse || 0) * 300);
+            return (
+              <div className="alert alert-error" role="alert" key={"hike" + idx}>
+                📈 <strong>Rate Badha!</strong> {it?.name} ka pichla rate {inr(last.rate)}/{it?.unit} tha
+                ({last.poNumber}, {fmtDate(last.date)}), ab {inr(+l.rate)}/{it?.unit} — <strong>+{hikePct}%</strong>.
+                {orderExtra > 0 && <> Is order par {inr(Math.round(orderExtra))} extra.</>}
+                {annual > 0 && <> Saal bhar aise chala to ~{inr(annual)} extra (estimate).</>}
+                {" "}Supplier se baat karke hi PO release karo.
+              </div>);
+          })}
           <div className="flex">
             <button className="btn btn-ghost" onClick={() => setPoLines([...poLines, { itemId: "", qty: "", rate: "" }])}>+ Add item line</button>
             <button className="btn" disabled={saving} onClick={createPO}>{saving ? "Please wait…" : "Release PO"}</button>
