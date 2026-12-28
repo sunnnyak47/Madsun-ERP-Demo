@@ -5,7 +5,7 @@ gate entry → QC → GRN, job-wise issue, reorder alerts, BOM, dispatch,
 job-work challans — dummy data ke saath. Ye kisi asli factory ka system
 nahi hai; har page par DEMO banner dikhta hai.
 
-Price pitch ke liye: **₹15,000 one-time + GST ya ₹2,000/month + GST.**
+Price pitch ke liye: **pehli baar ₹9,999 (setup, data import, training, custom software, pehla saal hosting/support; EMI ₹834/month × 12), uske baad ₹4,999/year renewal (EMI ₹417/month × 12).**
 
 ## Niche presets — demo kaise badlein
 
