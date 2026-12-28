@@ -1,0 +1,27 @@
+{
+  "dependencies": {
+    "next": "15.5.9",
+    "nodemailer": "^11.4.0",
+    "pg": "^8.23.1",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "read-excel-file": "^9.3.32"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5"
+  },
+  "name": "madsun-factory-erp-demo",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "start": "next start",
+    "test:seed": "node --experimental-strip-types scripts/seed-check.mjs"
+  },
+  "version": "0.1.0"
+}

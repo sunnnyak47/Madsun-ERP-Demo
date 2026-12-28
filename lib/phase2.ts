@@ -1,0 +1,117 @@
+import type { DB, Item } from "./types";
+import { todayISO } from "./types";
+import { normalizeFirms } from "./firms";
+
+/**
+ * Phase 2 shared logic (pure functions — used by browser UI and by the
+ * server in lib/server-state.ts, so rules cannot drift apart).
+ */
+
+/** Backward-compatible state migration: old Phase 1 state gets empty
+ *  Phase 2 collections and defaults. Existing data is never overwritten. */
+export function normalizeDB(db: DB): DB {
+  const d = db as DB & Record<string, unknown>;
+  const arr = (k: string) => { if (!Array.isArray(d[k])) d[k] = []; };
+  ["items", "suppliers", "customers", "jobs", "prs", "pos", "gateEntries",
+   "grns", "rejections", "movements", "ledger", "boms", "assemblyJobs",
+   "productionReceipts", "finishedUnits", "dispatches", "salesReturns",
+   "challans", "challanReturns", "purchaseReturns", "firms"].forEach(arr);
+  if (!d.counters || typeof d.counters !== "object") d.counters = {};
+  for (const item of db.items) {
+    if (typeof item.avgDailyUse !== "number") item.avgDailyUse = 0;
+    if (typeof item.deliveryDays !== "number") item.deliveryDays = 0;
+    if (typeof item.safetyStock !== "number") item.safetyStock = 0;
+    item.storeNumber = typeof item.storeNumber === "string" ? item.storeNumber.trim() : "";
+  }
+  for (const grn of db.grns) if (grn.billReceived === undefined) grn.billReceived = false;
+  for (const pr of db.prs) pr.auto = !!pr.auto;
+  normalizeFirms(db);
+  return db;
+}
+
+export const stockOfDb = (db: DB, itemId: string) =>
+  db.ledger.filter((e) => e.itemId === itemId).reduce((s, e) => s + e.qtyIn - e.qtyOut, 0);
+
+/** Average daily use from actual issues in the last 90 days. */
+export function usageAvgDaily(db: DB, itemId: string, today = todayISO()): number {
+  const from = new Date(today + "T00:00:00"); from.setDate(from.getDate() - 90);
+  const fromISO = from.toISOString().slice(0, 10);
+  const issued = db.ledger
+    .filter((e) => e.itemId === itemId && e.date >= fromISO && e.date <= today &&
+      /issue|production|dispatch|challan/i.test(e.type))
+    .reduce((s, e) => s + e.qtyOut, 0);
+  return Math.round((issued / 90) * 1000) / 1000;
+}
+
+/** Suggested reorder level = avg daily use × delivery days + safety stock.
+ *  Uses the higher of the manager-entered avg daily use and actual usage. */
+export function suggestedReorder(db: DB, item: Item, today = todayISO()) {
+  const fromUsage = usageAvgDaily(db, item.id, today);
+  const avg = Math.max(item.avgDailyUse || 0, fromUsage);
+  const level = Math.ceil(avg * (item.deliveryDays || 0) + (item.safetyStock || 0));
+  return { avgDailyUse: avg, usageAvgDaily: fromUsage, level };
+}
+
+const nextNum = (db: DB, prefix: string) => {
+  db.counters[prefix] = (db.counters[prefix] || 0) + 1;
+  return `${prefix}-${String(db.counters[prefix]).padStart(3, "0")}`;
+};
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+/**
+ * Auto-PR engine (idempotent). For every item at/below reorder level,
+ * create a purchase requisition for the reorder quantity — unless an
+ * open PO or an already-open PR covers the shortage, or the Manager
+ * rejected an auto-PR for this item in the last 7 days.
+ * Returns numbers of PRs created.
+ */
+export function runAutoPR(db: DB, today = todayISO()): string[] {
+  normalizeDB(db);
+  const created: string[] = [];
+  const weekAgo = new Date(today + "T00:00:00"); weekAgo.setDate(weekAgo.getDate() - 7);
+  const weekAgoISO = weekAgo.toISOString().slice(0, 10);
+  for (const item of db.items) {
+    if (item.category === "Finished Good" || item.reorderLevel <= 0) continue;
+    const stock = stockOfDb(db, item.id);
+    if (stock > item.reorderLevel) continue;
+    const suggestedQty = Math.max(item.reorderQty || 0, item.moq || 0, 1);
+    const poCover = db.pos.filter((p) => p.status !== "Closed")
+      .flatMap((p) => p.lines).filter((l) => l.itemId === item.id)
+      .reduce((s, l) => s + Math.max(0, l.qty - l.receivedQty), 0);
+    const prCover = db.prs
+      .filter((r) => r.itemId === item.id && (r.status === "Pending Approval" || r.status === "Approved"))
+      .reduce((s, r) => s + r.qty, 0);
+    if (poCover + prCover >= suggestedQty) continue;
+    const recentlyRejected = db.prs.some((r) =>
+      r.itemId === item.id && r.auto && r.status === "Rejected" && r.date >= weekAgoISO);
+    if (recentlyRejected) continue;
+    const s = suggestedReorder(db, item, today);
+    const number = nextNum(db, "PR");
+    db.prs.unshift({
+      id: uid(), number, date: today, itemId: item.id, qty: suggestedQty,
+      requestedBy: "System (Auto reorder)", auto: true, status: "Pending Approval",
+      reason: `Auto-PR: stock ${stock} ${item.unit} at/below reorder level ${item.reorderLevel}. ` +
+        `Avg daily use ${s.avgDailyUse} × delivery ${item.deliveryDays} days + safety ${item.safetyStock} = suggested reorder ${s.level}.`,
+    });
+    created.push(number);
+  }
+  return created;
+}
+
+/** Qty of an item currently lying with job workers / outside on returnable challans. */
+export function withPartyQty(db: DB, itemId: string): number {
+  return db.challans.filter((c) => c.kind === "Returnable" && c.status !== "Closed")
+    .flatMap((c) => c.lines).filter((l) => l.itemId === itemId)
+    .reduce((s, l) => s + Math.max(0, l.qty - l.returnedQty - l.scrappedQty), 0);
+}
+
+export function challanPending(c: DB["challans"][number]): number {
+  return c.lines.reduce((s, l) => s + Math.max(0, l.qty - l.returnedQty - l.scrappedQty), 0);
+}
+
+/** Component qty already issued to an assembly job (material issue slips). */
+export function issuedToAssembly(db: DB, assemblyJobId: string, itemId: string): number {
+  return db.movements
+    .filter((m) => m.jobId === assemblyJobId && m.itemId === itemId && m.type === "Material Issue")
+    .reduce((s, m) => s + m.qty, 0);
+}

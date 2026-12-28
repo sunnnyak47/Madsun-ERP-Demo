@@ -1,0 +1,239 @@
+// Store Management Software — PostgreSQL schema (Phase 1 tables)
+// Provider: Neon or Supabase (free tier to start). ORM: Prisma.
+// Design rules:
+//  1. Stock is NEVER stored on Item. Current stock = SUM(qtyIn - qtyOut) of StockLedger.
+//  2. Ledger rows are immutable (no update/delete in app code; corrections = reversal entry).
+//  3. No negative stock: issue/scrap runs in a transaction that locks the item row
+//     (SELECT ... FOR UPDATE) and checks the ledger sum before inserting.
+//  4. Unique item code, document numbers, and (Phase 2) machine serial numbers.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")        // pooled connection (Neon/Supabase pooler)
+  directUrl = env("DIRECT_URL")          // direct connection for migrations
+}
+
+enum Role {
+  STORE_KEEPER
+  PURCHASE
+  MANAGER
+}
+
+enum Category {
+  RAW_MATERIAL
+  BOUGHT_OUT
+  CONSUMABLE
+  SEMI_FINISHED
+  FINISHED_GOOD
+}
+
+enum IssueType {
+  JOB_WISE
+  BULK
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model Item {
+  id            String    @id @default(cuid())
+  code          String    @unique
+  name          String
+  category      Category
+  unit          String
+  rate          Decimal   @db.Decimal(14, 2)
+  reorderLevel  Decimal   @db.Decimal(14, 3)
+  reorderQty    Decimal   @db.Decimal(14, 3)
+  moq           Decimal   @db.Decimal(14, 3)
+  binLocation   String
+  deliveryDays  Int
+  safetyStock   Decimal   @db.Decimal(14, 3)
+  avgDailyUse   Decimal   @db.Decimal(14, 4) @default(0)
+  issueType     IssueType
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  ledger        StockLedger[]
+  prLines       PurchaseRequisition[]
+  poLines       PurchaseOrderLine[]
+  movements     Movement[]
+}
+
+model Supplier {
+  id      String @id @default(cuid())
+  name    String
+  gst     String?
+  address String
+  phone   String?
+  email   String?
+  pos     PurchaseOrder[]
+}
+
+model Customer {
+  id      String @id @default(cuid())
+  name    String
+  gst     String?
+  address String
+  phone   String?
+  email   String?
+}
+
+model Job {
+  id       String @id @default(cuid())
+  code     String @unique
+  name     String
+  customer String
+  status   String @default("Open") // Open | In Progress | Completed
+  movements Movement[]
+}
+
+model PurchaseRequisition {
+  id          String   @id @default(cuid())
+  number      String   @unique // PR-001
+  date        DateTime @default(now())
+  itemId      String
+  item        Item     @relation(fields: [itemId], references: [id])
+  qty         Decimal  @db.Decimal(14, 3)
+  requestedBy String
+  reason      String
+  isAuto      Boolean  @default(false) // raised by reorder rule (Phase 2)
+  status      String   @default("Pending Approval") // Pending Approval | Approved | Rejected | PO Created
+  approvedById String? // only MANAGER role, enforced server-side
+  purchaseOrders PurchaseOrder[]
+}
+
+model PurchaseOrder {
+  id           String   @id @default(cuid())
+  number       String   @unique // PO-001
+  date         DateTime @default(now())
+  supplierId   String
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+  prId         String?
+  pr           PurchaseRequisition? @relation(fields: [prId], references: [id])
+  expectedDate DateTime
+  status       String   @default("Open") // Open | Partially Received | Closed
+  approvedBy   String
+  lines        PurchaseOrderLine[]
+  gateEntries  GateEntry[]
+  grns         GoodsReceiptNote[]
+  rejections   RejectionNote[]
+}
+
+model PurchaseOrderLine {
+  id          String @id @default(cuid())
+  poId        String
+  po          PurchaseOrder @relation(fields: [poId], references: [id])
+  itemId      String
+  item        Item   @relation(fields: [itemId], references: [id])
+  qty         Decimal @db.Decimal(14, 3)
+  rate        Decimal @db.Decimal(14, 2)
+  receivedQty Decimal @db.Decimal(14, 3) @default(0) // accepted qty only (partial delivery)
+  @@unique([poId, itemId])
+}
+
+model GateEntry {
+  id              String @id @default(cuid())
+  number          String @unique // GE-001
+  date            DateTime @default(now())
+  poId            String
+  po              PurchaseOrder @relation(fields: [poId], references: [id])
+  supplierInvoice String
+  vehicle         String
+  status          String @default("Awaiting QC") // Awaiting QC | QC Done
+  lines           GateEntryLine[]
+  grn             GoodsReceiptNote?
+}
+
+model GateEntryLine {
+  id          String @id @default(cuid())
+  gateEntryId String
+  gateEntry   GateEntry @relation(fields: [gateEntryId], references: [id])
+  itemId      String
+  qty         Decimal @db.Decimal(14, 3)
+}
+
+model GoodsReceiptNote {
+  id          String @id @default(cuid())
+  number      String @unique // GRN-001 — stock is added ONLY from here
+  date        DateTime @default(now())
+  poId        String
+  po          PurchaseOrder @relation(fields: [poId], references: [id])
+  gateEntryId String @unique
+  gateEntry   GateEntry @relation(fields: [gateEntryId], references: [id])
+  lines       GrnLine[]
+  rejections  RejectionNote[]
+}
+
+model GrnLine {
+  id          String @id @default(cuid())
+  grnId       String
+  grn         GoodsReceiptNote @relation(fields: [grnId], references: [id])
+  itemId      String
+  acceptedQty Decimal @db.Decimal(14, 3)
+  rejectedQty Decimal @db.Decimal(14, 3) @default(0)
+  // CHECK (acceptedQty + rejectedQty = gate entry qty) enforced in transaction
+}
+
+model RejectionNote {
+  id     String @id @default(cuid())
+  number String @unique // REJ-001 — copy to Accounts, they raise the debit note
+  date   DateTime @default(now())
+  grnId  String
+  grn    GoodsReceiptNote @relation(fields: [grnId], references: [id])
+  poId   String
+  po     PurchaseOrder @relation(fields: [poId], references: [id])
+  lines  RejectionLine[]
+}
+
+model RejectionLine {
+  id     String @id @default(cuid())
+  noteId String
+  note   RejectionNote @relation(fields: [noteId], references: [id])
+  itemId String
+  qty    Decimal @db.Decimal(14, 3)
+  fault  String
+}
+
+model Movement {
+  id         String @id @default(cuid())
+  number     String @unique // ISS-001 / RET-001 / SCR-001
+  date       DateTime @default(now())
+  type       String // Material Issue | Consumable Issue | Return to Store | Scrap / Wastage
+  itemId     String
+  item       Item   @relation(fields: [itemId], references: [id])
+  qty        Decimal @db.Decimal(14, 3)
+  jobId      String? // compulsory for JOB_WISE items, enforced server-side
+  job        Job?   @relation(fields: [jobId], references: [id])
+  receiver   String? // compulsory for consumable issue
+  department String?
+  reason     String? // compulsory for scrap
+}
+
+model StockLedger {
+  id        String   @id @default(cuid())
+  date      DateTime @default(now())
+  itemId    String
+  item      Item     @relation(fields: [itemId], references: [id])
+  docNumber String   // GRN-001, ISS-002, OPEN-001 ...
+  type      String   // Opening Stock | GRN | Material Issue | Consumable Issue | Return to Store | Scrap / Wastage
+  qtyIn     Decimal  @db.Decimal(14, 3) @default(0)
+  qtyOut    Decimal  @db.Decimal(14, 3) @default(0)
+  note      String
+  createdBy String
+  @@index([itemId, date])
+}
+
+// Phase 2 tables to add: Bom/BomLine, AssemblyJob, ProductionReceipt,
+// FinishedGoodsSerial (serial @unique, test report, warranty start),
+// DispatchNote, DeliveryChallan (returnable/non-returnable, job worker),
+// plus auto-PR reorder job. Phase 3: accounts export reports, backup job.
