@@ -351,7 +351,7 @@ export async function login(
       if (until > Date.now()) {
         const mins = Math.max(1, Math.ceil((until - Date.now()) / 60000));
         return { ok: false, status: 429, code: "device_blocked",
-          error: `Bahut baar koshish ho gayi. ${mins} minute baad phir try karein, ya Manager se device approve karwayein.` };
+          error: `Too many attempts. Please try again after ${mins} minutes, or ask the Manager to approve this device.` };
       }
       await client.query(
         `INSERT INTO boss_login_attempts (attempt_key, failures, locked_until, updated_at)
@@ -367,12 +367,12 @@ export async function login(
         [device.id, ip || ""]);
       await notifyManager(client,
         "Blocked login — unapproved device",
-        `${user.displayName} (@${username}) ne bina approve device (${device.label}, IP ${ip || "?"}) se login ki koshish ki. Staff Users page se approve/reject karein.`,
+        `${user.displayName} (@${username}) tried to log in from an unapproved device (${device.label}, IP ${ip || "?"}). Please approve or reject it from the Staff Users page.`,
         `device-blocked-${device.id}-${new Date().toISOString().slice(0, 13)}`);
       return { ok: false, status: 403, code: "device_blocked",
         error: device.status === "rejected"
-          ? "Ye device Manager ne reject ki hui hai. Login ke liye Manager ko bolo Staff Users page se is device ko approve karein."
-          : "Ye device approved nahi hai. Manager ko bolo Staff Users page se is device ko approve karein — approve hote hi isi PC/phone se login ho jayega." };
+          ? "This device has been rejected by the Manager. To log in, ask the Manager to approve this device from the Staff Users page."
+          : "This device is not approved. Ask the Manager to approve this device from the Staff Users page — once approved, you can log in from this PC/phone." };
     }
 
     // Unknown device (no cookie, cleared cookies, or revoked device).
@@ -385,8 +385,8 @@ export async function login(
       // Manager is notified and can revoke it from Staff Users.
       const dev = await insertDevice(client, row.id, "approved", ip, userAgent, "first-device");
       await notifyManager(client,
-        "Staff device bandh gaya (first device)",
-        `${user.displayName} (@${username}) ka pehla device (${deviceLabel(userAgent)}, IP ${ip || "?"}) approve ho gaya hai. Agar ye factory PC nahi hai to Staff Users page se turant revoke karein.`,
+        "Staff device registered (first device)",
+        `The first device for ${user.displayName} (@${username}) (${deviceLabel(userAgent)}, IP ${ip || "?"}) has been approved. If this is not a factory PC, revoke it immediately from the Staff Users page.`,
         `device-first-${dev.id}`);
       const token = await createSession(client, row.id,
         { deviceId: dev.id, singleSession: true });
@@ -395,11 +395,11 @@ export async function login(
     // Already has an approved device: this new one needs Manager approval.
     const dev = await insertDevice(client, row.id, "pending", ip, userAgent);
     await notifyManager(client,
-      "Nayi device approval chahiye",
-      `${user.displayName} (@${username}) ne nayi device (${deviceLabel(userAgent)}, IP ${ip || "?"}) se login ki koshish ki. Staff Users page se approve ya reject karein.`,
+      "New device approval required",
+      `${user.displayName} (@${username}) tried to log in from a new device (${deviceLabel(userAgent)}, IP ${ip || "?"}). Please approve or reject it from the Staff Users page.`,
       `device-pending-${dev.id}`);
     return { ok: false, status: 403, code: "device_pending", deviceToken: dev.token,
-      error: "Ye device approved nahi hai. Manager ko bolo Staff Users page se is device ko approve karein — approve hote hi isi PC/phone se login ho jayega." };
+      error: "This device is not approved. Ask the Manager to approve this device from the Staff Users page — once approved, you can log in from this PC/phone." };
   } finally {
     client.release();
   }
@@ -637,9 +637,9 @@ export async function decideDevice(
       await client.query("DELETE FROM boss_sessions WHERE device_id=$1", [deviceId]);
     }
     await notifyManager(client,
-      action === "approve" ? "Device approve ho gayi"
-        : action === "reject" ? "Device reject ho gayi" : "Device revoke ho gayi",
-      `${dev.display_name} (@${dev.username}) ki device (${dev.label}) ${action} ki gayi by ${actor.username}.`,
+      action === "approve" ? "Device approved"
+        : action === "reject" ? "Device rejected" : "Device revoked",
+      `The device (${dev.label}) for ${dev.display_name} (@${dev.username}) was ${action}d by ${actor.username}.`,
       `device-${action}-${deviceId}-${Date.now()}`);
     return { ok: true };
   } finally { client.release(); }

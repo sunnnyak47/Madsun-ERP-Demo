@@ -80,7 +80,7 @@ export default function Admin() {
     <>
       <h1>Backup, Restore &amp; Audit Log</h1>
       <p className="sub">Manager only. Download a backup regularly and keep it outside this computer
-        (pen drive / Google Drive). Roz raat 2 baje automatic daily backup snapshot bhi banta hai (last 14 rakhe jate hain).</p>
+        (pen drive / Google Drive). An automatic daily backup snapshot is also created every night at 2:00 AM (last 14 are kept).</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
 
@@ -93,12 +93,12 @@ export default function Admin() {
             <tr><td>Staff users</td><td>{status.users.active} active / {status.users.total} total</td></tr>
             <tr><td>Last backup download</td><td>{when(status.lastBackupExportAt)}</td></tr>
             <tr><td>Last master import</td><td>{when(status.lastImportAt)}</td></tr>
-            <tr><td>App version</td><td>{status.appVersion}{status.commit ? ` · commit ${status.commit}` : ""} · {status.environment}{status.staging ? " (STAGING/TEST — live nahi)" : ""}</td></tr>
-            <tr><td>Alert email</td><td>{status.emailSuppressed ? "Staging par band (sirf log hota hai)" : "Production — email ja sakta hai (agar configured hai)"}</td></tr>
+            <tr><td>App version</td><td>{status.appVersion}{status.commit ? ` · commit ${status.commit}` : ""} · {status.environment}{status.staging ? " (STAGING/TEST — not live)" : ""}</td></tr>
+            <tr><td>Alert email</td><td>{status.emailSuppressed ? "Off on staging (logged only)" : "Production — email can be sent (if configured)"}</td></tr>
             <tr><td>Server errors</td><td>{status.monitoring ? `last 24h: ${status.monitoring.errorsLast24h} · last 1h: ${status.monitoring.errorsLastHour} · last: ${when(status.monitoring.lastErrorAt)}` : "-"}</td></tr>
             <tr><td>Last automatic backup</td><td>{when(status.monitoring?.lastBackupAt ?? null)}</td></tr>
             <tr><td>Last alert run</td><td>{when(status.monitoring?.lastAlertRunAt ?? null)}</td></tr>
-            <tr><td>Sentry (optional)</td><td>{status.monitoring?.sentryConfigured ? "Connected (SENTRY_DSN set)" : "Not set — built-in monitoring chal rahi hai"}</td></tr>
+            <tr><td>Sentry (optional)</td><td>{status.monitoring?.sentryConfigured ? "Connected (SENTRY_DSN set)" : "Not set — built-in monitoring is active"}</td></tr>
           </tbody></table></div>
         ) : <p className="muted">Loading system status…</p>}
       </section>
@@ -114,14 +114,14 @@ export default function Admin() {
               body: JSON.stringify({ action: "backup-now" }) });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || "Backup failed.");
-            setMsg(`Server backup snapshot ban gaya (checksum ${String(data.checksum).slice(0, 12)}). Reloading…`);
+            setMsg(`Server backup snapshot created (checksum ${String(data.checksum).slice(0, 12)}). Reloading…`);
             setTimeout(() => window.location.reload(), 900);
           } catch (e) { setErr(e instanceof Error ? e.message : "Backup failed."); }
           finally { setBusy(false); }
         }}>Backup now (server snapshot)</button></span>
         <h2 className="mt">Automatic daily backups (last 14)</h2>
-        <p className="muted">Har roz raat 2:00 IST automatic snapshot banta hai. Kisi bhi snapshot se restore kar sakte ho —
-          restore se pehle current data ka safety snapshot apne aap ban jata hai.</p>
+        <p className="muted">An automatic snapshot is created every night at 2:00 AM IST. You can restore from any snapshot —
+          a safety snapshot of current data is created automatically before restoring.</p>
         {status?.snapshots?.length ? <div className="table-wrap"><table>
           <thead><tr><th>Time</th><th>Source</th><th>By</th><th>Records</th><th>Checksum</th><th></th></tr></thead>
           <tbody>{status.snapshots.map((s) => <tr key={s.id}>
@@ -141,7 +141,7 @@ export default function Admin() {
               } catch (e) { setErr(e instanceof Error ? e.message : "Restore failed."); }
               finally { setBusy(false); }
             }}>Restore</button></td></tr>)}</tbody></table></div>
-        : <p className="muted">Abhi koi server snapshot nahi hai — “Backup now” dabao, phir roz automatic banega.</p>}
+        : <p className="muted">No server snapshot yet — press “Backup now”; after that, one is created automatically every day.</p>}
         <h2 className="mt">Restore from backup</h2>
         <p className="muted">Use only if data is damaged. Restore replaces all current data and is recorded in the audit log.</p>
         <input type="file" accept="application/json,.json" disabled={busy}
@@ -150,13 +150,13 @@ export default function Admin() {
       </section>
 
       <section className="card mt">
-        <h2>Clean start — demo data saaf karo (customer handover)</h2>
+        <h2>Clean start — clear demo data (customer handover)</h2>
         <p>Clears <b>all</b> items, suppliers, customers, jobs, documents, stock ledger, serials and
           challans, and resets document numbers to start from 001. <b>Staff logins and the audit log
           stay safe.</b> Use this once, after practice with demo data and before importing real factory data.</p>
         <ol>
           <li>First <b>download the backup</b> above and keep the file safe.
-            {backupDone ? " ✅ Backup download started." : ""}</li>
+            {backupDone ? " Backup download started." : ""}</li>
           <li>Then type <b>START FRESH</b> below and press the button.</li>
         </ol>
         <div className="form-grid">
@@ -172,9 +172,9 @@ export default function Admin() {
 
       <section className="card mt">
         <h2>Recent server errors (monitoring)</h2>
-        <p className="muted">Software ke andar hue server errors yahan record hote hain — password/token
-          jaisi cheezein apne aap chhupa di jati hain. Ek ghante mein 5 ya zyada errors hon to Manager ko
-          alert bhi jata hai. Bar-bar same error dikhe to developer ko batayein.</p>
+        <p className="muted">Server errors inside the software are recorded here — values such as passwords/tokens
+          are hidden automatically. If 5 or more errors occur within an hour, the Manager also
+          receives an alert. If the same error keeps appearing, inform the developer.</p>
         <button className="btn btn-ghost" disabled={busy} onClick={async () => {
           setBusy(true); setErr(null);
           try {
@@ -183,17 +183,17 @@ export default function Admin() {
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || "Test failed.");
             setStatus((st) => st ? { ...st, errors: data.errors } : st);
-            setMsg("Test error record ho gaya — neeche list mein dikhna chahiye, secret wala hissa chhupa hua.");
+            setMsg("Test error recorded — it should appear in the list below, with the secret part hidden.");
           } catch (e) { setErr(e instanceof Error ? e.message : "Test failed."); }
           finally { setBusy(false); }
-        }}>Monitoring test error bhejo</button>
+        }}>Send monitoring test error</button>
         {status?.errors?.length ? <div className="table-wrap mt"><table>
           <thead><tr><th>Last seen</th><th>Where</th><th>Error</th><th>Count</th><th>User</th></tr></thead>
           <tbody>{status.errors.map((e) => (
             <tr key={e.id}><td>{new Date(e.lastSeenAt).toLocaleString("en-IN")}</td>
               <td>{e.route}</td><td>{e.name}: {e.message}</td><td>{e.count}</td><td>{e.actor || "-"}</td></tr>))}
           </tbody></table></div>
-        : <p className="muted mt">Abhi tak koi server error record nahi hua. 👍</p>}
+        : <p className="muted mt">No server error has been recorded yet.</p>}
       </section>
 
       <section className="card mt">

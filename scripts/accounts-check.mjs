@@ -76,7 +76,7 @@ console.log("3. Debit=Credit validation");
       { accountId: A.accByCode(bad, "4001").id, debit: 0, credit: 900 },
     ],
   });
-  check("Debit≠Credit save block", /barabar nahi/.test(validateTransition(db, bad, "manager") ?? ""),
+  check("Debit≠Credit save block", /do not match/.test(validateTransition(db, bad, "manager") ?? ""),
     validateTransition(db, bad, "manager") ?? "null aaya");
   const good = clone(db);
   good.vouchers.unshift({
@@ -97,7 +97,7 @@ console.log("4. Posted voucher edit block + reversal");
   const posted = db.vouchers.find((v) => v.status === "Posted");
   const edited = clone(db);
   edited.vouchers.find((v) => v.id === posted.id).narration = "chup-chaap badla";
-  check("Posted edit block", /posted voucher edit nahi/.test(validateTransition(db, edited, "manager") ?? ""));
+  check("Posted edit block", /posted voucher cannot be edited/.test(validateTransition(db, edited, "manager") ?? ""));
   const reversed = clone(db);
   const target = reversed.vouchers.find((v) => v.id === posted.id);
   const rev = A.reversalVoucher(reversed, target);
@@ -206,7 +206,7 @@ console.log("10. Role masking");
     ],
   });
   check("Purchase accounting nahi badal sakta",
-    /sirf Manager/.test(validateTransition(db, tamper, "purchase") ?? ""));
+    /Only the Manager/.test(validateTransition(db, tamper, "purchase") ?? ""));
 }
 
 console.log("11. Month-end checklist");

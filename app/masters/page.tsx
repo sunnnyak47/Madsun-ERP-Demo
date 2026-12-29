@@ -55,7 +55,7 @@ export default function Masters() {
                 const address = window.prompt("Address:", x.address || ""); if (address === null) return;
                 const phone = window.prompt("Phone:", x.phone || ""); if (phone === null) return;
                 const email = window.prompt("Email:", x.email || ""); if (email === null) return;
-                const whatsapp = tab === "suppliers" ? window.prompt("WhatsApp number (PO bhejne ke liye):", (x as { whatsapp?: string }).whatsapp || x.phone || "") : "";
+                const whatsapp = tab === "suppliers" ? window.prompt("WhatsApp number (for sending PO):", (x as { whatsapp?: string }).whatsapp || x.phone || "") : "";
                 if (whatsapp === null) return;
                 const e = act((d) => { const list = tab === "suppliers" ? d.suppliers : d.customers;
                   const rec = list.find((y) => y.id === x.id); if (!rec) return "Record not found.";
@@ -75,7 +75,7 @@ export default function Masters() {
             <Field label="Address"><input value={p.address} onChange={(e) => setP({ ...p, address: e.target.value })} /></Field>
             <Field label="Phone"><input type="tel" inputMode="tel" autoComplete="tel" value={p.phone} onChange={(e) => setP({ ...p, phone: e.target.value })} /></Field>
             <Field label="Email"><input type="email" inputMode="email" autoComplete="email" value={p.email} onChange={(e) => setP({ ...p, email: e.target.value })} /></Field>
-            {tab === "suppliers" && <Field label="WhatsApp Number (PO bhejne ke liye)"><input type="tel" inputMode="tel" autoComplete="tel" value={p.whatsapp} onChange={(e) => setP({ ...p, whatsapp: e.target.value })} placeholder="98140 00000" /></Field>}
+            {tab === "suppliers" && <Field label="WhatsApp Number (for sending PO)"><input type="tel" inputMode="tel" autoComplete="tel" value={p.whatsapp} onChange={(e) => setP({ ...p, whatsapp: e.target.value })} placeholder="98140 00000" /></Field>}
           </div>
           <button className="btn" onClick={addParty}>Save</button>
         </section>
@@ -98,7 +98,7 @@ export default function Masters() {
             </tbody></table></div>
           <h2 className="mt">Add job / machine</h2>
           <div className="form-grid">
-            <FirmSelect value={j.firmId} onChange={(firmId) => setJ({ ...j, firmId })} label="Company / Firm (job is company ka hai)" />
+            <FirmSelect value={j.firmId} onChange={(firmId) => setJ({ ...j, firmId })} label="Company / Firm (job belongs to this company)" />
             <Field label="Job Code *"><input value={j.code} onChange={(e) => setJ({ ...j, code: e.target.value })} placeholder="e.g. JOB-103" /></Field>
             <Field label="Job / Machine Name *"><input value={j.name} onChange={(e) => setJ({ ...j, name: e.target.value })} /></Field>
             {isManager && <Field label="Customer"><input value={j.customer} onChange={(e) => setJ({ ...j, customer: e.target.value })} list="cust" />

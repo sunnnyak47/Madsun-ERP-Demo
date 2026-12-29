@@ -68,8 +68,8 @@ export default function Reports() {
       <h1>Reports</h1>
       <p className="sub">Store, production, dispatch and accounts-proof reports. CSV opens directly in Excel.</p>
       <div className="alert alert-info">
-        🎯 Owner wali reports — Aaj Kya Atka Hai, Bahar Phansa Paisa, Rate Badha, Soya Hua Paisa,
-        Stockout Shield — <a href="/control">Owner Control page</a> par ek saath milti hain.
+        Owner reports — What Is Stuck Today, Money Held Outside, Rate Increases, Idle Money,
+        Stockout Shield — are available together on the <a href="/control">Owner Control page</a>.
       </div>
 
       <section className="card">
@@ -245,7 +245,7 @@ export default function Reports() {
           <div className="flex" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>Pending Debit Notes (Accounts)</h2>
             <ExportButtons name="pending-debit-notes.csv" rows={() => [["Document", "Date", "Supplier", "Material", "Return Challan"],
               ...pendingDebit.map((r) => [r.doc, r.date, r.party, r.detail, r.challan ?? "Pending"])]} /></div>
-          {pendingDebit.length === 0 ? <p className="muted">Sab debit notes ban gaye hain.</p> :
+          {pendingDebit.length === 0 ? <p className="muted">All debit notes have been created.</p> :
           <div className="table-wrap mt"><table>
             <thead><tr><th>Document</th><th>Supplier</th><th>Material</th><th>Challan</th></tr></thead>
             <tbody>{pendingDebit.map((r, i) => <tr key={i}><td>{r.doc}<div className="muted">{fmtDate(r.date)}</div></td>
@@ -256,7 +256,7 @@ export default function Reports() {
           <div className="flex" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>Pending Machining Bills (Job Work)</h2>
             <ExportButtons name="pending-machining-bills.csv" rows={() => [["Challan", "Date", "Job Worker", "Material", "Status"],
               ...pendingMachining.map((c) => [c.number, c.date, c.partyName, c.lines.map((l) => `${item(l.itemId)?.name} × ${l.qty}`).join(", "), c.status])]} /></div>
-          {pendingMachining.length === 0 ? <p className="muted">Sab machining bills aa gaye hain.</p> :
+          {pendingMachining.length === 0 ? <p className="muted">All machining bills have been received.</p> :
           <div className="table-wrap mt"><table>
             <thead><tr><th>Challan</th><th>Job Worker</th><th>Material</th><th>Status</th></tr></thead>
             <tbody>{pendingMachining.map((c) => <tr key={c.id}><td>{c.number}<div className="muted">{fmtDate(c.date)}</div></td>

@@ -63,7 +63,7 @@ console.log("2. Partial dispatch hisaab");
   check("Baaki 4 dispatch — order Completed", err === null && so1.status === "Completed", err ?? so1.status);
   const so3 = db.salesOrders.find((o) => o.number === "SO-003");
   const over = S.applyDispatchToOrder(so3, [{ itemId: so3.lines[0].itemId, qty: 99 }]);
-  check("Order qty se zyada dispatch block", !!over && /zyada/.test(over), over ?? "null");
+  check("Order qty se zyada dispatch block", !!over && /cannot exceed/.test(over), over ?? "null");
   const so4 = db.salesOrders.find((o) => o.number === "SO-004");
   const rej = S.applyDispatchToOrder(so4, [{ itemId: so4.lines[0].itemId, qty: 1 }]);
   check("Rejected order par dispatch block", !!rej && /Rejected/.test(rej), rej ?? "null");
@@ -79,12 +79,12 @@ console.log("3. Reject/cancel reason compulsory (server)");
   const o = bad.salesOrders.find((x) => x.number === "SO-003");
   o.status = "Cancelled"; delete o.closeReason;
   check("Bina reason cancel block",
-    /reason compulsory/.test(validateTransition(db, bad, "manager") ?? ""),
+    /reason is compulsory/.test(validateTransition(db, bad, "manager") ?? ""),
     validateTransition(db, bad, "manager") ?? "null");
   const bad2 = clone(db);
   bad2.salesOrders[0].lines[0].dispatchedQty = 999;
   check("Dispatched > order qty server block",
-    /zyada nahi/.test(validateTransition(db, bad2, "manager") ?? ""),
+    /cannot exceed/.test(validateTransition(db, bad2, "manager") ?? ""),
     validateTransition(db, bad2, "manager") ?? "null");
 }
 
@@ -135,7 +135,7 @@ console.log("5. E-way bill data + NIC portal JSON");
     bill.totInvValue === data.totalValue, JSON.stringify(bill.itemList));
   const rows = S.ewayCsvRows(db, dsp.id);
   check("Excel/CSV rows bane, portal note saaf",
-    rows.length > 8 && /portal par generate/.test(String(rows[0][0])));
+    rows.length > 8 && /to be generated on the portal/.test(String(rows[0][0])));
 }
 
 console.log("6. ₹50,000 warning + validity alert + Owner Control");

@@ -102,11 +102,11 @@ async function maybeAlertRepeatedErrors() {
     const n = Number(res.rows[0]?.n || 0);
     if (n < 5) return;
     const hour = new Date().toISOString().slice(0, 13);
-    const title = `Server errors zyada ho rahe hain (${n} last 1 hour mein)`;
+    const title = `Frequent server errors (${n} in the last 1 hour)`;
     const body =
-      `Software mein last 1 hour mein ${n} server errors record hue. ` +
-      `Manager: Backup & Audit page par "Recent server errors" section dekhein. ` +
-      `Agar ye bar-bar ho raha hai to developer ko batayein.`;
+      `${n} server errors were recorded in the software in the last 1 hour. ` +
+      `Manager: please check the "Recent server errors" section on the Backup & Audit page. ` +
+      `If this keeps happening, please inform the developer.`;
     // In-app notification (deduped per hour). Tables are created by the
     // alert engine; create-if-not-exists here keeps monitoring standalone.
     await getPool().query(`

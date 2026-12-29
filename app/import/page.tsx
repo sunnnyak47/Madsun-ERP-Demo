@@ -71,7 +71,7 @@ export default function ImportPage() {
 
   return (
     <>
-      <h1>Import Master Data — Excel se data lao</h1>
+      <h1>Import Master Data — Bring Data from Excel</h1>
       <p className="sub">Manager only. Upload the filled <b>Store Master Data Template (.xlsx)</b> — Items,
         Suppliers, Customers, Jobs and Opening Stock are imported together. A single CSV can also be
         imported; choose its type below. You will see a preview first — nothing is saved until you confirm.</p>
@@ -79,23 +79,23 @@ export default function ImportPage() {
       {msg && <div className="alert alert-ok">{msg}</div>}
 
       <section className="card">
-        <h2>Step 1 — Template download karo</h2>
-        <p className="muted">Ek hi Excel file mein 5 sheet milengi — Item Master, Supplier Master,
-          Customer Master, Job Master, Opening Stock. Apna data bharo, EXAMPLE wali row
-          import mein khud skip ho jayegi. Phir Step 2 mein wahi file upload karo.</p>
+        <h2>Step 1 — Download the template</h2>
+        <p className="muted">One Excel file contains 5 sheets — Item Master, Supplier Master,
+          Customer Master, Job Master, Opening Stock. Enter your data; the EXAMPLE row
+          is skipped automatically on import. Then upload the same file in Step 2.</p>
         <button type="button" className="btn"
           onClick={() => downloadWorkbookXLSX(IMPORT_TEMPLATE_FILENAME, importTemplateSheets())}>
-          ⬇ Master Data Template (.xlsx) Download Karo</button>
+          Download Master Data Template (.xlsx)</button>
       </section>
 
       <section className="card mt">
-        <h2>Step 2 — Bhari hui file upload karo</h2>
+        <h2>Step 2 — Upload the completed file</h2>
         <div className="form-grid">
           <label className="field"><span>Excel / CSV file</span>
             <input type="file" accept=".xlsx,.csv" disabled={busy}
               onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPlan(null); setDone(false); }} />
           </label>
-          <label className="field"><span>File type (CSV ke liye choose karo)</span>
+          <label className="field"><span>File type (choose for CSV)</span>
             <select value={kind} disabled={busy} onChange={(e) => { setKind(e.target.value); setPlan(null); }}>
               <option value="auto">Auto — full Excel template (all sheets)</option>
               <option value="items">Items only</option>

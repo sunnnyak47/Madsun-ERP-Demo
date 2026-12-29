@@ -9,7 +9,7 @@ import { amountInWords } from "@/lib/amount-words";
 
 /**
  * Voucher print — payment, receipt, journal, contra, debit/credit note,
- * sales/purchase invoice sab. Har line par account code ke saath.
+ * sales/purchase invoice. Account code on every line.
  */
 export default function PrintVoucher({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -19,7 +19,7 @@ export default function PrintVoucher({ params }: { params: Promise<{ id: string 
   if (!v || !data) return <><h1>Voucher not found</h1>
     <p><Link href="/accounts">← Accounts</Link></p></>;
   if (role === "store_keeper") return <><h1>Accounts</h1>
-    <div className="alert alert-info">Voucher print Manager aur Purchase ke liye hai.</div></>;
+    <div className="alert alert-info">Voucher printing is for Manager and Purchase roles.</div></>;
   const firm = firmForDoc(db, {});
   return (
     <>

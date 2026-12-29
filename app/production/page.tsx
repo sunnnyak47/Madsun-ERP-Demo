@@ -76,11 +76,11 @@ export default function Production() {
     const bom = d.boms.find((b) => b.itemId === job.itemId);
     const made = d.items.find((i) => i.id === job.itemId);
     if (made?.category === "Finished Good")
-      return "Finished machine production receipt se stock mein nahi jayegi — Finished Goods page par serial + final testing se entry karo.";
+      return "A finished machine cannot be added to stock through a production receipt — enter it on the Finished Goods page with serial number + final testing.";
     if (!bom && (role !== "manager" || !overrideReason.trim()))
-      return "Is item ka BOM nahi hai. Pehle BOM save karo — ya Manager override reason ke saath receipt kare.";
+      return "This item has no BOM. Save the BOM first — or the Manager can record the receipt with an override reason.";
     if (!bom && (!overrideComp.itemId || +overrideComp.qty <= 0))
-      return "Override receipt mein bhi component consumption compulsory hai — component aur qty used bharo.";
+      return "Component consumption is compulsory even in an override receipt — enter the component and quantity used.";
     const lines = bom ? bom.lines.filter((l) => (l.kind ?? "Consumption") === "Consumption").map((l) => {
       const bomQty = l.qtyPerUnit * qty;
       const used = rcQty[l.itemId] === undefined ? bomQty : +rcQty[l.itemId] || 0;
@@ -125,9 +125,9 @@ export default function Production() {
         If component use differs from BOM, the system warns before saving.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
       <div className="alert alert-info">
-        🔧 <strong>Factory Board + Yield/Leakage:</strong> kaunsa job kahan atka, machine target vs
-        actual, operator hisaab aur BOM se extra gaya material ₹ mein —{" "}
-        <a href="/control#factory">Owner Control par dekho →</a>
+        <strong>Factory Board + Yield/Leakage:</strong> which job is stuck where, machine target vs
+        actual, operator figures and material issued above BOM in ₹ —{" "}
+        <a href="/control#factory">View in Owner Control →</a>
       </div>
       {filter === "open-jobs" && <FilterBanner title="Assembly Jobs Open" count={shownJobs.length} onClear={() => setFilter("")} />}
 
@@ -147,11 +147,11 @@ export default function Production() {
                 {db.items.filter((i) => i.id !== bomItem).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></Field>
               <Field label={`Qty per 1 unit${l.itemId ? ` (${item(l.itemId)?.unit})` : ""}`}>
                 <input type="number" inputMode="decimal" min="0" step="any" value={l.qty} onChange={(e) => { const c = [...bomLines]; c[idx].qty = e.target.value; setBomLines(c); }} /></Field>
-              <Field label="Type — raw kam / scrap plus / bori kam">
+              <Field label="Type — raw consumed / scrap added / bags consumed">
                 <select value={l.kind} onChange={(e) => { const c = [...bomLines]; c[idx].kind = e.target.value; setBomLines(c); }}>
-                  <option value="Consumption">Consumption — raw apne aap kam</option>
-                  <option value="Byproduct">Byproduct — scrap/dust apne aap plus</option>
-                  <option value="Packing">Packing — bori apne aap kam</option>
+                  <option value="Consumption">Consumption — raw material deducted automatically</option>
+                  <option value="Byproduct">Byproduct — scrap/dust added automatically</option>
+                  <option value="Packing">Packing — bags deducted automatically</option>
                 </select></Field>
             </div>))}
           <div className="flex">
@@ -162,7 +162,7 @@ export default function Production() {
             <thead><tr><th>Item</th><th>BOM — components per unit</th></tr></thead>
             <tbody>{db.boms.map((b) => (
               <tr key={b.id}><td><strong>{item(b.itemId)?.name}</strong></td>
-                <td>{b.lines.map((l) => `${item(l.itemId)?.name} × ${l.qtyPerUnit} ${item(l.itemId)?.unit}${l.kind === "Byproduct" ? " (byproduct plus)" : l.kind === "Packing" ? " (packing kam)" : ""}`).join(" · ")}</td></tr>))}
+                <td>{b.lines.map((l) => `${item(l.itemId)?.name} × ${l.qtyPerUnit} ${item(l.itemId)?.unit}${l.kind === "Byproduct" ? " (byproduct added)" : l.kind === "Packing" ? " (packing deducted)" : ""}`).join(" · ")}</td></tr>))}
             </tbody></table></div>
           {db.boms.length === 0 && <p className="muted">No BOM yet.</p>}
         </section>
@@ -186,10 +186,10 @@ export default function Production() {
                 <td><Badge tone={statusTone(a.status)}>{a.status}</Badge></td>
                 <td>{a.status !== "Completed" && <span className="flex">
                   <Link className="btn btn-sm btn-ghost" href={`/issue?job=${encodeURIComponent(a.id)}`}>Issue Components</Link>
-                  {role !== "purchase" && <button className="btn btn-sm" onClick={() => { setRc({ ...rc, jobId: a.id }); setRcQty({}); scrollToId("production-receipt"); setMsg(`${a.number} select ho gaya — neeche Production Receipt mein produced qty bharo.`); }}>Production Receipt</button>}
+                  {role !== "purchase" && <button className="btn btn-sm" onClick={() => { setRc({ ...rc, jobId: a.id }); setRcQty({}); scrollToId("production-receipt"); setMsg(`${a.number} selected — enter the produced quantity in Production Receipt below.`); }}>Production Receipt</button>}
                 </span>}</td></tr>))}
             </tbody></table></div>
-          {shownJobs.length === 0 && <p className="muted mt">{filter === "open-jobs" ? "Koi assembly job open nahi hai — sab complete hain. Upar se naya batch banao." : "No assembly job yet."}</p>}
+          {shownJobs.length === 0 && <p className="muted mt">{filter === "open-jobs" ? "No assembly job is open — all are complete. Create a new batch above." : "No assembly job yet."}</p>}
         </section>
 
         <section className="card" id="production-receipt">
@@ -202,8 +202,8 @@ export default function Production() {
               <Field label="Produced Quantity"><input type="number" inputMode="decimal" min="0" value={rc.qty}
                 onChange={(e) => setRc({ ...rc, qty: e.target.value })} /></Field>
             </div>
-            {rcJob && item(rcJob.itemId)?.category === "Finished Good" && <div className="alert alert-error">Finished machine hai — stock entry Finished Goods page se serial + final testing ke saath hogi, production receipt se nahi.</div>}
-            {rcJob && !rcBom && <><div className="alert alert-error">No BOM for {item(rcJob.itemId)?.name}. Receipt blocked hai — pehle BOM save karo{role === "manager" ? ", ya neeche Manager override reason + component consumption bharo" : " (Manager override kar sakta hai)"}.</div>
+            {rcJob && item(rcJob.itemId)?.category === "Finished Good" && <div className="alert alert-error">This is a finished machine — stock entry is done from the Finished Goods page with serial number + final testing, not through a production receipt.</div>}
+            {rcJob && !rcBom && <><div className="alert alert-error">No BOM for {item(rcJob.itemId)?.name}. Receipt is blocked — save the BOM first{role === "manager" ? ", or enter the Manager override reason + component consumption below" : " (the Manager can override)"}.</div>
               {role === "manager" && <div className="form-grid">
                 <Field label="Manager Override Reason *"><input value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="Why receipt without BOM?" /></Field>
                 <Field label="Component Consumed *"><select value={overrideComp.itemId} onChange={(e) => setOverrideComp({ ...overrideComp, itemId: e.target.value })}>

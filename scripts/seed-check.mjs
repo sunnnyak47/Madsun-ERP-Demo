@@ -37,7 +37,7 @@ for (const niche of NICHE_IDS) {
     noBoss: !JSON.stringify(db).includes("Boss"),
     // 1. Control tower + daily summary
     towerRows: tower.length >= 6 && tower.every((t) => t.href && t.action),
-    summaryText: summary.includes("Daily Summary") && summary.includes("Aaj kya atka hai"),
+    summaryText: summary.includes("Daily Summary") && summary.includes("Pending today"),
     summaryNoMoneyForStore: !dailySummaryText(db, false).includes("₹"),
     waLink: waLink("98140 00101", "test").startsWith("https://wa.me/919814000101?text="),
     // 2. Bahar phansa paisa

@@ -27,7 +27,7 @@ async function compress(file: File): Promise<Blob> {
 /**
  * Optional evidence photos for a document. Camera button on mobile
  * (capture), gallery picker, thumbnails, tap to view full.
- * Never blocks the workflow — document pehle save, photo baad mein.
+ * Never blocks the workflow — save the document first, photo later.
  */
 export default function PhotoAttach({ docType, docId, label = "Photo" }: {
   docType: string; docId: string; label?: string;
@@ -61,17 +61,17 @@ export default function PhotoAttach({ docType, docId, label = "Photo" }: {
         form.append("photo", blob, "photo.jpg");
         const r = await fetch("/api/photos", { method: "POST", body: form });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { setErr(j.error || "Photo upload fail hua."); break; }
+        if (!r.ok) { setErr(j.error || "Photo upload failed."); break; }
       }
       await load();
     } finally { setBusy(false); }
   };
 
   const remove = async (id: string) => {
-    if (!window.confirm("Ye photo hata dein?")) return;
+    if (!window.confirm("Remove this photo?")) return;
     const r = await fetch(`/api/photos/${id}`, { method: "DELETE" });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) setErr(j.error || "Photo delete fail hua.");
+    if (!r.ok) setErr(j.error || "Photo delete failed.");
     await load();
   };
 
@@ -80,7 +80,7 @@ export default function PhotoAttach({ docType, docId, label = "Photo" }: {
     <span className="photo-attach">
       <button type="button" className="btn btn-ghost btn-sm"
         onClick={() => setOpen(!open)} aria-expanded={open}>
-        📷 {label}{count > 0 ? ` (${count})` : ""}
+        {label}{count > 0 ? ` (${count})` : ""}
       </button>
       {open && (
         <span className="photo-panel">
@@ -91,21 +91,21 @@ export default function PhotoAttach({ docType, docId, label = "Photo" }: {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={`/api/photos/${p.id}`} alt="Document photo" loading="lazy"
                   onClick={() => setView(p.id)} />
-                <button type="button" className="photo-del" title="Photo hatayein"
-                  onClick={() => void remove(p.id)}>✕</button>
+                <button type="button" className="photo-del" title="Remove photo" aria-label="Remove photo"
+                  onClick={() => void remove(p.id)}>Remove</button>
               </span>
             ))}
-            {count === 0 && <span className="muted">Abhi koi photo nahi. Maal ki photo saboot ke liye lagayein (optional).</span>}
+            {count === 0 && <span className="muted">No photos yet. Attach a photo of the goods as evidence (optional).</span>}
           </span>
           <span className="flex photo-actions">
             <button type="button" className="btn btn-sm" disabled={busy}
               onClick={() => cameraRef.current?.click()}>
-              {busy ? "Upload ho raha hai…" : "📸 Camera se photo"}
+              {busy ? "Uploading…" : "Take photo with camera"}
             </button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-              onClick={() => galleryRef.current?.click()}>Gallery se chunein</button>
+              onClick={() => galleryRef.current?.click()}>Choose from gallery</button>
           </span>
-          <span className="muted photo-note">Max 5 photo, photo apne aap chhoti ho jati hai.</span>
+          <span className="muted photo-note">Maximum 5 photos; each photo is compressed automatically.</span>
           <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden
             onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
           <input ref={galleryRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden
@@ -122,7 +122,7 @@ export default function PhotoAttach({ docType, docId, label = "Photo" }: {
   );
 }
 
-/** Print reference: "Photos attached: 2 (software mein dekhein)". */
+/** Print reference: "Photos attached: 2 (view in the software)". */
 export function PhotoCountNote({ docType, docId }: { docType: string; docId: string }) {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
@@ -131,5 +131,5 @@ export function PhotoCountNote({ docType, docId }: { docType: string; docId: str
       .catch(() => setCount(0));
   }, [docType, docId]);
   if (!count) return null;
-  return <p className="muted">Photos attached: {count} (software mein document khol kar dekhein)</p>;
+  return <p className="muted">Photos attached: {count} (open the document in the software to view)</p>;
 }

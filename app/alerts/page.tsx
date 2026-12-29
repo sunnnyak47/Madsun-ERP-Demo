@@ -11,9 +11,9 @@ const LABELS: Record<AlertType, string> = {
   po_overdue: "PO delivery overdue (Purchase + Manager)",
   challan: "Returnable challan due / overdue (Store Keeper + Manager)",
   accounts_followup: "Accounts follow-up — GRN bill / dispatch invoice (Purchase + Manager)",
-  daily_digest: "Daily morning digest 8:00 AM IST (sab roles)",
-  rate_hike: "Supplier rate badha (Manager + Purchase)",
-  dead_stock: "Soya hua paisa — dead stock 90+ din (Manager)",
+  daily_digest: "Daily morning digest 8:00 AM IST (all roles)",
+  rate_hike: "Supplier rate increase (Manager + Purchase)",
+  dead_stock: "Idle money — dead stock 90+ days (Manager)",
 };
 interface Settings { enabled: Record<AlertType, boolean>; recipients: Record<Role, string[]>; }
 interface Notif { id: string; type: string; title: string; body: string; link: string; createdAt: string; read: boolean; }
@@ -77,7 +77,7 @@ export default function Alerts() {
           r, emailsText[r].split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean),
         ])) as Record<Role, string[]>;
       await call("/api/alerts/settings", { enabled: settings.enabled, recipients }, "PUT");
-      setMsg("Alert settings save ho gayi.");
+      setMsg("Alert settings saved.");
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : "Save failed."); }
   };
@@ -85,17 +85,17 @@ export default function Alerts() {
   return (
     <>
       <h1>Alerts &amp; Notifications</h1>
-      <p className="sub">Low stock, approval pending, overdue challan/PO — sab alerts yahan dikhte hain.
-        Email setup ho to wahi alerts email par bhi jate hain.</p>
+      <p className="sub">Low stock, pending approvals, overdue challans/POs — all alerts appear here.
+        If email is configured, the same alerts are also sent by email.</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
 
       <section className="card">
-        <h2>Mere alerts {notifs.some((n) => !n.read) && `(${notifs.filter((n) => !n.read).length} naye)`}</h2>
+        <h2>Mere alerts {notifs.some((n) => !n.read) && `(${notifs.filter((n) => !n.read).length} new)`}</h2>
         {notifs.length === 0
-          ? <p className="muted">Abhi koi alert nahi hai. System har ghante check karta hai, aur subah 8 baje daily digest aata hai.</p>
+          ? <p className="muted">No alerts yet. The system checks every hour, and the daily digest arrives at 8:00 AM.</p>
           : <>
-              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void markRead()}>Sab read mark karo</button>
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void markRead()}>Mark all as read</button>
               <div className="table-wrap mt"><table>
                 <thead><tr><th>Time</th><th>Alert</th><th>Detail</th><th></th></tr></thead>
                 <tbody>{notifs.map((n) => (
@@ -104,7 +104,7 @@ export default function Alerts() {
                     <td><b>{n.title}</b>{!n.read && <span className="badge badge-red"> NEW</span>}</td>
                     <td>{n.body}</td>
                     <td><span className="flex">
-                      <Link href={n.link} className="btn btn-sm btn-ghost">Kholein</Link>
+                      <Link href={n.link} className="btn btn-sm btn-ghost">Open</Link>
                       {!n.read && <button className="btn btn-sm btn-ghost" disabled={busy}
                         onClick={() => void markRead(n.id)}>Read</button>}
                     </span></td>
@@ -120,7 +120,7 @@ export default function Alerts() {
             <p className="muted">
               Email status: <b>{emailInfo?.configured
                 ? `Configured (${emailInfo.provider}, from ${emailInfo.from})`
-                : "Not configured — alerts sirf software ke andar aayenge. Email on karne ke liye Vercel env mein RESEND_API_KEY + EMAIL_FROM ya SMTP_HOST/SMTP_USER/SMTP_PASS + EMAIL_FROM set karke redeploy karein."}</b>
+                : "Not configured — alerts will appear only inside the software. To enable email, set RESEND_API_KEY + EMAIL_FROM or SMTP_HOST/SMTP_USER/SMTP_PASS + EMAIL_FROM in Vercel env and redeploy."}</b>
             </p>
             {(Object.keys(LABELS) as AlertType[]).map((t) => (
               <label key={t} className="flex" style={{ padding: "6px 0" }}>
@@ -132,31 +132,31 @@ export default function Alerts() {
             <div className="form-grid mt">
               {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
                 <label key={r} className="field">
-                  <span>{ROLE_LABEL[r]} email(s) — comma se alag karein</span>
+                  <span>{ROLE_LABEL[r]} email(s) — separate with commas</span>
                   <input value={emailsText[r]} placeholder="name@company.com"
                     onChange={(e) => setEmailsText({ ...emailsText, [r]: e.target.value })} />
                 </label>
               ))}
             </div>
             <span className="flex">
-              <button className="btn" disabled={busy} onClick={() => void saveSettings()}>Settings save karo</button>
+              <button className="btn" disabled={busy} onClick={() => void saveSettings()}>Save settings</button>
               <button className="btn btn-ghost" disabled={busy} onClick={async () => {
                 try {
                   const d = await call("/api/alerts/run", {});
-                  setMsg(`Alert check ho gaya: ${d.newAlerts} naye alerts, ${d.emailsSent} email sent, ${d.notConfigured} email not-configured, ${d.suppressed ?? 0} staging-suppressed, ${d.emailsFailed} failed.`);
+                  setMsg(`Alert check complete: ${d.newAlerts} new alerts, ${d.emailsSent} email sent, ${d.notConfigured} email not-configured, ${d.suppressed ?? 0} staging-suppressed, ${d.emailsFailed} failed.`);
                   await load();
                 } catch (e) { setErr(e instanceof Error ? e.message : "Check failed."); }
-              }}>Abhi alert check karo</button>
+              }}>Run alert check now</button>
               <button className="btn btn-ghost" disabled={busy} onClick={async () => {
                 try {
                   const d = await call("/api/alerts/run", { digest: true });
-                  setMsg(`Daily digest check ho gaya: ${d.newAlerts} naye alerts.`);
+                  setMsg(`Daily digest check complete: ${d.newAlerts} new alerts.`);
                   await load();
                 } catch (e) { setErr(e instanceof Error ? e.message : "Digest failed."); }
-              }}>Daily digest abhi bhejo</button>
+              }}>Send daily digest now</button>
             </span>
             <div className="form-grid mt">
-              <label className="field"><span>Test email (khaali chhodo to Manager emails par jayega)</span>
+              <label className="field"><span>Test email (leave blank to send to Manager emails)</span>
                 <input value={testEmail} placeholder="test@company.com"
                   onChange={(e) => setTestEmail(e.target.value)} /></label>
             </div>
@@ -165,13 +165,13 @@ export default function Alerts() {
                 const d = await call("/api/alerts/test", testEmail ? { email: testEmail } : {});
                 setMsg(d.message); await load();
               } catch (e) { setErr(e instanceof Error ? e.message : "Test email failed."); }
-            }}>Test email bhejo</button>
+            }}>Send test email</button>
           </section>
 
           <section className="card mt">
             <h2>Email alert log (latest {log.length})</h2>
             {log.length === 0
-              ? <p className="muted">Abhi koi email alert record nahi hai.</p>
+              ? <p className="muted">No email alert records yet.</p>
               : <div className="table-wrap"><table>
                   <thead><tr><th>Time</th><th>Type</th><th>Subject</th><th>Recipients</th><th>Status</th></tr></thead>
                   <tbody>{log.map((l) => (

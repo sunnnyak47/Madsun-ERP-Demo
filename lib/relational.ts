@@ -1117,7 +1117,7 @@ export function diffSummary(prev: DB, next: DB): string {
   const prevSo = new Map((prev.salesOrders ?? []).map((o) => [o.id, o]));
   for (const o of next.salesOrders ?? []) {
     const before = prevSo.get(o.id);
-    if (!before) parts.push(`Sales order ${o.number} bana (${o.status})`);
+    if (!before) parts.push(`Sales order ${o.number} created (${o.status})`);
     else if (before.status !== o.status) parts.push(`${o.number} ${before.status}→${o.status}${o.closeReason ? `: ${o.closeReason}` : ""}`);
   }
   for (const d of next.dispatches) {

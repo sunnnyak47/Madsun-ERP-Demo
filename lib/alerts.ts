@@ -31,8 +31,8 @@ export const ALERT_LABEL: Record<AlertType, string> = {
   challan: "Returnable challan due / overdue",
   accounts_followup: "Accounts follow-up (GRN bill / dispatch invoice)",
   daily_digest: "Daily morning digest (8:00 AM IST)",
-  rate_hike: "Supplier rate badha (Manager + Purchase)",
-  dead_stock: "Soya hua paisa — dead stock 90+ din (Manager)",
+  rate_hike: "Supplier rate increase (Manager + Purchase)",
+  dead_stock: "Idle money — dead stock over 90 days (Manager)",
 };
 
 export interface AlertSettings {
@@ -175,8 +175,8 @@ function emailHtml(subject: string, lines: string[]): string {
   <div style="border:1px solid #e2e8f0;border-top:none;padding:18px 20px;border-radius:0 0 10px 10px">
     <h2 style="margin:0 0 10px;font-size:17px">${esc(subject)}</h2>
     <ul style="padding-left:18px;margin:0">${items}</ul>
-    <p style="margin:18px 0 0"><a href="${siteUrl()}" style="background:#0f4c81;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Software kholein / Open software</a></p>
-    <p style="color:#667085;font-size:12px;margin-top:16px">Ye automatic alert hai. Settings badalne ke liye software mein Alerts page kholein (Manager only).</p>
+    <p style="margin:18px 0 0"><a href="${siteUrl()}" style="background:#0f4c81;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Open software</a></p>
+    <p style="color:#667085;font-size:12px;margin-top:16px">This is an automatic alert. To change settings, open the Alerts page in the software (Manager only).</p>
   </div></div>`;
 }
 
@@ -187,7 +187,7 @@ export async function sendEmail(
   const cfg = emailConfig();
   if (cfg.suppressed)
     return { ok: false, status: "suppressed-staging",
-      error: `Staging/test environment (${cfg.environment}) — email bheja nahi gaya, sirf log hua. Real email sirf production se jata hai (override: ALLOW_STAGING_EMAIL=true).` };
+      error: `Staging/test environment (${cfg.environment}) — email was not sent, only logged. Real email is sent only from production (override: ALLOW_STAGING_EMAIL=true).` };
   if (!cfg.configured)
     return { ok: false, status: "not-configured", error: "Email is not configured (set RESEND_API_KEY or SMTP_* + EMAIL_FROM in Vercel env)." };
   if (!to.length)
@@ -261,7 +261,7 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
         type: "low_stock",
         dedupeKey: `low_stock:${item.id}:${today}`,
         title: zero ? `OUT OF STOCK: ${item.code}` : `Low stock: ${item.code}`,
-        body: `${item.code} — ${item.name}: stock ${qty} ${item.unit}, reorder level ${item.reorderLevel} ${item.unit}${zero ? " — bilkul khatam hai, turant order karein" : ""}. Bin: ${item.binLocation || "-"}${item.storeNumber ? `, Store Number: ${item.storeNumber}` : ""}.`,
+        body: `${item.code} — ${item.name}: stock ${qty} ${item.unit}, reorder level ${item.reorderLevel} ${item.unit}${zero ? " — completely out of stock, order immediately" : ""}. Bin: ${item.binLocation || "-"}${item.storeNumber ? `, Store Number: ${item.storeNumber}` : ""}.`,
         link: "/items", roles: ["manager", "purchase"],
       });
     }
@@ -274,8 +274,8 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
     events.push({
       type: "pr_approval",
       dedupeKey: age >= 1 ? `pr_reminder:${pr.id}:${today}` : `pr_new:${pr.id}`,
-      title: age >= 1 ? `PR approval pending ${age} din se: ${pr.number}` : `Naya PR approval ke liye: ${pr.number}`,
-      body: `${pr.number}: ${itemName.get(pr.itemId) || pr.itemId}, qty ${pr.qty}, requested by ${pr.requestedBy || pr.createdBy || "-"}${pr.auto ? " (auto-PR, low stock)" : ""}. Manager approval baki hai.`,
+      title: age >= 1 ? `PR approval pending for ${age} days: ${pr.number}` : `New PR for approval: ${pr.number}`,
+      body: `${pr.number}: ${itemName.get(pr.itemId) || pr.itemId}, qty ${pr.qty}, requested by ${pr.requestedBy || pr.createdBy || "-"}${pr.auto ? " (auto-PR, low stock)" : ""}. Manager approval is pending.`,
       link: "/purchase", roles: ["manager"],
     });
   }
@@ -289,7 +289,7 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
       type: "po_overdue",
       dedupeKey: `po_overdue:${po.id}:${today}`,
       title: `PO delivery overdue: ${po.number}`,
-      body: `${po.number}: expected ${po.expectedDate}, ${daysBetween(po.expectedDate, today)} din late, pending qty ${pending}. Supplier se follow-up karein.`,
+      body: `${po.number}: expected ${po.expectedDate}, ${daysBetween(po.expectedDate, today)} days late, pending qty ${pending}. Please follow up with the supplier.`,
       link: "/purchase", roles: ["purchase", "manager"],
     });
   }
@@ -306,15 +306,15 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
         type: "challan",
         dedupeKey: `challan_overdue:${ch.id}:${today}`,
         title: `Challan overdue: ${ch.number}`,
-        body: `${ch.number} (${ch.purpose}, ${ch.partyName}): return date ${ch.expectedReturnDate} thi, ${daysBetween(ch.expectedReturnDate, today)} din overdue, pending qty ${pending}.`,
+        body: `${ch.number} (${ch.purpose}, ${ch.partyName}): return date was ${ch.expectedReturnDate}, ${daysBetween(ch.expectedReturnDate, today)} days overdue, pending qty ${pending}.`,
         link: "/challans", roles: ["store_keeper", "manager"],
       });
     } else if (ch.expectedReturnDate === tomorrow) {
       events.push({
         type: "challan",
         dedupeKey: `challan_due:${ch.id}:${today}`,
-        title: `Challan kal wapas aana hai: ${ch.number}`,
-        body: `${ch.number} (${ch.purpose}, ${ch.partyName}): expected return kal ${ch.expectedReturnDate}, pending qty ${pending}.`,
+        title: `Challan due back tomorrow: ${ch.number}`,
+        body: `${ch.number} (${ch.purpose}, ${ch.partyName}): expected return tomorrow, ${ch.expectedReturnDate}, pending qty ${pending}.`,
         link: "/challans", roles: ["store_keeper", "manager"],
       });
     }
@@ -326,8 +326,8 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
     events.push({
       type: "accounts_followup",
       dedupeKey: `grn_bill:${grn.id}:${today}`,
-      title: `Supplier bill baki: ${grn.number}`,
-      body: `${grn.number} (date ${grn.date}): material aa gaya, supplier bill abhi tak received/match nahi hua (${daysBetween(grn.date, today)} din). Accounts ko bhejein.`,
+      title: `Supplier bill pending: ${grn.number}`,
+      body: `${grn.number} (date ${grn.date}): material has arrived, but the supplier bill has not been received/matched yet (${daysBetween(grn.date, today)} days). Please send it to Accounts.`,
       link: "/purchase", roles: ["purchase", "manager"],
     });
   }
@@ -336,8 +336,8 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
     events.push({
       type: "accounts_followup",
       dedupeKey: `dispatch_invoice:${d.id}:${today}`,
-      title: `Dispatch invoice baki: ${d.number}`,
-      body: `${d.number} (date ${d.date}, order ${d.orderNumber || "-"}): maal dispatch ho gaya, tax invoice abhi tak nahi bana (${daysBetween(d.date, today)} din).`,
+      title: `Dispatch invoice pending: ${d.number}`,
+      body: `${d.number} (date ${d.date}, order ${d.orderNumber || "-"}): goods have been dispatched, but the tax invoice has not been raised yet (${daysBetween(d.date, today)} days).`,
       link: "/dispatch", roles: ["purchase", "manager"],
     });
   }
@@ -347,8 +347,8 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
     events.push({
       type: "rate_hike",
       dedupeKey: `rate_hike:${h.itemId}:${h.newDate}`,
-      title: `Rate badha: ${h.itemName} +${h.hikePct}%`,
-      body: `${h.itemName} (${h.supplierName}): purana rate ${inr(h.prevRate)}/${h.unit} (${h.prevDate}), naya ${inr(h.newRate)}/${h.unit} (${h.newDate}). Saal ka asar ~${inr(h.annualImpact)} (estimate). Supplier se baat karein.`,
+      title: `Rate increase: ${h.itemName} +${h.hikePct}%`,
+      body: `${h.itemName} (${h.supplierName}): old rate ${inr(h.prevRate)}/${h.unit} (${h.prevDate}), new rate ${inr(h.newRate)}/${h.unit} (${h.newDate}). Annual impact ~${inr(h.annualImpact)} (estimate). Please discuss with the supplier.`,
       link: "/control#rate", roles: ["manager", "purchase"],
     });
   }
@@ -361,10 +361,10 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
     events.push({
       type: "dead_stock",
       dedupeKey: `dead_stock:${weekKey}`,
-      title: `Soya hua paisa: ${inr(Math.round(dead.value90))} ka stock 90+ din se pada hai`,
+      title: `Idle money: ${inr(Math.round(dead.value90))} of stock lying idle for over 90 days`,
       body: dead.rows.filter((r) => r.bucket === "90+")
-        .map((r) => `${r.item.name}: ${r.stock} ${r.item.unit} (${inr(Math.round(r.value))}, ${r.idleDays} din)`)
-        .join("; ") + ". Bechne / use karne ka plan banayein.",
+        .map((r) => `${r.item.name}: ${r.stock} ${r.item.unit} (${inr(Math.round(r.value))}, ${r.idleDays} days)`)
+        .join("; ") + ". Please plan to sell or use this stock.",
       link: "/control#dead", roles: ["manager"],
     });
   }
@@ -382,10 +382,10 @@ export function digestLines(db: DB, today = istDate()): string[] {
     `PR approval pending: ${db.prs.filter((p) => p.status === "Pending Approval").length}`,
     `PO delivery overdue: ${count("po_overdue")}`,
     `Returnable challan due/overdue: ${count("challan")}`,
-    `Accounts follow-up (bill/invoice baki): ${count("accounts_followup")}`,
-    `Rate badha (pichle 60 din): ${count("rate_hike")} item`,
-    `Soya hua paisa (90+ din dead stock): ${inr(Math.round(deadStock(db, today).value90))}`,
-    `Kal (${yesterday}): GRN ${db.grns.filter((g) => g.date === yesterday).length}, issue/return/scrap entries ${yMovements.length}, dispatch ${db.dispatches.filter((d) => d.date === yesterday).length}`,
+    `Accounts follow-up (bill/invoice pending): ${count("accounts_followup")}`,
+    `Rate increases (last 60 days): ${count("rate_hike")} items`,
+    `Idle money (dead stock over 90 days): ${inr(Math.round(deadStock(db, today).value90))}`,
+    `Yesterday (${yesterday}): GRN ${db.grns.filter((g) => g.date === yesterday).length}, issue/return/scrap entries ${yMovements.length}, dispatch ${db.dispatches.filter((d) => d.date === yesterday).length}`,
   ];
   return lines;
 }
@@ -578,19 +578,19 @@ export async function sendTestEmail(
   if (cfg.suppressed)
     return {
       ok: false, status: 400,
-      message: `Ye staging/test environment hai (${cfg.environment}) — yahan se real email nahi bheja jata, taaki test ke dauran kisi ko galti se email na jaye. Test email production (live site) se bhejein.`,
+      message: `This is a staging/test environment (${cfg.environment}) — real email is not sent from here, so that nobody receives an email by mistake during testing. Send the test email from production (the live site).`,
     };
   if (!cfg.configured)
     return {
       ok: false, status: 400,
-      message: "Email abhi configured nahi hai. Vercel mein RESEND_API_KEY + EMAIL_FROM, ya SMTP_HOST/SMTP_USER/SMTP_PASS + EMAIL_FROM set karke redeploy karein. Tab tak alerts software ke andar (bell) mein milte rahenge.",
+      message: "Email is not configured yet. Set RESEND_API_KEY + EMAIL_FROM, or SMTP_HOST/SMTP_USER/SMTP_PASS + EMAIL_FROM in Vercel and redeploy. Until then, alerts will continue to appear inside the software (bell).",
     };
   if (!to.length)
-    return { ok: false, status: 400, message: "Pehle Manager recipient email Alerts settings mein add karein, ya test ke liye email likhein." };
+    return { ok: false, status: 400, message: "First add a Manager recipient email in Alerts settings, or enter an email for the test." };
   const result = await sendEmail(to, "[Madsun Factory ERP] Test alert email", [
-    "Ye test email hai — Madsun Factory ERP ke alerts kaam kar rahe hain.",
-    `Bhejne wala: ${actor.displayName} (@${actor.username})`,
-    "Low stock, PR approval, challan overdue jaise alerts isi email par aayenge.",
+    "This is a test email — Madsun Factory ERP alerts are working.",
+    `Sent by: ${actor.displayName} (@${actor.username})`,
+    "Alerts such as low stock, PR approval and challan overdue will be sent to this email.",
   ]);
   await ensureAlertTables();
   await getPool().query(
@@ -602,6 +602,6 @@ export async function sendTestEmail(
   await writeAudit(actor.username, "alert_test_email", "alerts",
     `Test email to ${to.join(", ")}: ${result.status}`);
   return result.ok
-    ? { ok: true, status: 200, message: `Test email bhej diya gaya: ${to.join(", ")} (provider: ${cfg.provider}). Inbox/spam check karein.` }
-    : { ok: false, status: 502, message: `Email fail hua: ${result.error}` };
+    ? { ok: true, status: 200, message: `Test email sent: ${to.join(", ")} (provider: ${cfg.provider}). Please check your inbox/spam.` }
+    : { ok: false, status: 502, message: `Email failed: ${result.error}` };
 }

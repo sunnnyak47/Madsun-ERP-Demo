@@ -107,29 +107,29 @@ export async function addPhoto(
   user: AuthUser, type: string, docId: string, declaredMime: string, buf: Buffer
 ): Promise<PhotoResult> {
   if (!(PHOTO_DOC_TYPES as readonly string[]).includes(type))
-    return { ok: false, status: 400, error: "Photo is document type par attach nahi ho sakti." };
+    return { ok: false, status: 400, error: "A photo cannot be attached to this document type." };
   const docType = type as PhotoDocType;
   if (!buf.length)
-    return { ok: false, status: 400, error: "Photo file khaali hai. Dobara photo lein." };
+    return { ok: false, status: 400, error: "The photo file is empty. Please take the photo again." };
   if (buf.length > MAX_PHOTO_BYTES)
-    return { ok: false, status: 413, error: `Photo bahut badi hai (${(buf.length / 1048576).toFixed(1)} MB). Limit 1.5 MB hai — app photo ko compress karke bhejta hai, dobara try karein.` };
+    return { ok: false, status: 413, error: `The photo is too large (${(buf.length / 1048576).toFixed(1)} MB). The limit is 1.5 MB — the app compresses photos before sending, please try again.` };
   const sniffed = sniffImage(buf);
   if (!sniffed || !ALLOWED[sniffed])
-    return { ok: false, status: 415, error: "Sirf photo (JPEG / PNG / WebP) attach ho sakti hai. Ye file photo nahi lagti." };
+    return { ok: false, status: 415, error: "Only a photo (JPEG / PNG / WebP) can be attached. This file does not look like a photo." };
   if (declaredMime && declaredMime !== sniffed)
-    return { ok: false, status: 415, error: "Photo type match nahi hua. Asli photo file chunein." };
+    return { ok: false, status: 415, error: "Photo type does not match. Please choose an actual photo file." };
 
   const { db } = await loadState();
   const doc = findDoc(db, docType, docId);
   if (!doc)
-    return { ok: false, status: 404, error: "Document nahi mila. Pehle document save karein, phir photo lagayein." };
+    return { ok: false, status: 404, error: "Document not found. Save the document first, then attach the photo." };
 
   await ensurePhotoTables();
   const count = await getPool().query(
     "SELECT count(*)::int AS c FROM boss_document_photos WHERE doc_type=$1 AND doc_id=$2",
     [docType, docId]);
   if ((count.rows[0].c as number) >= MAX_PHOTOS_PER_DOC)
-    return { ok: false, status: 400, error: `Ek document par zyada se zyada ${MAX_PHOTOS_PER_DOC} photo lag sakti hain. Pehle koi purani photo hatayein (Manager).` };
+    return { ok: false, status: 400, error: `A maximum of ${MAX_PHOTOS_PER_DOC} photos can be attached to one document. Please remove an old photo first (Manager).` };
 
   const id = randomUUID();
   const res = await getPool().query(
@@ -164,11 +164,11 @@ export async function deletePhoto(
     `SELECT doc_type, doc_number, uploaded_by, created_at
      FROM boss_document_photos WHERE id=$1`, [id]);
   const row = res.rows[0];
-  if (!row) return { ok: false, status: 404, error: "Photo nahi mili." };
+  if (!row) return { ok: false, status: 404, error: "Photo not found." };
   const sameDay = new Date(row.created_at).toDateString() === new Date().toDateString();
   const own = row.uploaded_by === user.username;
   if (user.role !== "manager" && !(own && sameDay))
-    return { ok: false, status: 403, error: "Ye photo sirf Manager hata sakta hai (apni aaj lagayi photo khud hata sakte hain)." };
+    return { ok: false, status: 403, error: "Only the Manager can remove this photo (you can remove a photo you attached today yourself)." };
   await getPool().query("DELETE FROM boss_document_photos WHERE id=$1", [id]);
   await writeAudit(user.username, "photo_delete", String(row.doc_type),
     `Photo deleted from ${row.doc_number} (uploaded by @${row.uploaded_by})`);

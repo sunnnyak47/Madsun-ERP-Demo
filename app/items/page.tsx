@@ -33,7 +33,7 @@ export default function Items() {
       const it = d.items.find((i) => i.id === itemId);
       if (!it) return "Item not found.";
       if (d.prs.some((r) => r.itemId === it.id && (r.status === "Pending Approval" || r.status === "Approved")))
-        return `${it.name} ka PR pehle se approval/PO ke liye pending hai — duplicate PR nahi banaya. Purchase page par dekho.`;
+        return `A PR for ${it.name} is already pending approval/PO — duplicate PR not created. See the Purchase page.`;
       const pendingOnPO = d.pos.filter((x) => isOpenPO(x))
         .flatMap((x) => x.lines).filter((l) => l.itemId === it.id)
         .reduce((sum, l) => sum + Math.max(0, l.qty - l.receivedQty), 0);
@@ -45,7 +45,7 @@ export default function Items() {
         reason: `Low stock — stock ${stockOf(d, it.id)} ${it.unit}, reorder level ${it.reorderLevel}`,
         status: "Pending Approval" });
     });
-    setErr(e); setMsg(e ? null : "PR created — Manager approval ke liye Purchase page par gaya. Dashboard count bhi update ho gaya.");
+    setErr(e); setMsg(e ? null : "PR created — sent to the Purchase page for Manager approval. Dashboard count updated.");
   };
 
   const add = () => {
@@ -72,12 +72,12 @@ export default function Items() {
       <h1>Items &amp; Stock</h1>
       <p className="sub">Stock is calculated from the ledger. It can never be typed or edited directly — every change needs a GRN, issue, return or scrap entry.</p>
       {(filter === "low" || filter === "all") && (
-        <FilterBanner title={lowOnly ? "Low Stock Items (reorder level par / neeche)" : "Total Items (all active items)"}
+        <FilterBanner title={lowOnly ? "Low Stock Items (at / below reorder level)" : "Total Items (all active items)"}
           count={baseRows.length} onClear={() => setFilter("")} />)}
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
       <div className="card">
         <div className="flex" style={{ justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0 }}>{lowOnly ? `Low stock items (${baseRows.length}) — sabse critical pehle` : `Item master (${baseRows.length})`}</h2>
+          <h2 style={{ margin: 0 }}>{lowOnly ? `Low stock items (${baseRows.length}) — most critical first` : `Item master (${baseRows.length})`}</h2>
           <span className="flex">
             <select style={{ maxWidth: 200 }} aria-label="Filter by Store Number" value={storeFilter} onChange={(e) => setStoreFilter(e.target.value)}>
               <option value="">All Stores</option>{storeOptions.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -99,7 +99,7 @@ export default function Items() {
                 const storeNumber = window.prompt("Store Number (manual, e.g. Store 1):", i.storeNumber ?? ""); if (storeNumber === null) return;
                 const issueType = window.prompt("Issue type (Job-wise / Bulk / Consumable):", i.issueType); if (issueType === null) return;
                 const rate = role === "manager" ? window.prompt("Rate (₹):", String(i.rate)) : String(i.rate); if (rate === null) return;
-                const hsn = window.prompt("HSN code (e-way bill ke liye):", i.hsn ?? ""); if (hsn === null) return;
+                const hsn = window.prompt("HSN code (for e-way bill):", i.hsn ?? ""); if (hsn === null) return;
                 const gstRate = window.prompt("GST rate %:", String(i.gstRate ?? 18)); if (gstRate === null) return;
                 const e = act((d) => { const rec = d.items.find((y) => y.id === i.id); if (!rec) return "Item not found.";
                   if (!["Job-wise", "Bulk", "Consumable"].includes(issueType)) return "Issue type must be Job-wise, Bulk or Consumable.";
@@ -115,8 +115,8 @@ export default function Items() {
               }}>Deactivate</button>}</span></td></tr>); })}
           </tbody></table></div>
         {rows.length === 0 && <p className="muted mt">{lowOnly
-          ? "Koi item low stock mein nahi hai — sab reorder level se upar hai. Kuch karne ki zaroorat nahi."
-          : "Koi item nahi mila. Neeche se naya item add karo, ya Excel import karo."}</p>}
+          ? "No item is in low stock — all items are above reorder level. No action needed."
+          : "No items found. Add a new item below, or import from Excel."}</p>}
       </div>
 
       <section className="card mt">
@@ -137,12 +137,12 @@ export default function Items() {
           <Field label="Safety Stock"><input type="number" inputMode="decimal" min="0" value={f.safetyStock} onChange={(e) => set("safetyStock", e.target.value)} /></Field>
           <Field label="Average Daily Use"><input type="number" inputMode="decimal" min="0" step="any" value={f.avgDailyUse} onChange={(e) => set("avgDailyUse", e.target.value)} placeholder="e.g. 0.13 for 4/month" /></Field>
           <Field label="Issue Type"><select value={f.issueType} onChange={(e) => set("issueType", e.target.value)}><option>Job-wise</option><option>Bulk</option></select></Field>
-          <Field label="HSN Code (e-way bill ke liye)"><input value={f.hsn} onChange={(e) => set("hsn", e.target.value)} placeholder="e.g. 8708" /></Field>
+          <Field label="HSN Code (for e-way bill)"><input value={f.hsn} onChange={(e) => set("hsn", e.target.value)} placeholder="e.g. 8708" /></Field>
           <Field label="GST Rate %"><input type="number" inputMode="decimal" min="0" value={f.gstRate} onChange={(e) => set("gstRate", e.target.value)} /></Field>
-          <Field label="Ek piece ka wazan kg (forging)"><input type="number" inputMode="decimal" min="0" step="any" value={f.weightPerPieceKg} onChange={(e) => set("weightPerPieceKg", e.target.value)} placeholder="jaise 2.8" /></Field>
+          <Field label="Weight per piece, kg (forging)"><input type="number" inputMode="decimal" min="0" step="any" value={f.weightPerPieceKg} onChange={(e) => set("weightPerPieceKg", e.target.value)} placeholder="e.g. 2.8" /></Field>
           <Field label="Forging type"><select value={f.forgingKind} onChange={(e) => set("forgingKind", e.target.value)}>
             <option value="">Normal item</option><option value="Scrap">Scrap</option>
-            <option value="Iron Dust">Iron Dust</option><option value="Packing">Packing (bori/box)</option>
+            <option value="Iron Dust">Iron Dust</option><option value="Packing">Packing (bag/box)</option>
           </select></Field>
           <Field label="Opening Stock"><input type="number" inputMode="decimal" min="0" value={f.opening} onChange={(e) => set("opening", e.target.value)} /></Field>
         </div>

@@ -23,7 +23,7 @@ export default function AlertBell({ compact = false }: { compact?: boolean }) {
       title="Alerts / notifications"
       aria-label={`Alerts${unread > 0 ? `, ${unread} unread` : ""}`}
     >
-      🔔{unread > 0 ? <span className="bell-count">{unread}</span> : compact ? null : " Alerts"}
+      Alerts{unread > 0 ? <span className="bell-count">{unread}</span> : null}
     </Link>
   );
 }

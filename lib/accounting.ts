@@ -60,7 +60,7 @@ export const DEFAULT_ACCOUNTS: SeedAccount[] = [
   ["5005", "Power & Fuel", "Expense", "Direct Expense"],
   ["5006", "Freight & Transport Inward", "Expense", "Direct Expense"],
   ["5007", "Burning Loss (Forging)", "Expense", "Direct Expense"],
-  ["5008", "Packing Expense (Bori/Box)", "Expense", "Direct Expense"],
+  ["5008", "Packing Expense (Bag/Box)", "Expense", "Direct Expense"],
   ["5009", "Grade Downgrade / Rejection Loss", "Expense", "Direct Expense"],
   ["5010", "Die Expense / Re-sinking", "Expense", "Direct Expense"],
   ["5011", "Cutting Charges", "Expense", "Direct Expense"],
@@ -199,22 +199,22 @@ export function purchaseInvoiceLines(db: DB, party: Account, taxable: number,
 }
 
 export function validateVoucher(db: DB, v: Voucher): string | null {
-  if (!v.date || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return `${v.number}: date sahi nahi hai.`;
-  if (!v.lines || v.lines.length < 2) return `${v.number}: kam se kam 2 line chahiye (debit + credit).`;
+  if (!v.date || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return `${v.number}: date is not valid.`;
+  if (!v.lines || v.lines.length < 2) return `${v.number}: at least 2 lines are required (debit + credit).`;
   let dr = 0, cr = 0;
   for (const line of v.lines) {
-    if (!accById(db, line.accountId)) return `${v.number}: line mein account nahi mila.`;
+    if (!accById(db, line.accountId)) return `${v.number}: account not found on a line.`;
     if (!Number.isFinite(line.debit) || !Number.isFinite(line.credit) || line.debit < 0 || line.credit < 0)
-      return `${v.number}: amount galat hai.`;
+      return `${v.number}: amount is invalid.`;
     if (line.debit > 0 && line.credit > 0)
-      return `${v.number}: ek line mein debit aur credit dono nahi ho sakte.`;
+      return `${v.number}: a line cannot have both debit and credit.`;
     if (line.debit === 0 && line.credit === 0)
-      return `${v.number}: khaali line hatao.`;
+      return `${v.number}: remove the empty line.`;
     dr = r2(dr + line.debit); cr = r2(cr + line.credit);
   }
   if (Math.abs(dr - cr) > 0.005)
-    return `${v.number}: Debit ${dr} aur Credit ${cr} barabar nahi — voucher save nahi hoga.`;
-  if (dr <= 0) return `${v.number}: voucher amount 0 hai.`;
+    return `${v.number}: Debit ${dr} and Credit ${cr} do not match — the voucher cannot be saved.`;
+  if (dr <= 0) return `${v.number}: voucher amount is 0.`;
   return null;
 }
 export const voucherTotal = (v: Voucher) => r2(v.lines.reduce((s, l) => s + l.debit, 0));
@@ -582,22 +582,22 @@ export function monthEndChecklist(db: DB, today = todayISO()) {
   const unmatchedBank = (db.bankStatementLines ?? []).filter((l) => !l.matchedVoucherId);
   return [
     { key: "drafts", ok: drafts.length === 0, label: `Unposted draft voucher: ${drafts.length}`,
-      detail: drafts.map((d) => d.number).join(", ") || "Sab post ho gaye" },
-    { key: "cash", ok: cash >= 0, label: `Cash balance ${cash < 0 ? "NEGATIVE hai" : "theek hai"}`,
+      detail: drafts.map((d) => d.number).join(", ") || "All posted" },
+    { key: "cash", ok: cash >= 0, label: `Cash balance ${cash < 0 ? "is NEGATIVE" : "is OK"}`,
       detail: `Cash ₹${cash.toLocaleString("en-IN")}` },
-    { key: "bank", ok: bank >= 0, label: `Bank balance ${bank < 0 ? "NEGATIVE / OD hai" : "theek hai"}`,
+    { key: "bank", ok: bank >= 0, label: `Bank balance ${bank < 0 ? "is NEGATIVE / OD" : "is OK"}`,
       detail: `Bank ₹${bank.toLocaleString("en-IN")}` },
     { key: "trial", ok: tb.tallied, label: "Trial Balance tally",
       detail: `Debit ₹${tb.totalDebit.toLocaleString("en-IN")} = Credit ₹${tb.totalCredit.toLocaleString("en-IN")}` },
     { key: "bs", ok: bs.tallied, label: "Balance Sheet tally (Assets = Liabilities + Capital + Profit)",
-      detail: bs.tallied ? "Tally ho gaya" : `Farak ₹${bs.difference.toLocaleString("en-IN")}` },
+      detail: bs.tallied ? "Tallied" : `Difference ₹${bs.difference.toLocaleString("en-IN")}` },
     { key: "gst", ok: gst.netPayable >= 0, label: "GST net payable",
-      detail: `Output ₹${gst.totalOutput.toLocaleString("en-IN")} − Input ₹${gst.totalInput.toLocaleString("en-IN")} = ₹${gst.netPayable.toLocaleString("en-IN")}${gst.netPayable < 0 ? " (input zyada — refund/adjust check karo)" : ""}` },
+      detail: `Output ₹${gst.totalOutput.toLocaleString("en-IN")} − Input ₹${gst.totalInput.toLocaleString("en-IN")} = ₹${gst.netPayable.toLocaleString("en-IN")}${gst.netPayable < 0 ? " (input is higher — check refund/adjustment)" : ""}` },
     { key: "paydue", ok: pay.overdue === 0, label: `Supplier payment overdue: ₹${pay.overdue.toLocaleString("en-IN")}`,
-      detail: pay.overdueCount ? `${pay.overdueCount} supplier ka payment ruka hai` : "Koi overdue nahi" },
+      detail: pay.overdueCount ? `${pay.overdueCount} supplier payment(s) overdue` : "Nothing overdue" },
     { key: "bankrec", ok: unmatchedBank.length === 0,
       label: `Bank statement unmatched lines: ${unmatchedBank.length}`,
-      detail: unmatchedBank.length ? "Accounts → Bank Rec mein match karo" : "Sab match ho gaya" },
+      detail: unmatchedBank.length ? "Match in Accounts → Bank Rec" : "All matched" },
   ];
 }
 
@@ -689,7 +689,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     push({
       id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
       type: "Journal", date: ret.date, partyAccountId: party.id,
-      narration: `Auto accrual: ${ret.number} (${challan.number}) job-work charges — ${challan.partyName} (estimate, bill aane par confirm karo)`,
+      narration: `Auto accrual: ${ret.number} (${challan.number}) job-work charges — ${challan.partyName} (estimate, confirm when the bill arrives)`,
       lines: [
         L(accByCode(db, "5003")!.id, g.taxable, 0, { gstRate: 18 }),
         L(accByCode(db, "1301")!.id, g.cgst, 0, { gstRate: 18 }),
@@ -730,7 +730,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     push({
       id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
       type: "Journal", date: today,
-      narration: `Auto depreciation: ${asset.name} (${asset.method} ${asset.ratePct}%, saal ${years})`,
+      narration: `Auto depreciation: ${asset.name} (${asset.method} ${asset.ratePct}%, year ${years})`,
       lines: [
         L(accByCode(db, "6005")!.id, amount, 0),
         L(accByCode(db, "1502")!.id, 0, amount),
@@ -812,7 +812,7 @@ export function seedAccounting(db: DB, today = todayISO()) {
     [L(code("1002"), 120000, 0), L(cus(1).id, 0, 120000)], cus(1)));
   // Expenses: wages, power, rent, transport, job-work
   const expenses: [string, number, number, string][] = [
-    ["5004", -60, 86000, "Wages — mahina (demo)"], ["5004", -30, 92000, "Wages — mahina (demo)"],
+    ["5004", -60, 86000, "Wages — monthly (demo)"], ["5004", -30, 92000, "Wages — monthly (demo)"],
     ["5005", -45, 38500, "Power & fuel bill (demo)"], ["5005", -15, 41200, "Power & fuel bill (demo)"],
     ["6001", -58, 35000, "Factory rent (demo)"], ["6001", -28, 35000, "Factory rent (demo)"],
     ["6003", -12, 18400, "Transport & delivery (demo)"],
@@ -828,7 +828,7 @@ export function seedAccounting(db: DB, today = todayISO()) {
         : [L(code(accCode), amount, 0), L(code("1002"), 0, amount)]));
   }
   // Contra: bank se cash nikala
-  V.push(mk("Contra", d(-2), "Bank se cash nikala (demo)",
+  V.push(mk("Contra", d(-2), "Cash withdrawn from bank (demo)",
     [L(code("1001"), 25000, 0), L(code("1002"), 0, 25000)]));
   // Debit/Credit note demo
   const dnParty = sup(2);
@@ -847,7 +847,7 @@ export function seedAccounting(db: DB, today = todayISO()) {
   ];
   db.recurringVouchers = [
     { id: "rec-rent", name: "Factory Rent", type: "Payment", dayOfMonth: 5,
-      narration: "Mahine ka factory rent", active: true,
+      narration: "Monthly factory rent", active: true,
       lines: [L(code("6001"), 35000, 0), L(code("1002"), 0, 35000)] },
     { id: "rec-salary", name: "Office Salary", type: "Payment", dayOfMonth: 7,
       narration: "Office staff salary", active: true,

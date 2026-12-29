@@ -41,18 +41,18 @@ export default function DispatchPage() {
     setSerials(serials.includes(s) ? serials.filter((x) => x !== s) : [...serials, s]);
 
   const createDispatch = () => done(act((d) => {
-    if (!isManager) return "Dispatch note Manager hi banata hai (customer select Manager karta hai).";
+    if (!isManager) return "Only the Manager creates dispatch notes (the Manager selects the customer).";
     const cust = d.customers.find((c) => c.id === f.customerId);
     if (!cust) return "Select the customer.";
     const order = f.salesOrderId
       ? (d.salesOrders ?? []).find((o) => o.id === f.salesOrderId) : undefined;
-    if (f.salesOrderId && !order) return "Sales order nahi mila — page reload karo.";
+    if (f.salesOrderId && !order) return "Sales order not found — reload the page.";
     if (order && order.customerId !== cust.id)
-      return `${order.number} kisi aur customer ka hai — customer match karo.`;
-    if (!f.orderNumber.trim()) return "Customer order number compulsory hai dispatch note par.";
+      return `${order.number} belongs to another customer — match the customer.`;
+    if (!f.orderNumber.trim()) return "Customer order number is compulsory on the dispatch note.";
     if ((!f.transporter.trim() || !f.lrNumber.trim() || !f.vehicle.trim()) &&
-        !window.confirm("Transporter / LR / vehicle blank hai. Dispatch note par ye details honi chahiye — phir bhi dispatch karna hai?"))
-      return "Dispatch cancelled — transporter details bharo.";
+        !window.confirm("Transporter / LR / vehicle is blank. These details should be on the dispatch note — dispatch anyway?"))
+      return "Dispatch cancelled — enter the transporter details.";
     if (!serials.length && !(spare.itemId && +spare.qty > 0))
       return "Select at least one machine serial, or add a spare item quantity.";
     const lines: { itemId: string; qty: number; serials: string[]; gradeId?: string; packingQty?: number; packingItemId?: string; weightKg?: number }[] = [];
@@ -74,7 +74,7 @@ export default function DispatchPage() {
         return `Not enough stock of ${it.name}: available ${stockOf(d, it.id)} ${it.unit}.`;
       // Forging grade chuna ho to usi grade stock se katega.
       if (spare.gradeId && gradeStockOf(d, it.id, spare.gradeId).qty < +spare.qty)
-        return `${gradeLabel(d, spare.gradeId)} stock kam hai: ${gradeStockOf(d, it.id, spare.gradeId).qty} hai.`;
+        return `${gradeLabel(d, spare.gradeId)} stock is insufficient: ${gradeStockOf(d, it.id, spare.gradeId).qty} available.`;
       // Semi-finished sold as spare = treated as finished good for this sale.
       lines.push({ itemId: it.id, qty: +spare.qty, serials: [],
         gradeId: spare.gradeId || undefined,
@@ -157,42 +157,42 @@ export default function DispatchPage() {
   const exportEwayJson = (id: string, number: string) => {
     const json = ewayPortalJson(db, id);
     const data = ewayDataForDispatch(db, id);
-    if (!json || !data) { setErr("E-way data nahi bana — dispatch check karo."); return; }
+    if (!json || !data) { setErr("E-way data could not be prepared — check the dispatch."); return; }
     downloadText(`eway-${number}.json`, json, "application/json");
     setErr(null);
-    setMsg(`E-way JSON download ho gaya — ewaybillgst.gov.in par login karke bulk upload karo, bill wahi banega.` +
-      (data.warnings.length ? ` Dhyaan do: ${data.warnings.join(" ")}` : ""));
+    setMsg(`E-way JSON downloaded — log in to ewaybillgst.gov.in and bulk-upload it; the bill will be generated there.` +
+      (data.warnings.length ? ` Note: ${data.warnings.join(" ")}` : ""));
   };
   const exportEwayExcel = (id: string, number: string) => {
     const rows = ewayCsvRows(db, id);
-    if (!rows) { setErr("E-way data nahi bana."); return; }
+    if (!rows) { setErr("E-way data could not be prepared."); return; }
     downloadXLSX(`eway-${number}.xlsx`, "E-way Bill", rows);
-    setMsg("E-way Excel download ho gaya — hisaab check karne ke liye. Portal upload ke liye JSON wala button use karo.");
+    setMsg("E-way Excel downloaded — for checking the figures. Use the JSON button for portal upload.");
   };
   const markEway = (id: string) => {
-    const num = window.prompt("E-way bill number (portal se bana hua):");
+    const num = window.prompt("E-way bill number (generated on the portal):");
     if (!num?.trim()) return;
     const valid = window.prompt("Validity date (YYYY-MM-DD):", todayISO());
     if (!valid) return;
     done(act((d) => {
       const dsp = d.dispatches.find((x) => x.id === id);
-      if (!dsp) return "Dispatch nahi mila.";
+      if (!dsp) return "Dispatch not found.";
       dsp.ewayBillNumber = num.trim(); dsp.ewayValidTill = valid.trim();
-    }), "E-way bill number save ho gaya. Validity khatam hone se pehle Owner Control mein alert aayega.");
+    }), "E-way bill number saved. An alert will appear in Owner Control before the validity expires.");
   };
 
   /* Sales return */
   const [sr, setSr] = useState({ customerId: "", itemId: "", qty: "1", serial: "", reason: "" });
   const createSalesReturn = () => done(act((d) => {
-    if (!isManager) return "Sales return Manager hi record karta hai (customer select Manager karta hai).";
+    if (!isManager) return "Only the Manager records sales returns (the Manager selects the customer).";
     if (!d.customers.some((c) => c.id === sr.customerId)) return "Select the customer.";
     const it = d.items.find((i) => i.id === sr.itemId);
     if (!it || +sr.qty <= 0) return "Select item and quantity.";
     if (sr.serial.trim()) {
       const u0 = d.finishedUnits.find((x) => x.serial === sr.serial.trim().toUpperCase());
-      if (!u0 || u0.status !== "Dispatched") return `Serial ${sr.serial} dispatched nahi hai — sales return nahi ho sakta.`;
-      if (u0.customerId !== sr.customerId) return `Serial ${sr.serial} kisi aur customer ko dispatched hai.`;
-      if (u0.itemId !== it.id) return `Serial ${sr.serial} ka item match nahi karta.`;
+      if (!u0 || u0.status !== "Dispatched") return `Serial ${sr.serial} is not dispatched — a sales return is not possible.`;
+      if (u0.customerId !== sr.customerId) return `Serial ${sr.serial} was dispatched to another customer.`;
+      if (u0.itemId !== it.id) return `The item for serial ${sr.serial} does not match.`;
     }
     const number = nextNumber(d, "SRET");
     d.salesReturns.unshift({
@@ -236,15 +236,15 @@ export default function DispatchPage() {
   return (
     <>
       <h1>Dispatch &amp; Sales Return</h1>
-      <p className="sub">Dispatch note sale ka proof hai. <b>E-way bill yahan generate nahi hota</b> — dispatch se data taiyaar karke
-        JSON/Excel download milta hai, bill NIC portal (ewaybillgst.gov.in) par upload karke banta hai. Ek-click full-auto e-way bill custom hai.
-        ₹50,000 se upar ke dispatch par e-way bill zaroori hai.</p>
+      <p className="sub">The dispatch note is proof of sale. <b>The e-way bill is not generated here</b> — data is prepared from the dispatch for
+        JSON/Excel download, and the bill is generated by uploading it on the NIC portal (ewaybillgst.gov.in). One-click fully automatic e-way bill generation is a custom feature.
+        An e-way bill is mandatory for dispatches above ₹50,000.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
       {filter === "not-invoiced" && <FilterBanner title="Dispatched, Not Invoiced (pending dispatch)" count={shownDispatches.length} onClear={() => setFilter("")} />}
-      {presetSerial && isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> dispatch ke liye select ho gayi hai — customer aur order number bhar kar dispatch note banao.</div>}
-      {presetSerial && !isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> dispatch ke liye taiyaar hai — dispatch note Manager banayega.</div>}
+      {presetSerial && isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is selected for dispatch — enter the customer and order number to create the dispatch note.</div>}
+      {presetSerial && !isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is ready for dispatch — the Manager will create the dispatch note.</div>}
 
-      {!isManager && <div className="alert alert-info">Dispatch note aur sales return <b>Manager</b> banata hai. Aap dispatch list dekh sakte hain, photo laga sakte hain, invoice mark kar sakte hain aur sales-return inspection decision de sakte hain.</div>}
+      {!isManager && <div className="alert alert-info">Dispatch notes and sales returns are created by the <b>Manager</b>. You can view the dispatch list, attach photos, mark invoices and give sales-return inspection decisions.</div>}
       {isManager && <div className="grid grid-2">
         <section className="card" id="dispatch-form">
           <h2>New Dispatch Note</h2>
@@ -253,18 +253,18 @@ export default function DispatchPage() {
               <option value="">Select customer…</option>
               {db.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
             <FirmSelect value={f.firmId || (serials.length ? db.finishedUnits.find((u) => u.serial === serials[0])?.firmId ?? "" : "")}
-              onChange={(firmId) => setF({ ...f, firmId })} label="Dispatch Company / Firm (machine ki company default)" />
-            <Field label="Sales Order (link karo)"><select value={f.salesOrderId} onChange={(e) => {
+              onChange={(firmId) => setF({ ...f, firmId })} label="Dispatch Company / Firm (machine's company by default)" />
+            <Field label="Sales Order (link)"><select value={f.salesOrderId} onChange={(e) => {
               const o = (db.salesOrders ?? []).find((x) => x.id === e.target.value);
               setF({ ...f, salesOrderId: e.target.value,
                 customerId: o?.customerId ?? f.customerId,
                 orderNumber: o?.customerOrderNumber ?? f.orderNumber });
             }}>
-              <option value="">Bina order dispatch…</option>
+              <option value="">Dispatch without order…</option>
               {(db.salesOrders ?? []).filter(isOpenOrder).map((o) =>
                 <option key={o.id} value={o.id}>{o.number} — {customer(o.customerId)} (delivery {fmtDate(o.deliveryDate)})</option>)}</select></Field>
             <Field label="Customer Order No. *"><input value={f.orderNumber} onChange={(e) => setF({ ...f, orderNumber: e.target.value })} /></Field>
-            <Field label="E-way Distance (km)"><input type="number" inputMode="decimal" min="0" value={f.ewayDistanceKm} onChange={(e) => setF({ ...f, ewayDistanceKm: e.target.value })} placeholder="validity isse banti hai" /></Field>
+            <Field label="E-way Distance (km)"><input type="number" inputMode="decimal" min="0" value={f.ewayDistanceKm} onChange={(e) => setF({ ...f, ewayDistanceKm: e.target.value })} placeholder="validity is calculated from this" /></Field>
             <Field label="Transporter ID (GSTIN)"><input value={f.transporterId} onChange={(e) => setF({ ...f, transporterId: e.target.value })} /></Field>
             <Field label="Transporter"><input value={f.transporter} onChange={(e) => setF({ ...f, transporter: e.target.value })} /></Field>
             <Field label="LR Number"><input value={f.lrNumber} onChange={(e) => setF({ ...f, lrNumber: e.target.value })} /></Field>
@@ -287,7 +287,7 @@ export default function DispatchPage() {
                 .map((i) => <option key={i.id} value={i.id}>{i.name} (stock {stockOf(db, i.id)})</option>)}</select></Field>
             <Field label="Quantity"><input type="number" inputMode="decimal" min="0" value={spare.qty} onChange={(e) => setSpare({ ...spare, qty: e.target.value })} /></Field>
             <Field label="Grade (A/B/C — forging)"><select value={spare.gradeId} onChange={(e) => setSpare({ ...spare, gradeId: e.target.value })}>
-              <option value="">Grade nahi</option>
+              <option value="">No grade</option>
               {(db.grades ?? []).filter((g) => !g.deleted).map((g) => <option key={g.id} value={g.id}>
                 {g.name}{spare.itemId ? ` (grade stock ${gradeStockOf(db, spare.itemId, g.id).qty})` : ""}</option>)}
             </select></Field>
@@ -352,7 +352,7 @@ export default function DispatchPage() {
               <td><Link href={`/print/dispatch/${d.id}`}><strong>{d.number}</strong></Link>
                 <div className="muted">{fmtDate(d.date)}{d.createdBy ? ` · @${d.createdBy}` : ""}</div></td>
               {isManager ? <td>{customer(d.customerId)}<div className="muted">Order {d.orderNumber}</div></td> : <td>Order {d.orderNumber}</td>}
-              <td>{d.lines.map((l) => `${item(l.itemId)?.name}${l.gradeId ? " [" + gradeLabel(db, l.gradeId) + "]" : ""} × ${l.qty}${l.packingQty ? " · " + l.packingQty + " bori" : ""}${l.weightKg ? " · " + l.weightKg + " kg" : ""}${l.serials.length ? " (S/N " + l.serials.join(", ") + ")" : ""}`).join(" · ")}</td>
+              <td>{d.lines.map((l) => `${item(l.itemId)?.name}${l.gradeId ? " [" + gradeLabel(db, l.gradeId) + "]" : ""} × ${l.qty}${l.packingQty ? " · " + l.packingQty + " bags" : ""}${l.weightKg ? " · " + l.weightKg + " kg" : ""}${l.serials.length ? " (S/N " + l.serials.join(", ") + ")" : ""}`).join(" · ")}</td>
               <td>{d.transporter}<div className="muted">LR {d.lrNumber} · {d.vehicle}</div></td>
               <td>{d.invoiced
                 ? <Badge tone="green">Invoiced {d.invoiceNumber}</Badge>
@@ -361,18 +361,18 @@ export default function DispatchPage() {
                 ? <><Badge tone="green">{d.ewayBillNumber}</Badge>
                     <div className="muted">valid till {d.ewayValidTill ? fmtDate(d.ewayValidTill) : "-"}</div></>
                 : ewayNeeded(db, d)
-                  ? <><Badge tone="red">E-way bill zaroori hai</Badge>
-                      <div className="muted">value {inr(Math.round(dispatchValue(db, d)))} — ₹50,000 se upar</div></>
+                  ? <><Badge tone="red">E-way bill required</Badge>
+                      <div className="muted">value {inr(Math.round(dispatchValue(db, d)))} — above ₹50,000</div></>
                   : <span className="muted">value {inr(Math.round(dispatchValue(db, d)))}</span>}
                 {isManager && <span className="flex">
                   <button className="btn btn-sm btn-ghost" onClick={() => exportEwayJson(d.id, d.number)}>E-way JSON</button>
                   <button className="btn btn-sm btn-ghost" onClick={() => exportEwayExcel(d.id, d.number)}>Excel</button>
-                  {!d.ewayBillNumber && <button className="btn btn-sm" onClick={() => markEway(d.id)}>Bill No. likho</button>}
+                  {!d.ewayBillNumber && <button className="btn btn-sm" onClick={() => markEway(d.id)}>Enter Bill No.</button>}
                 </span>}</td>
               <td><PhotoAttach docType="dispatch" docId={d.id} label="Dispatch photo" />
                 {!d.invoiced && <button className="btn btn-sm" onClick={() => markInvoiced(d.id)}>Mark Invoiced</button>}</td></tr>))}
           </tbody></table></div>
-        {shownDispatches.length === 0 && <p className="muted mt">{filter === "not-invoiced" ? "Koi dispatch invoice ke liye pending nahi hai — sab invoiced hain." : "No dispatch yet. Upar se pehla dispatch note banao."}</p>}
+        {shownDispatches.length === 0 && <p className="muted mt">{filter === "not-invoiced" ? "No dispatch is pending invoicing — all are invoiced." : "No dispatch yet. Create the first dispatch note above."}</p>}
       </section>
     </>
   );

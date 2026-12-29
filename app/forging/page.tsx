@@ -68,7 +68,7 @@ export default function ForgingPage() {
       createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Batch save ho gaya — raw kam, grade stock plus, scrap/dust stock mein, bori kam, accounting journal draft Accounts mein approve karo.");
+  }), "Batch saved — raw material deducted, grade stock added, scrap/dust in stock, bags deducted; approve the accounting journal draft in Accounts.");
 
   /* ---- Grade sale / return / transfer ---- */
   const [s, setS] = useState({
@@ -77,24 +77,24 @@ export default function ForgingPage() {
   });
   const saleGrade = grades.find((g) => g.id === s.gradeId);
   const saveSale = () => done(act((d) => {
-    if (!isManager) return "Grade sale Manager hi karta hai (customer select Manager karta hai).";
+    if (!isManager) return "Only the Manager records grade sales (the Manager selects the customer).";
     const r = recordGradeSale(d, {
       customerId: s.customerId, itemId: s.itemId, gradeId: s.gradeId,
       qty: +s.qty, rate: s.rate === "" ? undefined : +s.rate,
       vehicle: s.vehicle, transporter: s.transporter, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Sale ho gayi — dispatch bana, usi grade se stock kata, bori counting dispatch par, sales invoice draft Accounts mein.");
+  }), "Sale recorded — dispatch created, stock deducted from the same grade, bag counting on the dispatch, sales invoice draft in Accounts.");
   const [ret, setRet] = useState({ qty: "", reason: "" });
   const saveReturn = () => done(act((d) => {
-    if (!isManager) return "Sales return Manager hi record karta hai.";
+    if (!isManager) return "Only the Manager records sales returns.";
     const r = recordGradeReturn(d, {
       customerId: s.customerId, itemId: s.itemId, gradeId: s.gradeId,
       qty: +ret.qty, rate: s.rate === "" ? undefined : +s.rate,
       reason: ret.reason, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Maal wapas stock mein plus ho gaya, credit note draft Accounts mein approve karo.");
+  }), "Material added back to stock; approve the credit note draft in Accounts.");
   const [tr, setTr] = useState({
     itemId: "", fromGradeId: "", toGradeId: "", qty: "", reason: "",
     scrapItemId: "", scrapRate: "",
@@ -105,7 +105,7 @@ export default function ForgingPage() {
       qty: +tr.qty, reason: tr.reason, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Quality transfer ho gaya — rejection grade mein stock chala gaya, downgrade loss draft Accounts mein.");
+  }), "Quality transfer done — stock moved to the rejection grade; downgrade loss draft in Accounts.");
   const saveScrap = () => done(act((d) => {
     const r = transferGradeToScrap(d, {
       itemId: tr.itemId, gradeId: tr.fromGradeId, qty: +tr.qty,
@@ -114,20 +114,20 @@ export default function ForgingPage() {
       reason: tr.reason, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Maal scrap mein chala gaya — scrap kg stock plus, accounting adjustment draft bana.");
+  }), "Material moved to scrap — scrap kg stock added, accounting adjustment draft created.");
 
   /* ---- Grade + packing config (Manager) ---- */
   const [g, setG] = useState({ code: "", name: "", valueRate: "", saleRate: "", isRejection: true });
   const saveGrade = () => done(act((d) => {
-    if (!isManager) return "Grade category Manager set karta hai.";
+    if (!isManager) return "Only the Manager sets grade categories.";
     const r = addGrade(d, g.code, g.name, +g.valueRate || 0, +g.saleRate || 0, g.isRejection);
     if ("error" in r) return r.error;
-  }), "Nayi grade category ban gayi — production mein ab ye grade bhi milega.");
+  }), "New grade category created — this grade will now be available in production.");
   const [pk, setPk] = useState({ itemId: "", packingItemId: "", piecesPerPack: "100", ratePerPack: "" });
   const savePacking = () => done(act((d) => {
-    if (!isManager) return "Packing rule Manager set karta hai.";
-    if (!pk.itemId || !pk.packingItemId) return "Item aur bori/box dono select karo.";
-    if (!(+pk.piecesPerPack > 0)) return "Kitne piece par 1 bori — ye daalo (jaise 100).";
+    if (!isManager) return "Only the Manager sets packing rules.";
+    if (!pk.itemId || !pk.packingItemId) return "Select both the item and the bag/box.";
+    if (!(+pk.piecesPerPack > 0)) return "Enter pieces per bag (e.g. 100).";
     for (const r of d.packingRules ?? [])
       if (r.itemId === pk.itemId) r.active = false;
     d.packingRules = d.packingRules ?? [];
@@ -138,7 +138,7 @@ export default function ForgingPage() {
       ratePerPack: +pk.ratePerPack || (d.items.find((i) => i.id === pk.packingItemId)?.rate ?? 0),
       active: true,
     });
-  }), "Packing rule set ho gaya — production/dispatch par bori apne aap kategi, kharcha accounting mein jayega.");
+  }), "Packing rule set — bags will be deducted automatically on production/dispatch and the cost will go into accounting.");
 
   /* ---- Bill correction (Manager-only) ---- */
   const [bc, setBc] = useState({
@@ -146,14 +146,14 @@ export default function ForgingPage() {
   });
   const bcDispatch = db.dispatches.find((d) => d.id === bc.dispatchId);
   const saveCorrection = () => done(act((d) => {
-    if (!isManager) return "Bill correction sirf Manager kar sakta hai.";
+    if (!isManager) return "Only the Manager can make bill corrections.";
     const r = correctBillGrade(d, {
       dispatchId: bc.dispatchId, itemId: bc.itemId,
       fromGradeId: bc.fromGradeId, toGradeId: bc.toGradeId,
       qty: +bc.qty, reason: bc.reason, correctedBy: user?.username ?? "Manager",
     });
     if ("error" in r) return r.error;
-  }), "Bill correction ho gaya — record A/B sahi ho gaya, grade stock + accounting adjust, audit mein purana + naya dono hai.");
+  }), "Bill correction done — the A/B record is corrected, grade stock + accounting adjusted, and both old and new values are in the audit trail.");
 
   /* ---- GSTR-2B ---- */
   const [period, setPeriod] = useState("");
@@ -171,13 +171,13 @@ export default function ForgingPage() {
         const rows = (sheets[0]?.data ?? sheets) as unknown[][];
         lines = parseGstr2bRows(rows, period || undefined);
       }
-      if (!lines.length) { setErr("File mein 2B line nahi mili — portal se download ki Excel/JSON hi daalo (GSTIN + invoice number wali)."); return; }
+      if (!lines.length) { setErr("No 2B lines found in the file — upload the Excel/JSON downloaded from the portal (with GSTIN + invoice number)."); return; }
       done(act((d) => {
-        if (!isManager) return "GSTR-2B import Manager hi karta hai.";
+        if (!isManager) return "Only the Manager imports GSTR-2B.";
         importGstr2b(d, lines);
-      }), `${lines.length} 2B line import ho gayi — neeche match/mismatch dekho.`);
+      }), `${lines.length} 2B lines imported — see matches/mismatches below.`);
     } catch {
-      setErr("File padh nahi payi — portal wali Excel (.xlsx), CSV ya JSON daalo.");
+      setErr("Could not read the file — upload the portal Excel (.xlsx), CSV or JSON.");
     }
   };
 
@@ -187,11 +187,11 @@ export default function ForgingPage() {
 
   return (
     <div>
-      <h1>🔥 Forging Pack — Batch, Grade, Rejection</h1>
+      <h1>Forging Pack — Batch, Grade, Rejection</h1>
       <p className="sub">
-        Ek production entry: raw kg issue, A/B/C/D/E grade piece, scrap + iron dust
-        apne aap stock mein. Har entry accounting se judi hai — journal/invoice
-        draft banta hai, Manager Accounts mein approve karta hai.
+        One production entry: raw kg issued, A/B/C/D/E grade pieces, scrap + iron dust
+        added to stock automatically. Every entry is linked to accounting — a journal/invoice
+        draft is created and the Manager approves it in Accounts.
       </p>
       {err && <div className="alert alert-error mt">{err}</div>}
       {msg && <div className="alert alert-ok mt">{msg}</div>}
@@ -202,40 +202,40 @@ export default function ForgingPage() {
           <div className="muted">{summary.length} item-grade</div></div>
         <div className="card"><div className="stat-label">Rejection (B/C) stock value</div>
           <div className="stat-num">{isManager || role === "purchase" ? inr(rejectionValue) : "—"}</div>
-          <div className="muted">resale ya scrap — dono yahin se</div></div>
+          <div className="muted">resale or scrap — both from here</div></div>
         <div className="card"><div className="stat-label">Forging batch</div>
           <div className="stat-num">{(db.forgingBatches ?? []).length}</div>
-          <div className="muted">aakhri: {(db.forgingBatches ?? [])[0]?.number ?? "-"}</div></div>
+          <div className="muted">last: {(db.forgingBatches ?? [])[0]?.number ?? "-"}</div></div>
         <div className="card"><div className="stat-label">GSTR-2B match</div>
-          <div className="stat-num">{isManager ? `${match.matched} ✓` : "—"}</div>
+          <div className="stat-num">{isManager ? `${match.matched}` : "—"}</div>
           <div className="muted">{isManager
-            ? `${match.mismatch} amount farak · ${match.onlyIn2b} sirf 2B · ${match.onlyInBook} sirf book`
+            ? `${match.mismatch} amount difference · ${match.onlyIn2b} only in 2B · ${match.onlyInBook} only in books`
             : "Manager-only"}</div></div>
       </div>
 
       {/* ---------- 1+2 Production ek entry ---------- */}
       <div className="card mt">
-        <h2>1. Production ek entry — batch grade-wise</h2>
+        <h2>1. Production in one entry — batch grade-wise</h2>
         <p className="muted">
-          Jaise 700 kg iron issue, usmein se A/B/C piece bane, scrap nikla, iron
-          dust nikli — sab ek entry mein, byproduct apne aap stock mein.
+          For example, 700 kg iron issued, A/B/C pieces produced from it, scrap and iron
+          dust generated — all in one entry, byproducts added to stock automatically.
           Weight balance: issue = piece weight + scrap + dust + burning loss.
         </p>
         <div className="form-grid mt">
-          <Field label="Raw material (kg wala)">
+          <Field label="Raw material (in kg)">
             <select value={p.rawItemId} onChange={(e) => setP({ ...p, rawItemId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {rawItems.map((i) => <option key={i.id} value={i.id}>
                 {i.code} — {i.name} (stock {itemStockOf(db, i.id)} {i.unit})</option>)}
             </select></Field>
           <Field label="Issue weight (kg)">
             <input type="number" value={p.issueKg}
               onChange={(e) => setP({ ...p, issueKg: e.target.value })} /></Field>
-          <Field label="Output item (piece banta hai)">
+          <Field label="Output item (pieces produced)">
             <select value={p.outputItemId} onChange={(e) => setP({ ...p, outputItemId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {outputItems.map((i) => <option key={i.id} value={i.id}>
-                {i.code} — {i.name}{i.weightPerPieceKg ? ` (${i.weightPerPieceKg} kg/pc)` : " (kg/pc master mein daalo)"}</option>)}
+                {i.code} — {i.name}{i.weightPerPieceKg ? ` (${i.weightPerPieceKg} kg/pc)` : " (enter kg/pc in item master)"}</option>)}
             </select></Field>
           {grades.map((gr) => (
             <Field key={gr.id} label={`${gr.name} — piece qty`}>
@@ -244,21 +244,21 @@ export default function ForgingPage() {
             </Field>))}
           <Field label="Scrap item">
             <select value={p.scrapItemId} onChange={(e) => setP({ ...p, scrapItemId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {scrapItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
             </select></Field>
-          <Field label="Scrap nikla (kg)">
+          <Field label="Scrap generated (kg)">
             <input type="number" value={p.scrapKg}
               onChange={(e) => setP({ ...p, scrapKg: e.target.value })} /></Field>
           <Field label="Iron dust item">
             <select value={p.dustItemId} onChange={(e) => setP({ ...p, dustItemId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {scrapItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
             </select></Field>
-          <Field label="Iron dust nikli (kg)">
+          <Field label="Iron dust generated (kg)">
             <input type="number" value={p.dustKg}
               onChange={(e) => setP({ ...p, dustKg: e.target.value })} /></Field>
-          <Field label="Burning loss (kg) — khaali chhodo to apne aap">
+          <Field label="Burning loss (kg) — leave blank to calculate automatically">
             <input type="number" value={p.burningLossKg}
               onChange={(e) => setP({ ...p, burningLossKg: e.target.value })} /></Field>
           <Field label="Machine">
@@ -269,7 +269,7 @@ export default function ForgingPage() {
           <Field label="Heat number (traceability)">
             <input value={p.heatNumber} placeholder="H-2481"
               onChange={(e) => setP({ ...p, heatNumber: e.target.value })} /></Field>
-          <Field label="Die code (shots auto badhenge)">
+          <Field label="Die code (shots increase automatically)">
             <input value={p.dieId} placeholder="DIE-01"
               onChange={(e) => setP({ ...p, dieId: e.target.value })} /></Field>
           <Field label="Shift">
@@ -285,27 +285,27 @@ export default function ForgingPage() {
         <div className={bal.variancePct > 2 ? "alert alert-error mt" : "alert alert-info mt"}>
           Weight balance: issue <b>{p.issueKg || 0} kg</b> = piece {bal.outputKg} kg
           ({totalPieces} pc) + scrap {bal.scrapKg} + dust {bal.dustKg} + burning {bal.burningKg}
-          {" "}= {bal.accounted} kg · farak {bal.varianceKg} kg ({bal.variancePct}%)
-          {bal.variancePct > 2 ? " — WARNING farak zyada hai, weight check karo" : " ✓"}
+          {" "}= {bal.accounted} kg · difference {bal.varianceKg} kg ({bal.variancePct}%)
+          {bal.variancePct > 2 ? " — WARNING: difference is high, check the weights" : " — within limit"}
           {bomCalc.consumption.length > 0 && <>
-            <br />BOM auto: {bomCalc.consumption.map((c) => `${c.itemName} ${c.qty} ${c.unit} kam`).join(", ")}
-            {bomCalc.byproducts.length > 0 && ` · byproduct plus: ${bomCalc.byproducts.map((c) => `${c.itemName} ${c.qty} ${c.unit}`).join(", ")}`}
+            <br />BOM auto: {bomCalc.consumption.map((c) => `${c.itemName} ${c.qty} ${c.unit} deducted`).join(", ")}
+            {bomCalc.byproducts.length > 0 && ` · byproduct added: ${bomCalc.byproducts.map((c) => `${c.itemName} ${c.qty} ${c.unit}`).join(", ")}`}
             {bomCalc.packing.length > 0 && ` · packing: ${bomCalc.packing.map((c) => `${c.qty} ${c.unit} ${c.itemName}`).join(", ")}`}
           </>}
         </div>
         <label className="mt" style={{ display: "block" }}>
           <input type="checkbox" checked={p.confirmVariance}
             onChange={(e) => setP({ ...p, confirmVariance: e.target.checked })} />
-          {" "}Weight farak sahi hai, confirm karke save karo
+          {" "}The weight difference is correct; confirm and save
         </label>
         <button className="btn mt" disabled={saving} onClick={saveBatch}>
-          Batch save karo (stock + accounting draft)
+          Save Batch (stock + accounting draft)
         </button>
 
         {(db.forgingBatches ?? []).length > 0 && (
           <div className="table-wrap mt"><table>
             <thead><tr><th>Batch</th><th>Date</th><th>Raw issue</th><th>Output grade-wise</th>
-              <th>Scrap / Dust</th><th>Burning</th><th>Bori</th></tr></thead>
+              <th>Scrap / Dust</th><th>Burning</th><th>Bags</th></tr></thead>
             <tbody>{(db.forgingBatches ?? []).slice(0, 10).map((b) => (
               <tr key={b.id}>
                 <td>{b.number}</td><td>{fmtDate(b.date)}</td>
@@ -322,8 +322,8 @@ export default function ForgingPage() {
       {/* ---------- Grade stock ---------- */}
       <div className="card mt">
         <h2>2. Grade-wise stock (A / B / C…)</h2>
-        <p className="muted">Har category ka alag stock, alag rate. B bika to B se katega,
-          A bika to A se — stock aur accounting dono sahi grade se.</p>
+        <p className="muted">Each category has separate stock and a separate rate. If B is sold it is deducted from B,
+          if A is sold from A — stock and accounting both use the correct grade.</p>
         <div className="table-wrap mt"><table>
           <thead><tr><th>Item code</th><th>Item</th><th>Grade</th><th>Qty</th>
             <th>Weight</th><th>Value</th></tr></thead>
@@ -334,7 +334,7 @@ export default function ForgingPage() {
               <td>{r.qty} {r.unit}</td><td>{r.weightKg} kg</td>
               <td>{isManager || role === "purchase" ? inr(r.value) : "—"}</td>
             </tr>))}
-            {summary.length === 0 && <tr><td colSpan={6}>Abhi grade stock nahi — pehle batch production daalo.</td></tr>}
+            {summary.length === 0 && <tr><td colSpan={6}>No grade stock yet — record batch production first.</td></tr>}
           </tbody>
         </table></div>
       </div>
@@ -347,24 +347,24 @@ export default function ForgingPage() {
             <Field label="Customer">
               <select value={s.customerId} disabled={!isManager}
                 onChange={(e) => setS({ ...s, customerId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {db.customers.filter((c) => !c.deleted).map((c) =>
                   <option key={c.id} value={c.id}>{c.name}</option>)}
               </select></Field>
             <Field label="Item">
               <select value={s.itemId} onChange={(e) => setS({ ...s, itemId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {outputItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
               </select></Field>
             <Field label="Grade">
               <select value={s.gradeId} onChange={(e) => setS({ ...s, gradeId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {grades.map((gr) => <option key={gr.id} value={gr.id}>
                   {gr.name}{s.itemId ? ` (stock ${gradeStockOf(db, s.itemId, gr.id).qty})` : ""}</option>)}
               </select></Field>
             <Field label="Qty (piece)">
               <input type="number" value={s.qty} onChange={(e) => setS({ ...s, qty: e.target.value })} /></Field>
-            <Field label={`Rate ₹/piece (khaali = grade rate${saleGrade?.saleRate ? ` ${saleGrade.saleRate}` : ""})`}>
+            <Field label={`Rate ₹/piece (blank = grade rate${saleGrade?.saleRate ? ` ${saleGrade.saleRate}` : ""})`}>
               <input type="number" value={s.rate} onChange={(e) => setS({ ...s, rate: e.target.value })} /></Field>
             <Field label="Vehicle">
               <input value={s.vehicle} onChange={(e) => setS({ ...s, vehicle: e.target.value })} /></Field>
@@ -372,9 +372,9 @@ export default function ForgingPage() {
               <input value={s.transporter} onChange={(e) => setS({ ...s, transporter: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving || !isManager} onClick={saveSale}>
-            {saleGrade?.isRejection ? "Rejection resale karo" : "Grade sale karo"}
+            {saleGrade?.isRejection ? "Record Rejection Resale" : "Record Grade Sale"}
           </button>
-          <h3 className="mt">Maal wapas aaya (sales return)</h3>
+          <h3 className="mt">Material returned (sales return)</h3>
           <div className="form-grid mt">
             <Field label="Return qty">
               <input type="number" value={ret.qty}
@@ -383,59 +383,59 @@ export default function ForgingPage() {
               <input value={ret.reason} onChange={(e) => setRet({ ...ret, reason: e.target.value })} /></Field>
           </div>
           <button className="btn btn-ghost mt" disabled={saving || !isManager} onClick={saveReturn}>
-            Return stock mein plus karo
+            Add Return to Stock
           </button>
         </div>
 
         <div className="card">
           <h2>4. Rejection quality / scrap transfer</h2>
-          <p className="muted">A se B/C quality mein bhejo, ya jo bilkul nahi bik raha
-            use scrap mein — scrap ka alag rate, accounting adjustment auto.
-            Repair wala kuch nahi hota, grade-wise hi chalta hai.</p>
+          <p className="muted">Move stock from A to B/C quality, or move what is not selling at all
+            to scrap — scrap has a separate rate and the accounting adjustment is automatic.
+            There is no repair route; everything moves grade-wise.</p>
           <div className="form-grid mt">
             <Field label="Item">
               <select value={tr.itemId} onChange={(e) => setTr({ ...tr, itemId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {outputItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
               </select></Field>
-            <Field label="Kis grade se">
+            <Field label="From grade">
               <select value={tr.fromGradeId} onChange={(e) => setTr({ ...tr, fromGradeId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {grades.map((gr) => <option key={gr.id} value={gr.id}>
                   {gr.name}{tr.itemId ? ` (stock ${gradeStockOf(db, tr.itemId, gr.id).qty})` : ""}</option>)}
               </select></Field>
-            <Field label="Kis grade mein (quality transfer)">
+            <Field label="To grade (quality transfer)">
               <select value={tr.toGradeId} onChange={(e) => setTr({ ...tr, toGradeId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {grades.map((gr) => <option key={gr.id} value={gr.id}>{gr.name}</option>)}
               </select></Field>
             <Field label="Qty (piece)">
               <input type="number" value={tr.qty} onChange={(e) => setTr({ ...tr, qty: e.target.value })} /></Field>
             <Field label="Reason (compulsory)">
               <input value={tr.reason} onChange={(e) => setTr({ ...tr, reason: e.target.value })} /></Field>
-            <Field label="Scrap item (scrap transfer ke liye)">
+            <Field label="Scrap item (for scrap transfer)">
               <select value={tr.scrapItemId} onChange={(e) => setTr({ ...tr, scrapItemId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {scrapItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
               </select></Field>
             <Field label="Scrap rate ₹/kg">
               <input type="number" value={tr.scrapRate}
                 onChange={(e) => setTr({ ...tr, scrapRate: e.target.value })} /></Field>
           </div>
-          <button className="btn mt" disabled={saving} onClick={saveQuality}>Quality transfer karo</button>
+          <button className="btn mt" disabled={saving} onClick={saveQuality}>Transfer Quality</button>
           <button className="btn btn-ghost mt" disabled={saving} onClick={saveScrap}
-            style={{ marginLeft: 8 }}>Scrap mein bhejo</button>
+            style={{ marginLeft: 8 }}>Move to Scrap</button>
         </div>
       </div>
 
       {/* ---------- Config ---------- */}
       <div className="grid grid-2 mt">
         <div className="card">
-          <h2>5. Grade category set karo {isManager ? "" : "(Manager)"}</h2>
-          <p className="muted">Kitni category banani hain ye aapke haath mein hai —
-            A first quality, B rejected, C/D/E jitni chahiye banao.</p>
+          <h2>5. Set Grade Categories {isManager ? "" : "(Manager)"}</h2>
+          <p className="muted">You decide how many categories to create —
+            A first quality, B rejected, and C/D/E as needed.</p>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Code</th><th>Naam</th><th>Stock value rate</th><th>Sale rate</th><th>Type</th></tr></thead>
+            <thead><tr><th>Code</th><th>Name</th><th>Stock value rate</th><th>Sale rate</th><th>Type</th></tr></thead>
             <tbody>{grades.map((gr) => (
               <tr key={gr.id}><td>{gr.code}</td><td>{gr.name}</td>
                 <td>{isManager || role === "purchase" ? inr(gr.valueRate) : "—"}</td>
@@ -443,9 +443,9 @@ export default function ForgingPage() {
                 <td>{gr.isRejection ? "Rejection" : "First quality"}</td></tr>))}
             </tbody></table></div>
           <div className="form-grid mt">
-            <Field label="Naya grade code (D / E…)">
+            <Field label="New grade code (D / E…)">
               <input value={g.code} onChange={(e) => setG({ ...g, code: e.target.value })} /></Field>
-            <Field label="Naam">
+            <Field label="Name">
               <input value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} /></Field>
             <Field label="Stock value rate ₹/piece">
               <input type="number" value={g.valueRate}
@@ -457,60 +457,60 @@ export default function ForgingPage() {
           <label className="mt" style={{ display: "block" }}>
             <input type="checkbox" checked={g.isRejection}
               onChange={(e) => setG({ ...g, isRejection: e.target.checked })} />
-            {" "}Ye rejection grade hai
+            {" "}This is a rejection grade
           </label>
           <button className="btn mt" disabled={saving || !isManager} onClick={saveGrade}>
-            Grade banao</button>
+            Create Grade</button>
         </div>
 
         <div className="card">
-          <h2>6. Packing / bori rule {isManager ? "" : "(Manager)"}</h2>
-          <p className="muted">Rule aap apne end se daalo — jaise 100 piece = 1 bori.
-            Production/dispatch par bori apne aap kategi, kharcha accounting
-            expense mein jayega, counting dispatch par dikhegi.</p>
+          <h2>6. Packing / Bag Rule {isManager ? "" : "(Manager)"}</h2>
+          <p className="muted">Set the rule at your end — e.g. 100 pieces = 1 bag.
+            Bags are deducted automatically on production/dispatch, the cost goes to accounting
+            expense, and the count shows on the dispatch.</p>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Item</th><th>Rule</th><th>Bori</th><th>Rate</th></tr></thead>
+            <thead><tr><th>Item</th><th>Rule</th><th>Bag</th><th>Rate</th></tr></thead>
             <tbody>{(db.packingRules ?? []).filter((r) => r.active).map((r) => (
               <tr key={r.id}><td>{item(r.itemId)?.name}</td>
-                <td>{r.piecesPerPack} piece = 1 bori</td>
+                <td>{r.piecesPerPack} pieces = 1 bag</td>
                 <td>{item(r.packingItemId)?.name}</td>
                 <td>{isManager || role === "purchase" ? inr(r.ratePerPack) : "—"}</td></tr>))}
               {(db.packingRules ?? []).filter((r) => r.active).length === 0 &&
-                <tr><td colSpan={4}>Abhi koi packing rule nahi.</td></tr>}
+                <tr><td colSpan={4}>No packing rule yet.</td></tr>}
             </tbody></table></div>
           <div className="form-grid mt">
             <Field label="Item">
               <select value={pk.itemId} onChange={(e) => setPk({ ...pk, itemId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {outputItems.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
               </select></Field>
-            <Field label="Bori / box item">
+            <Field label="Bag / box item">
               <select value={pk.packingItemId}
                 onChange={(e) => setPk({ ...pk, packingItemId: e.target.value })}>
-                <option value="">Select karo</option>
+                <option value="">Select</option>
                 {packingItems.map((i) => <option key={i.id} value={i.id}>
                   {i.code} — {i.name} (stock {itemStockOf(db, i.id)})</option>)}
               </select></Field>
-            <Field label="Kitne piece = 1 bori">
+            <Field label="Pieces per bag">
               <input type="number" value={pk.piecesPerPack}
                 onChange={(e) => setPk({ ...pk, piecesPerPack: e.target.value })} /></Field>
-            <Field label="Bori rate ₹">
+            <Field label="Bag rate ₹">
               <input type="number" value={pk.ratePerPack}
                 onChange={(e) => setPk({ ...pk, ratePerPack: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving || !isManager} onClick={savePacking}>
-            Packing rule set karo</button>
+            Set Packing Rule</button>
         </div>
       </div>
 
       {/* ---------- Bill correction ---------- */}
       <div className="card mt">
-        <h2>7. Bill correction — A ki jagah B ka bill kat gaya {isManager ? "" : "(Manager-only)"}</h2>
+        <h2>7. Bill Correction — billed as B instead of A {isManager ? "" : "(Manager-only)"}</h2>
         <p className="muted">
-          Bill client ko chala gaya, accept bhi ho gaya, lekin galti se grade
-          galat kat gaya — yahan record adjust karo. Grade stock aur accounting
-          dono theek ho jayenge, audit mein purana aur naya dono rahega,
-          reason compulsory hai.
+          The bill has gone to the client and been accepted, but the wrong grade was
+          billed by mistake — adjust the record here. Grade stock and accounting
+          will both be corrected, old and new values will remain in the audit trail,
+          and a reason is compulsory.
         </p>
         <div className="form-grid mt">
           <Field label="Dispatch / bill">
@@ -521,7 +521,7 @@ export default function ForgingPage() {
                   itemId: d?.lines[0]?.itemId ?? "",
                   fromGradeId: d?.lines[0]?.gradeId ?? "" });
               }}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {db.dispatches.slice(0, 30).map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.number} · {fmtDate(d.date)} · {d.lines.map((l) =>
@@ -531,20 +531,20 @@ export default function ForgingPage() {
           <Field label="Item">
             <select value={bc.itemId} disabled={!isManager}
               onChange={(e) => setBc({ ...bc, itemId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {(bcDispatch?.lines ?? []).map((l, i) => (
                 <option key={i} value={l.itemId}>{item(l.itemId)?.name} × {l.qty}</option>))}
             </select></Field>
-          <Field label="Galat grade (bill par kata)">
+          <Field label="Wrong grade (billed)">
             <select value={bc.fromGradeId} disabled={!isManager}
               onChange={(e) => setBc({ ...bc, fromGradeId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {grades.map((gr) => <option key={gr.id} value={gr.id}>{gr.name}</option>)}
             </select></Field>
-          <Field label="Sahi grade (asli maal)">
+          <Field label="Correct grade (actual material)">
             <select value={bc.toGradeId} disabled={!isManager}
               onChange={(e) => setBc({ ...bc, toGradeId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {grades.map((gr) => <option key={gr.id} value={gr.id}>{gr.name}</option>)}
             </select></Field>
           <Field label="Qty (piece)">
@@ -555,11 +555,11 @@ export default function ForgingPage() {
               onChange={(e) => setBc({ ...bc, reason: e.target.value })} /></Field>
         </div>
         <button className="btn mt" disabled={saving || !isManager} onClick={saveCorrection}>
-          Bill correction karo</button>
+          Apply Bill Correction</button>
         {(db.billCorrections ?? []).length > 0 && (
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Correction</th><th>Date</th><th>Item</th><th>Purana → Naya</th>
-              <th>Qty</th><th>Rate farak</th><th>Kisne</th><th>Reason</th></tr></thead>
+            <thead><tr><th>Correction</th><th>Date</th><th>Item</th><th>Old → New</th>
+              <th>Qty</th><th>Rate Difference</th><th>By</th><th>Reason</th></tr></thead>
             <tbody>{(db.billCorrections ?? []).map((c) => (
               <tr key={c.id}><td>{c.number}</td><td>{fmtDate(c.date)}</td>
                 <td>{item(c.itemId)?.name}</td>
@@ -573,15 +573,15 @@ export default function ForgingPage() {
       <div className="card mt">
         <h2>8. GSTR-2B match {isManager ? "" : "(Manager-only)"}</h2>
         <p className="muted">
-          GST portal se download ki hui 2B Excel/JSON file yahan import karo —
-          purchase bills se GSTIN + invoice number + amount auto match hoga,
-          mismatch list alag dikhegi. <b>Sach ye hai:</b> portal se software
-          khud 2B download kare, iske liye GST API/GSP lagega — wo custom
-          mein hoga. Abhi file import wala route hai, kharcha zero.
+          Import the 2B Excel/JSON file downloaded from the GST portal here —
+          GSTIN + invoice number + amount will auto-match against purchase bills,
+          and mismatches will be listed separately. <b>To be clear:</b> for the software to
+          download 2B from the portal itself, a GST API/GSP is required — that is a custom
+          feature. For now the route is file import, at zero cost.
         </p>
         {isManager && (
           <div className="form-grid mt">
-            <Field label="Period (jaise Dec-2026)">
+            <Field label="Period (e.g. Dec-2026)">
               <input value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>
             <Field label="2B file (Excel / CSV / JSON)">
               <input type="file" accept=".xlsx,.csv,.json,.txt"
@@ -591,13 +591,13 @@ export default function ForgingPage() {
         {isManager && (
           <>
             <div className="alert alert-info mt">
-              Match {match.matched} · Amount farak {match.mismatch} · Sirf 2B mein {match.onlyIn2b}
-              {" "}· Sirf book mein {match.onlyInBook} · 2B input credit {inr(match.inputCredit2b)}
+              Matched {match.matched} · Amount difference {match.mismatch} · Only in 2B {match.onlyIn2b}
+              {" "}· Only in books {match.onlyInBook} · 2B input credit {inr(match.inputCredit2b)}
               {" "}· Book input credit {inr(match.inputCreditBook)}
             </div>
             <div className="table-wrap mt"><table>
               <thead><tr><th>Status</th><th>Supplier</th><th>GSTIN</th><th>Invoice</th>
-                <th>2B amount</th><th>Book amount</th><th>Farak</th><th>Voucher</th></tr></thead>
+                <th>2B amount</th><th>Book amount</th><th>Difference</th><th>Voucher</th></tr></thead>
               <tbody>{match.rows.map((r, i) => (
                 <tr key={i}>
                   <td><Badge tone={r.status === "Matched" ? "green" : "red"}>{r.status}</Badge></td>
@@ -607,13 +607,13 @@ export default function ForgingPage() {
                   <td>{r.voucherNumber ?? "-"}</td>
                 </tr>))}
                 {match.rows.length === 0 &&
-                  <tr><td colSpan={8}>Abhi 2B import nahi hua.</td></tr>}
+                  <tr><td colSpan={8}>2B has not been imported yet.</td></tr>}
               </tbody></table></div>
           </>)}
       </div>
       <ForgingModules />
-      <p className="muted mt">Aaj: {fmtDate(todayISO())} · Cheque print aur saare
-        voucher print Accounts screen par hain (item/account code ke saath).</p>
+      <p className="muted mt">Today: {fmtDate(todayISO())} · Cheque printing and all
+        voucher prints are on the Accounts screen (with item/account codes).</p>
     </div>
   );
 }

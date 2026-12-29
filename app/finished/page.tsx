@@ -29,7 +29,7 @@ export default function Finished() {
     const it = d.items.find((i) => i.id === f.itemId);
     if (!it) return "Select the machine / item.";
     if (!f.serial.trim()) return "Serial number is compulsory.";
-    if (!f.testReport.trim()) return "Test report number compulsory hai — bina test report machine Ready nahi hogi.";
+    if (!f.testReport.trim()) return "Test report number is compulsory — machine cannot be Ready without a test report.";
     if (d.finishedUnits.some((u) => u.serial.toLowerCase() === f.serial.trim().toLowerCase()))
       return `Serial ${f.serial} already exists. Serial number must be unique.`;
     const passed = f.result === "Passed";
@@ -70,9 +70,9 @@ export default function Finished() {
       {filterStatus && <FilterBanner title={filter === "in-stock" ? "Machines In Finished Stock" : filter === "rework" ? "Machines In Rework" : "Dispatched Machines"} count={shownUnits.length} onClear={() => setFilter("")} />}
 
       <div className="grid grid-4">
-        <Link className="card stat-card stat-green" href="/finished?filter=in-stock"><div className="stat-label">Machines In Stock</div><div className="stat-num">{inStock.length}</div><div className="stat-open">Serial list kholo →</div></Link>
-        <Link className="card stat-card stat-red" href="/finished?filter=rework"><div className="stat-label">In Rework</div><div className="stat-num">{rework.length}</div><div className="stat-open">Rework list kholo →</div></Link>
-        <Link className="card stat-card" href="/finished?filter=dispatched"><div className="stat-label">Dispatched</div><div className="stat-num">{dispatchedUnits.length}</div><div className="stat-open">Dispatched list kholo →</div></Link>
+        <Link className="card stat-card stat-green" href="/finished?filter=in-stock"><div className="stat-label">Machines In Stock</div><div className="stat-num">{inStock.length}</div><div className="stat-open">Open serial list →</div></Link>
+        <Link className="card stat-card stat-red" href="/finished?filter=rework"><div className="stat-label">In Rework</div><div className="stat-num">{rework.length}</div><div className="stat-open">Open rework list →</div></Link>
+        <Link className="card stat-card" href="/finished?filter=dispatched"><div className="stat-label">Dispatched</div><div className="stat-num">{dispatchedUnits.length}</div><div className="stat-open">Open dispatched list →</div></Link>
         <div className="card"><div className="stat-label">Finished Stock (ledger)</div>
           <div className="stat-num">{fgItems.filter((i) => i.category === "Finished Good")
             .reduce((s, i) => s + stockOf(db, i.id), 0)}</div></div>
@@ -84,7 +84,7 @@ export default function Finished() {
           <Field label="Machine / Item"><select value={f.itemId} onChange={(e) => setF({ ...f, itemId: e.target.value })}>
             <option value="">Select item…</option>
             {fgItems.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.category})</option>)}</select></Field>
-          <FirmSelect value={f.firmId} onChange={(firmId) => setF({ ...f, firmId })} label="Company / Firm (machine is company ki hai)" />
+          <FirmSelect value={f.firmId} onChange={(firmId) => setF({ ...f, firmId })} label="Company / Firm (machine belongs to this company)" />
           <Field label="Serial Number *"><input value={f.serial} onChange={(e) => setF({ ...f, serial: e.target.value })} placeholder="e.g. HM100-2602" /></Field>
           <Field label="Test Report No. *"><input value={f.testReport} onChange={(e) => setF({ ...f, testReport: e.target.value })} /></Field>
           <Field label="Test Date"><input type="date" value={f.testDate} onChange={(e) => setF({ ...f, testDate: e.target.value })} /></Field>
@@ -120,7 +120,7 @@ export default function Finished() {
                   <button className="btn btn-sm" onClick={() => reworkPass(u.id)}>Rework Passed</button>}
                 </span></td></tr>))}
           </tbody></table></div>
-        {shownUnits.length === 0 && <p className="muted mt">{filterStatus ? `Is filter mein koi machine nahi hai (${filterStatus}).` : "No serial-numbered machine recorded yet."} Upar se final testing ke baad machine add karo.</p>}
+        {shownUnits.length === 0 && <p className="muted mt">{filterStatus ? `No machine in this filter (${filterStatus}).` : "No serial-numbered machine recorded yet."} Add a machine above after final testing.</p>}
       </section>
     </>
   );

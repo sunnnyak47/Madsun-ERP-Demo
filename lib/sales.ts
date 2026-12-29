@@ -47,12 +47,12 @@ export function applyDispatchToOrder(
   order: SalesOrder, lines: { itemId: string; qty: number }[]
 ): string | null {
   if (!isOpenOrder(order))
-    return `${order.number} ${order.status} hai — is par dispatch nahi ho sakta.`;
+    return `${order.number} is ${order.status} — dispatch is not allowed against it.`;
   for (const dl of lines) {
     const ol = order.lines.find((l) => l.itemId === dl.itemId);
-    if (!ol) return `${order.number} mein ye item order hi nahi hua — dispatch order se match nahi karta.`;
+    if (!ol) return `This item was not ordered in ${order.number} — the dispatch does not match the order.`;
     if (ol.dispatchedQty + dl.qty > ol.qty + 1e-9)
-      return `${order.number}: order qty ${ol.qty} se zyada dispatch nahi ho sakta (pehle ${ol.dispatchedQty} ja chuka hai, ab ${dl.qty} aur).`;
+      return `${order.number}: dispatch cannot exceed the order qty ${ol.qty} (${ol.dispatchedQty} already dispatched, now ${dl.qty} more).`;
   }
   for (const dl of lines) {
     const ol = order.lines.find((l) => l.itemId === dl.itemId)!;
@@ -100,15 +100,15 @@ export function salesInvoiceDraftFromOrder(
   db: DB, orderId: string, today = todayISO()
 ): { voucher: Voucher; advanceAdjusted: number } | { error: string } {
   const order = (db.salesOrders ?? []).find((o) => o.id === orderId);
-  if (!order) return { error: "Sales order nahi mila." };
+  if (!order) return { error: "Sales order not found." };
   if (order.status === "Cancelled" || order.status === "Rejected")
-    return { error: `${order.number} ${order.status} hai — invoice nahi banega.` };
+    return { error: `${order.number} is ${order.status} — an invoice cannot be raised.` };
   const dispatched = orderDispatchedTaxable(order);
   const taxable = r2(dispatched - (order.invoicedTaxable || 0));
   if (taxable <= 0)
-    return { error: `${order.number}: dispatch hue maal ka invoice pehle se ban chuka hai, ya abhi kuch dispatch nahi hua.` };
+    return { error: `${order.number}: an invoice has already been raised for the dispatched goods, or nothing has been dispatched yet.` };
   const customer = db.customers.find((c) => c.id === order.customerId);
-  if (!customer) return { error: "Customer nahi mila." };
+  if (!customer) return { error: "Customer not found." };
   const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
   const firmState = order.firmSnapshot?.stateCode
     || db.firms?.find((f) => f.isDefault)?.stateCode || "03";
@@ -213,7 +213,7 @@ export function ewayDataForDispatch(db: DB, dispatchId: string): EwayData | null
     const gstRate = l.gstRate ?? order?.lines.find((x) => x.itemId === l.itemId)?.gstRate
       ?? item?.gstRate ?? 18;
     const g = gstSplit(l.qty * rate, gstRate, interState);
-    if (!item?.hsn) warnings.push(`${item?.name ?? l.itemId}: HSN code item master mein nahi hai — portal par HSN compulsory hai.`);
+    if (!item?.hsn) warnings.push(`${item?.name ?? l.itemId}: HSN code is missing in the item master — HSN is compulsory on the portal.`);
     return {
       itemId: l.itemId, productName: item?.name ?? l.itemId,
       hsn: item?.hsn ?? "", qty: l.qty, unit: unitCode(item?.unit ?? "Nos"),
@@ -222,11 +222,11 @@ export function ewayDataForDispatch(db: DB, dispatchId: string): EwayData | null
   });
   const fromPincode = pincodeOf(firm?.deliveryAddress || firm?.address || "", firm?.pincode);
   const toPincode = pincodeOf(customer?.address ?? "", customer?.pincode);
-  if (!fromPincode) warnings.push("Apni firm ka pincode nahi mila — Company Settings mein address/pincode check karo.");
-  if (!toPincode) warnings.push("Customer ka pincode nahi mila — customer master mein address/pincode bharo.");
-  if (!customer?.gst) warnings.push("Customer GSTIN nahi hai — B2C / unregistered ke roop mein jayega.");
-  if (!dsp.vehicle || dsp.vehicle === "-") warnings.push("Vehicle number nahi hai — Part-B ke liye zaroori hai.");
-  if (!dsp.ewayDistanceKm) warnings.push("Distance (km) nahi bhara — validity distance se banti hai, portal par bharna hoga.");
+  if (!fromPincode) warnings.push("Your firm pincode was not found — check the address/pincode in Company Settings.");
+  if (!toPincode) warnings.push("Customer pincode was not found — fill in the address/pincode in the customer master.");
+  if (!customer?.gst) warnings.push("Customer GSTIN is missing — this will go as B2C / unregistered.");
+  if (!dsp.vehicle || dsp.vehicle === "-") warnings.push("Vehicle number is missing — it is required for Part-B.");
+  if (!dsp.ewayDistanceKm) warnings.push("Distance (km) is not filled in — validity is based on distance, it will have to be entered on the portal.");
   const taxableValue = r2(lines.reduce((s, l) => s + l.taxable, 0));
   const cgstValue = r2(lines.reduce((s, l) => s + l.cgst, 0));
   const sgstValue = r2(lines.reduce((s, l) => s + l.sgst, 0));
@@ -302,7 +302,7 @@ export function ewayCsvRows(db: DB, dispatchId: string): (string | number)[][] |
   const e = ewayDataForDispatch(db, dispatchId);
   if (!e) return null;
   const rows: (string | number)[][] = [
-    ["E-way Bill Data (portal par generate hoga — ye sirf taiyaar data hai)"],
+    ["E-way Bill Data (to be generated on the portal — this is only the prepared data)"],
     ["Doc No", e.docNo, "Doc Date", e.docDate],
     ["From GSTIN", e.fromGstin, "From", e.fromName, "Pincode", e.fromPincode],
     ["To GSTIN", e.toGstin, "To", e.toName, "Pincode", e.toPincode],

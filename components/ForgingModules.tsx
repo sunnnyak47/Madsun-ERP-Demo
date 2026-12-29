@@ -20,8 +20,8 @@ import {
 
 /**
  * Forging 21 Modules UI — heat/die/cutting/fuel/power/wages/scrap/
- * costing/quality/operations. Har entry calculation ke saath,
- * accounting draft Manager approve karta hai.
+ * costing/quality/operations. Every entry includes its calculation;
+ * the Manager approves the accounting draft.
  */
 export default function ForgingModules() {
   const { db, act, role, saving, user } = useStore();
@@ -89,25 +89,25 @@ export default function ForgingModules() {
   const ppap = ops.ppapItemId ? ppapChecklist(db, ops.ppapItemId, db.customers[0]?.id) : null;
 
   const tabs: [string, string][] = [
-    ["cost", "💰 Asal Cost + Burning"],
-    ["heat", "🔥 Heat + Die"],
-    ["cut", "✂️ Cutting + Dual Unit"],
-    ["energy", "⚡ Fuel + Power"],
-    ["wages", "🧑‍🏭 Wages + Scrap"],
-    ["quality", "✅ Quality + PPAP"],
-    ["ops", "🛠 Operations"],
+    ["cost", "Actual Cost + Burning"],
+    ["heat", "Heat + Die"],
+    ["cut", "Cutting + Dual Unit"],
+    ["energy", "Fuel + Power"],
+    ["wages", "Wages + Scrap"],
+    ["quality", "Quality + PPAP"],
+    ["ops", "Operations"],
   ];
   const itemOptions = (list: typeof allItems) => list.map((i) =>
     <option key={i.id} value={i.id}>{i.code} — {i.name}</option>);
 
   return (
     <div className="card mt">
-      <h2>Forging 21 Modules — poori list</h2>
+      <h2>Forging 21 Modules — Full List</h2>
       <p className="muted">Heat traceability, die life, kg+piece, burning loss,
-        cutting, fuel/power, piece-rate, scrap sale, asal piece cost, downtime,
+        cutting, fuel/power, piece-rate, scrap sale, actual piece cost, downtime,
         heat treatment ITC-04, hardness certificate, customer grade rate,
         maintenance, weighbridge, freight, tool room, energy audit, export
-        packing, PPAP — har cheez calculation ke saath, accounting se judi.</p>
+        packing, PPAP — everything with calculations, linked to accounting.</p>
       {err && <div className="alert alert-error mt">{err}</div>}
       {msg && <div className="alert alert-ok mt">{msg}</div>}
       <div className="mt" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -118,10 +118,10 @@ export default function ForgingModules() {
 
       {tab === "cost" && (
         <div className="mt">
-          <h3>Asal piece cost — loha + fuel + power + die + mazdoori + packing − scrap</h3>
+          <h3>Actual piece cost — iron + fuel + power + die + labour + packing − scrap</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Batch</th><th>Item</th><th>Achhe pc</th><th>Loha</th>
-              <th>Burning ₹</th><th>Fuel</th><th>Power</th><th>Die</th><th>Mazdoori</th>
+            <thead><tr><th>Batch</th><th>Item</th><th>Good pc</th><th>Iron</th>
+              <th>Burning ₹</th><th>Fuel</th><th>Power</th><th>Die</th><th>Labour</th>
               <th>Scrap value</th><th>Cost/pc</th><th>Sale rate</th><th>Margin</th></tr></thead>
             <tbody>{costs.map((c) => (
               <tr key={c.batchNumber}><td>{c.batchNumber}</td><td>{c.itemName}</td>
@@ -132,17 +132,17 @@ export default function ForgingModules() {
                 <td><b>{money(c.costPerPiece)}</b></td><td>{money(c.saleRate)}</td>
                 <td><Badge tone={c.profitable ? "green" : "red"}>
                   {canSeeRate ? `${inr(c.marginPerPiece)} (${c.marginPct}%)` : "—"}</Badge></td></tr>))}
-              {costs.length === 0 && <tr><td colSpan={13}>Pehle forging batch banao.</td></tr>}
+              {costs.length === 0 && <tr><td colSpan={13}>Create a forging batch first.</td></tr>}
             </tbody></table></div>
-          <h3 className="mt">Burning loss % — target {burning.targetPct}% se upar laal</h3>
+          <h3 className="mt">Burning loss % — red above {burning.targetPct}% target</h3>
           <div className="alert alert-info mt">
-            Kul issue {burning.totalIssueKg} kg · burning {burning.totalBurningKg} kg
-            ({burning.overallPct}%) · nuksan {money(burning.totalLossValue)} ·
-            target se upar {burning.overTargetCount} batch
+            Total issued {burning.totalIssueKg} kg · burning {burning.totalBurningKg} kg
+            ({burning.overallPct}%) · loss {money(burning.totalLossValue)} ·
+            {burning.overTargetCount} batches above target
           </div>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Batch</th><th>Machine</th><th>Operator</th><th>Shift</th>
-              <th>Issue kg</th><th>Burning kg</th><th>%</th><th>Nuksan</th></tr></thead>
+              <th>Issue kg</th><th>Burning kg</th><th>%</th><th>Loss</th></tr></thead>
             <tbody>{burning.rows.slice(0, 12).map((r) => (
               <tr key={r.batchNumber}><td>{r.batchNumber}</td><td>{r.machine}</td>
                 <td>{r.operator}</td><td>{r.shift}</td><td>{r.issueKg}</td>
@@ -157,11 +157,11 @@ export default function ForgingModules() {
           <h3 className="mt">Hammer/press downtime</h3>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Machine</th><th>Target</th><th>Good</th><th>Achievement</th>
-              <th>Downtime</th><th>Top wajah</th></tr></thead>
+              <th>Downtime</th><th>Top Reason</th></tr></thead>
             <tbody>{downtime.map((d) => (
               <tr key={d.machine}><td>{d.machine}</td><td>{d.targetQty}</td>
                 <td>{d.goodQty}</td><td>{d.achievementPct}%</td>
-                <td>{d.downtimeHours} ghante</td><td>{d.topReason}</td></tr>))}
+                <td>{d.downtimeHours} hours</td><td>{d.topReason}</td></tr>))}
             </tbody></table></div>
         </div>)}
 
@@ -169,7 +169,7 @@ export default function ForgingModules() {
         <div className="mt">
           <h3>Heat / lot traceability</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Heat</th><th>Aaya kg</th><th>Issue kg</th><th>Balance</th>
+            <thead><tr><th>Heat</th><th>Received kg</th><th>Issue kg</th><th>Balance</th>
               <th>Yield %</th><th>Rejection %</th><th>Dispatch pc</th></tr></thead>
             <tbody>{heats.map((h) => (
               <tr key={h.heatNumber}><td><b>{h.heatNumber}</b></td><td>{h.receivedKg}</td>
@@ -177,16 +177,16 @@ export default function ForgingModules() {
                 <td>{h.rejectionPct}%</td><td>{h.dispatchedQty}</td></tr>))}
             </tbody></table></div>
           <div className="form-grid mt">
-            <Field label="Naya heat number"><input value={heat.heatNumber}
+            <Field label="New heat number"><input value={heat.heatNumber}
               onChange={(e) => setHeat({ ...heat, heatNumber: e.target.value })} /></Field>
             <Field label="Raw item"><select value={heat.itemId}
               onChange={(e) => setHeat({ ...heat, itemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(rawItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
             <Field label="Weight (kg)"><input type="number" value={heat.qtyKg}
               onChange={(e) => setHeat({ ...heat, qtyKg: e.target.value })} /></Field>
             <Field label="Mill certificate"><input value={heat.cert}
               onChange={(e) => setHeat({ ...heat, cert: e.target.value })} /></Field>
-            <Field label="Heat trace / lot recall dekho"><input value={heat.trace}
+            <Field label="Heat trace / lot recall lookup"><input value={heat.trace}
               onChange={(e) => setHeat({ ...heat, trace: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
@@ -196,28 +196,28 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Heat lot record ho gaya — GRN se dispatch tak trace hoga.")}>
-            Heat lot save karo</button>
+          }), "Heat lot recorded — it will be traceable from GRN to dispatch.")}>
+            Save Heat Lot</button>
           {trace && <div className="alert alert-info mt">
-            Heat <b>{trace.heatNumber}</b>: aaya {trace.receivedKg} kg · issue {trace.issueKg} kg ·
+            Heat <b>{trace.heatNumber}</b>: received {trace.receivedKg} kg · issued {trace.issueKg} kg ·
             balance {trace.balanceKg} kg · batch {trace.batches.map((b) => b.number).join(", ") || "-"} ·
             cutting {trace.cuttings.length} · dispatch: {trace.dispatches.map((d) =>
-              `${d.dispatchNumber} ${d.customerName} × ${d.qty}`).join(" · ") || "abhi nahi"}
+              `${d.dispatchNumber} ${d.customerName} × ${d.qty}`).join(" · ") || "none yet"}
           </div>}
           <h3 className="mt">Die life + cost per piece</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Die</th><th>Shots</th><th>Bachi life</th><th>Use %</th>
+            <thead><tr><th>Die</th><th>Shots</th><th>Remaining Life</th><th>Use %</th>
               <th>Cost/pc</th><th>Alert</th></tr></thead>
             <tbody>{dies.map((d) => (
               <tr key={d.die.id}><td><b>{d.die.dieId}</b> {String(d.die.data.name ?? "")}</td>
                 <td>{d.usedShots} / {d.lifeShots}</td><td>{d.remainingShots}</td>
                 <td><Badge tone={d.usedPct >= 80 ? "red" : "green"}>{d.usedPct}%</Badge></td>
-                <td>{money(d.plannedCostPerPiece)}</td><td>{d.alert || "✓"}</td></tr>))}
+                <td>{money(d.plannedCostPerPiece)}</td><td>{d.alert || "OK"}</td></tr>))}
             </tbody></table></div>
           <div className="form-grid mt">
-            <Field label="Nayi die code"><input value={die.code}
+            <Field label="New die code"><input value={die.code}
               onChange={(e) => setDie({ ...die, code: e.target.value })} /></Field>
-            <Field label="Die naam"><input value={die.name}
+            <Field label="Die name"><input value={die.name}
               onChange={(e) => setDie({ ...die, name: e.target.value })} /></Field>
             <Field label="Life (shots)"><input type="number" value={die.lifeShots}
               onChange={(e) => setDie({ ...die, lifeShots: e.target.value })} /></Field>
@@ -225,7 +225,7 @@ export default function ForgingModules() {
               onChange={(e) => setDie({ ...die, cost: e.target.value })} /></Field>
             <Field label="Re-sinking die code"><input value={die.resinkCode}
               onChange={(e) => setDie({ ...die, resinkCode: e.target.value })} /></Field>
-            <Field label="Re-sinking kharcha ₹"><input type="number" value={die.resinkCost}
+            <Field label="Re-sinking cost ₹"><input type="number" value={die.resinkCost}
               onChange={(e) => setDie({ ...die, resinkCost: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
@@ -234,8 +234,8 @@ export default function ForgingModules() {
               cost: +die.cost, createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Die master ban gaya — batch mein die select karne par shots auto badhenge.")}>
-            Die banao</button>
+          }), "Die master created — shots will increase automatically when the die is selected in a batch.")}>
+            Create Die</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = recordDieResinking(d, {
@@ -243,37 +243,37 @@ export default function ForgingModules() {
                 createdBy: user?.username,
               });
               if ("error" in r) return r.error;
-            }), "Re-sinking ho gaya — life reset, kharcha accounting draft mein.")}>
-            Re-sinking record karo</button>
+            }), "Re-sinking recorded — life reset, cost in the accounting draft.")}>
+            Record Re-sinking</button>
         </div>)}
 
       {tab === "cut" && (
         <div className="mt">
-          <h3>Billet cutting — bar se billet, tukda scrap mein</h3>
+          <h3>Billet cutting — billets from bar, remnant to scrap</h3>
           <div className="form-grid mt">
             <Field label="Bar item"><select value={cut.barItemId}
               onChange={(e) => setCut({ ...cut, barItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(rawItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
             <Field label="Billet item"><select value={cut.billetItemId}
               onChange={(e) => setCut({ ...cut, billetItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(allItems)}</select></Field>
-            <Field label="Scrap item (tukda)"><select value={cut.scrapItemId}
+              <option value="">Select</option>{itemOptions(allItems)}</select></Field>
+            <Field label="Scrap item (remnant)"><select value={cut.scrapItemId}
               onChange={(e) => setCut({ ...cut, scrapItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(rawItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
             <Field label="Heat number"><input value={cut.heatNumber}
               onChange={(e) => setCut({ ...cut, heatNumber: e.target.value })} /></Field>
             <Field label="Bar length (mm)"><input type="number" value={cut.barLengthMm}
               onChange={(e) => setCut({ ...cut, barLengthMm: e.target.value })} /></Field>
             <Field label="Cut length (mm)"><input type="number" value={cut.cutLengthMm}
               onChange={(e) => setCut({ ...cut, cutLengthMm: e.target.value })} /></Field>
-            <Field label="Ek bar weight (kg)"><input type="number" value={cut.barWeightKg}
+            <Field label="Weight per bar (kg)"><input type="number" value={cut.barWeightKg}
               onChange={(e) => setCut({ ...cut, barWeightKg: e.target.value })} /></Field>
-            <Field label="Kitni bar"><input type="number" value={cut.bars}
+            <Field label="Number of bars"><input type="number" value={cut.bars}
               onChange={(e) => setCut({ ...cut, bars: e.target.value })} /></Field>
           </div>
           <div className="alert alert-info mt">
-            Hisaab: {cutCalc.piecesPerBar} piece/bar · kul {cutCalc.pieces} billet ·
-            billet {cutCalc.billetKg} kg · tukda {cutCalc.remnantKg} kg
+            Calculation: {cutCalc.piecesPerBar} pieces/bar · total {cutCalc.pieces} billets ·
+            billet {cutCalc.billetKg} kg · remnant {cutCalc.remnantKg} kg
             ({cutCalc.remnantLengthMm} mm) · cutting loss {cutCalc.cuttingLossKg} kg
             ({cutCalc.cuttingLossPct}%) · cut weight {cutCalc.cutWeightPerPieceKg} kg/pc
           </div>
@@ -287,12 +287,12 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Cutting ho gayi — bar kam, billet plus, tukda scrap mein, heat jud gaya.")}>
-            Cutting save karo</button>
-          <h3 className="mt">Kg + piece dono hisaab (dual unit)</h3>
+          }), "Cutting recorded — bar deducted, billets added, remnant to scrap, heat linked.")}>
+            Save Cutting</button>
+          <h3 className="mt">Kg + piece both ways (dual unit)</h3>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Item</th><th>Stock</th><th>Kg</th><th>Piece</th>
-              <th>Theoretical kg</th><th>Farak</th><th>Rate/kg</th><th>Rate/pc</th></tr></thead>
+              <th>Theoretical kg</th><th>Difference</th><th>Rate/kg</th><th>Rate/pc</th></tr></thead>
             <tbody>{dual.map((d) => (
               <tr key={d.itemId}><td>{d.itemCode} {d.itemName}</td>
                 <td>{d.stockQty} {d.primaryUnit}</td><td>{d.stockKg} kg</td>
@@ -303,24 +303,24 @@ export default function ForgingModules() {
           <div className="form-grid mt">
             <Field label="Item"><select value={dualF.itemId}
               onChange={(e) => setDualF({ ...dualF, itemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(allItems)}</select></Field>
-            <Field label="Doosri unit"><input value={dualF.secondaryUnit}
+              <option value="">Select</option>{itemOptions(allItems)}</select></Field>
+            <Field label="Secondary unit"><input value={dualF.secondaryUnit}
               onChange={(e) => setDualF({ ...dualF, secondaryUnit: e.target.value })} /></Field>
-            <Field label="Ek piece wazan (kg)"><input type="number" value={dualF.weightPerPieceKg}
+            <Field label="Weight per piece (kg)"><input type="number" value={dualF.weightPerPieceKg}
               onChange={(e) => setDualF({ ...dualF, weightPerPieceKg: e.target.value })} /></Field>
-            <Field label="Theoretical wazan (kg)"><input type="number" value={dualF.theoretical}
+            <Field label="Theoretical weight (kg)"><input type="number" value={dualF.theoretical}
               onChange={(e) => setDualF({ ...dualF, theoretical: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving || !isManager} onClick={() => done(act((d) => {
-            if (!isManager) return "Dual unit Manager set karta hai.";
+            if (!isManager) return "Only the Manager sets dual units.";
             const r = setDualUnit(d, dualF.itemId, {
               secondaryUnit: dualF.secondaryUnit,
               weightPerPieceKg: +dualF.weightPerPieceKg,
               theoreticalWeightKg: +dualF.theoretical || undefined,
             });
             if ("error" in r) return r.error;
-          }), "Dual unit set ho gaya — stock kg aur piece dono mein dikhega.")}>
-            Dual unit set karo {isManager ? "" : "(Manager)"}</button>
+          }), "Dual unit set — stock will show in both kg and pieces.")}>
+            Set Dual Unit {isManager ? "" : "(Manager)"}</button>
         </div>)}
 
       {tab === "energy" && (
@@ -328,7 +328,7 @@ export default function ForgingModules() {
           <h3>Furnace fuel per kg + power per batch</h3>
           <div className="alert alert-info mt">
             Fuel: {fuel.totalLitres} litre / {fuel.totalKg} kg = {fuel.fuelPerKg} litre/kg
-            ({money(fuel.costPerKg)}/kg) · limit se upar {fuel.overLimitCount} entry ·
+            ({money(fuel.costPerKg)}/kg) · {fuel.overLimitCount} entries above limit ·
             Power: {power.totalUnits} unit / {power.totalKg} kg = {power.unitPerKg} unit/kg
           </div>
           <div className="form-grid mt">
@@ -356,8 +356,8 @@ export default function ForgingModules() {
               productionKg: +en.productionKg, createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Fuel entry ho gayi — per kg hisaab + accounting draft bana.")}>
-            Fuel entry karo</button>
+          }), "Fuel entry recorded — per-kg figures + accounting draft created.")}>
+            Record Fuel Entry</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = recordPowerEntry(d, {
@@ -366,54 +366,54 @@ export default function ForgingModules() {
                 productionKg: +en.productionKg, createdBy: user?.username,
               });
               if ("error" in r) return r.error;
-            }), "Power entry ho gayi — unit/kg + accounting draft bana.")}>
-            Power entry karo</button>
-          <h3 className="mt">Energy audit — mahine-dar-mahine</h3>
+            }), "Power entry recorded — units/kg + accounting draft created.")}>
+            Record Power Entry</button>
+          <h3 className="mt">Energy audit — month by month</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Mahina</th><th>Fuel ₹</th><th>Power ₹</th><th>Production kg</th>
-              <th>Energy ₹/kg</th><th>Pichle mahine se</th></tr></thead>
+            <thead><tr><th>Month</th><th>Fuel ₹</th><th>Power ₹</th><th>Production kg</th>
+              <th>Energy ₹/kg</th><th>Vs Previous Month</th></tr></thead>
             <tbody>{energy.rows.map((r) => (
               <tr key={r.month}><td>{r.month}</td><td>{money(r.fuelCost)}</td>
                 <td>{money(r.powerCost)}</td><td>{r.kg}</td>
                 <td>{money(r.energyCostPerKg)}</td>
                 <td><Badge tone={r.changePct > 0 ? "red" : "green"}>{r.changePct}%</Badge></td></tr>))}
             </tbody></table></div>
-          {energy.costliestBatch && <p className="muted">Sabse mehenga batch (energy):
+          {energy.costliestBatch && <p className="muted">Most expensive batch (energy):
             {energy.costliestBatch.batchNumber} — {money(energy.costliestBatch.energyCost)}</p>}
         </div>)}
 
       {tab === "wages" && (
         <div className="mt">
-          <h3>Piece-rate mahine ka hisaab ({month}) — sirf QC pass par</h3>
+          <h3>Piece-rate monthly summary ({month}) — QC-passed pieces only</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Operator</th><th>Good pc</th><th>Reject</th><th>Din</th>
+            <thead><tr><th>Operator</th><th>Good pc</th><th>Reject</th><th>Days</th>
               <th>Amount</th><th>Advance</th><th>Payable</th></tr></thead>
             <tbody>{wages.rows.map((r) => (
               <tr key={r.operator}><td>{r.operator}</td><td>{r.goodQty}</td>
                 <td>{r.rejectQty}</td><td>{r.days}</td><td>{money(r.amount)}</td>
                 <td>{money(r.advance)}</td><td><b>{money(r.payable)}</b></td></tr>))}
-              {wages.rows.length === 0 && <tr><td colSpan={7}>Is mahine floor entry nahi.</td></tr>}
+              {wages.rows.length === 0 && <tr><td colSpan={7}>No floor entries this month.</td></tr>}
             </tbody></table></div>
           <button className="btn mt" disabled={saving || !isManager} onClick={() => done(act((d) => {
-            if (!isManager) return "Wages draft Manager banata hai.";
+            if (!isManager) return "Only the Manager creates the wages draft.";
             const r = pieceRateWagesDraft(d, month, user?.username);
             if ("error" in r) return r.error;
-          }), "Wages draft ban gaya — Accounts mein approve karke payment karo.")}>
-            Mahine ka wages draft banao {isManager ? "" : "(Manager)"}</button>
-          <h3 className="mt">Scrap sale hisaab</h3>
+          }), "Wages draft created — approve it in Accounts to make payment.")}>
+            Create Monthly Wages Draft {isManager ? "" : "(Manager)"}</button>
+          <h3 className="mt">Scrap sale summary</h3>
           <div className="alert alert-info mt">
-            Scrap bana {scrap.generatedKg} kg · bika {scrap.soldKg} kg
+            Scrap generated {scrap.generatedKg} kg · sold {scrap.soldKg} kg
             ({money(scrap.income)}) · stock {scrap.stockKg} kg ·
-            production ka {scrap.scrapPctOfProduction}%
+            {scrap.scrapPctOfProduction}% of production
             {scrap.theftFlag && <><br /><b>{scrap.theftFlag}</b></>}
           </div>
           <div className="form-grid mt">
             <Field label="Scrap item"><select value={ss.scrapItemId}
               onChange={(e) => setSs({ ...ss, scrapItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(rawItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
             <Field label="Party / customer"><select value={ss.customerId}
               onChange={(e) => setSs({ ...ss, customerId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {db.customers.filter((c) => !c.deleted).map((c) =>
                 <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
             <Field label="Qty (kg)"><input type="number" value={ss.qtyKg}
@@ -422,15 +422,15 @@ export default function ForgingModules() {
               onChange={(e) => setSs({ ...ss, ratePerKg: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving || !isManager} onClick={() => done(act((d) => {
-            if (!isManager) return "Scrap sale Manager karta hai.";
+            if (!isManager) return "Only the Manager records scrap sales.";
             const r = recordScrapSale(d, {
               scrapItemId: ss.scrapItemId, customerId: ss.customerId,
               qtyKg: +ss.qtyKg, ratePerKg: +ss.ratePerKg,
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Scrap bik gaya — stock kam, GST invoice draft Accounts mein.")}>
-            Scrap becho {isManager ? "" : "(Manager)"}</button>
+          }), "Scrap sold — stock deducted, GST invoice draft in Accounts.")}>
+            Sell Scrap {isManager ? "" : "(Manager)"}</button>
         </div>)}
 
       {tab === "quality" && (
@@ -446,19 +446,19 @@ export default function ForgingModules() {
                 <td>{t.qty} {String(t.data.unit ?? "")}</td>
                 <td><Badge tone={t.status === "Pass" ? "green" : "red"}>{t.status}</Badge></td>
                 <td><button className="btn btn-ghost"
-                  onClick={() => setQc({ ...qc, certId: t.id })}>Dekho</button></td></tr>))}
+                  onClick={() => setQc({ ...qc, certId: t.id })}>View</button></td></tr>))}
             </tbody></table></div>
           {cert && <div className="alert alert-info mt">
             <b>Test Certificate {cert.certificateNumber}</b> · {fmtDate(cert.date)} ·
             {cert.itemCode} {cert.itemName} · Batch {cert.batchNumber} · Heat {cert.heatNumber} ·
             Hardness {cert.reading} {cert.unit} (limit {cert.limit}) · MPI {cert.mpiResult} ·
             Result <b>{cert.result}</b> · Tested by {cert.testedBy || "-"}
-            <br /><button className="btn btn-ghost mt" onClick={() => window.print()}>Print karo</button>
+            <br /><button className="btn btn-ghost mt" onClick={() => window.print()}>Print</button>
           </div>}
           <div className="form-grid mt">
             <Field label="Item"><select value={qc.itemId}
               onChange={(e) => setQc({ ...qc, itemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(outputItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
             <Field label="Batch number"><input value={qc.batchNumber}
               onChange={(e) => setQc({ ...qc, batchNumber: e.target.value })} /></Field>
             <Field label="Heat number"><input value={qc.heatNumber}
@@ -481,26 +481,26 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Hardness test record ho gaya — fail lot dispatch block rahega.")}>
-            Test save karo</button>
+          }), "Hardness test recorded — a failed lot will remain blocked from dispatch.")}>
+            Save Test</button>
           <h3 className="mt">Job-work heat treatment + ITC-04</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Challan</th><th>Party</th><th>Process</th><th>Bheja</th>
-              <th>Wapas</th><th>Pending</th><th>Overdue din</th><th>Charges</th></tr></thead>
+            <thead><tr><th>Challan</th><th>Party</th><th>Process</th><th>Sent</th>
+              <th>Returned</th><th>Pending</th><th>Overdue Days</th><th>Charges</th></tr></thead>
             <tbody>{itc.rows.slice(0, 10).map((r) => (
               <tr key={r.challan}><td>{r.challan}</td><td>{r.party}</td>
                 <td>{r.process}</td><td>{r.sentQty} pc</td><td>{r.returnedQty}</td>
                 <td>{r.pendingQty}</td>
                 <td>{r.overdueDays > 0
-                  ? <Badge tone="red">{r.overdueDays} din</Badge> : "-"}</td>
+                  ? <Badge tone="red">{r.overdueDays} days</Badge> : "-"}</td>
                 <td>{money(r.charges)}</td></tr>))}
             </tbody></table></div>
           <div className="form-grid mt">
-            <Field label="Party naam"><input value={ht.partyName}
+            <Field label="Party name"><input value={ht.partyName}
               onChange={(e) => setHt({ ...ht, partyName: e.target.value })} /></Field>
             <Field label="Item"><select value={ht.itemId}
               onChange={(e) => setHt({ ...ht, itemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(outputItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
             <Field label="Qty (pc)"><input type="number" value={ht.qty}
               onChange={(e) => setHt({ ...ht, qty: e.target.value })} /></Field>
             <Field label="Weight (kg)"><input type="number" value={ht.weightKg}
@@ -509,17 +509,17 @@ export default function ForgingModules() {
               onChange={(e) => setHt({ ...ht, process: e.target.value })} /></Field>
             <Field label="Rate ₹/kg"><input type="number" value={ht.ratePerKg}
               onChange={(e) => setHt({ ...ht, ratePerKg: e.target.value })} /></Field>
-            <Field label="Wapas kab aayega"><input type="date" value={ht.expected}
+            <Field label="Expected return date"><input type="date" value={ht.expected}
               onChange={(e) => setHt({ ...ht, expected: e.target.value })} /></Field>
             <Field label="Return challan"><select value={ht.returnId}
               onChange={(e) => setHt({ ...ht, returnId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {opsOf(db, "HeatTreatment").filter((o) => o.status !== "Closed")
                 .map((o) => <option key={o.id} value={o.id}>{o.number} — {String(o.data.partyName ?? "")}</option>)}
               </select></Field>
-            <Field label="Wapas qty"><input type="number" value={ht.returnQty}
+            <Field label="Returned qty"><input type="number" value={ht.returnQty}
               onChange={(e) => setHt({ ...ht, returnQty: e.target.value })} /></Field>
-            <Field label="Wapas kg"><input type="number" value={ht.returnKg}
+            <Field label="Returned kg"><input type="number" value={ht.returnKg}
               onChange={(e) => setHt({ ...ht, returnKg: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
@@ -531,8 +531,8 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Heat treatment challan ban gaya — charges accrual draft bana, ITC-04 mein aayega.")}>
-            Heat treatment bhejo</button>
+          }), "Heat treatment challan created — charges accrual draft created; it will appear in ITC-04.")}>
+            Send for Heat Treatment</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = returnHeatTreatment(d, {
@@ -540,13 +540,13 @@ export default function ForgingModules() {
                 returnedWeightKg: +ht.returnKg,
               });
               if ("error" in r) return r.error;
-            }), "Wapas record ho gaya — pending hisaab update.")}>
-            Wapas record karo</button>
+            }), "Return recorded — pending figures updated.")}>
+            Record Return</button>
           <h3 className="mt">PPAP documents</h3>
           <div className="form-grid mt">
             <Field label="Part / item"><select value={ops.ppapItemId}
               onChange={(e) => setOps({ ...ops, ppapItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(outputItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
             <Field label="Document"><input value={ops.ppapDoc}
               onChange={(e) => setOps({ ...ops, ppapDoc: e.target.value })} /></Field>
             <Field label="Status"><select value={ops.ppapStatus}
@@ -562,7 +562,7 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "PPAP document record ho gaya.")}>PPAP doc save karo</button>
+          }), "PPAP document recorded.")}>Save PPAP Doc</button>
           {ppap && <div className="table-wrap mt"><table>
             <thead><tr><th>Document</th><th>Status</th><th>Expiry</th></tr></thead>
             <tbody>{ppap.rows.map((r) => (
@@ -571,34 +571,34 @@ export default function ForgingModules() {
                 <td>{r.expired ? <Badge tone="red">Expired {r.expiryDate}</Badge>
                   : r.expiryDate || "-"}</td></tr>))}
             </tbody></table>
-            <p className="muted">PPAP {ppap.ready}/{ppap.total} taiyaar ({ppap.completePct}%)</p></div>}
+            <p className="muted">PPAP {ppap.ready}/{ppap.total} ready ({ppap.completePct}%)</p></div>}
         </div>)}
 
       {tab === "ops" && (
         <div className="mt">
           <h3>Maintenance schedule</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Machine</th><th>Kaam</th><th>Due</th><th>Din bache</th></tr></thead>
+            <thead><tr><th>Machine</th><th>Task</th><th>Due</th><th>Days Left</th></tr></thead>
             <tbody>{maint.map((m) => (
               <tr key={m.op.id}><td>{m.op.machine}</td>
                 <td>{String(m.op.data.task ?? "")}</td><td>{m.dueDate}</td>
                 <td><Badge tone={m.daysLeft <= 0 ? "red" : "green"}>
-                  {m.daysLeft <= 0 ? "Due ho gaya" : `${m.daysLeft} din`}</Badge></td></tr>))}
-              {maint.length === 0 && <tr><td colSpan={4}>Koi maintenance due nahi.</td></tr>}
+                  {m.daysLeft <= 0 ? "Due" : `${m.daysLeft} days`}</Badge></td></tr>))}
+              {maint.length === 0 && <tr><td colSpan={4}>No maintenance due.</td></tr>}
             </tbody></table></div>
           <div className="form-grid mt">
             <Field label="Machine"><input value={ops.machine}
               onChange={(e) => setOps({ ...ops, machine: e.target.value })} /></Field>
-            <Field label="Kaam"><input value={ops.task}
+            <Field label="Task"><input value={ops.task}
               onChange={(e) => setOps({ ...ops, task: e.target.value })} /></Field>
             <Field label="Due date"><input type="date" value={ops.dueDate}
               onChange={(e) => setOps({ ...ops, dueDate: e.target.value })} /></Field>
-            <Field label="Complete karo — kaunsa"><select value={ops.maintId}
+            <Field label="Complete — which one"><select value={ops.maintId}
               onChange={(e) => setOps({ ...ops, maintId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {maint.map((m) => <option key={m.op.id} value={m.op.id}>
                 {m.op.number} {m.op.machine}</option>)}</select></Field>
-            <Field label="Kharcha ₹"><input type="number" value={ops.maintCost}
+            <Field label="Cost ₹"><input type="number" value={ops.maintCost}
               onChange={(e) => setOps({ ...ops, maintCost: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
@@ -607,16 +607,16 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Maintenance schedule ban gaya — due par alert dikhega.")}>
-            Maintenance add karo</button>
+          }), "Maintenance scheduled — an alert will show when due.")}>
+            Add Maintenance</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = completeMaintenance(d, {
                 opId: ops.maintId, cost: +ops.maintCost,
               });
               if ("error" in r) return r.error;
-            }), "Maintenance done — kharcha accounting draft mein.")}>
-            Done mark karo</button>
+            }), "Maintenance done — cost in the accounting draft.")}>
+            Mark Done</button>
 
           <h3 className="mt">Weighbridge slip</h3>
           <div className="form-grid mt">
@@ -636,10 +636,10 @@ export default function ForgingModules() {
             });
             if ("error" in r) return r.error;
             if (r.flag) return r.flag;
-          }), "Weighbridge slip save — wazan bill se mil gaya.")}>
-            Slip save karo</button>
+          }), "Weighbridge slip saved — weight matches the bill.")}>
+            Save Slip</button>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Slip</th><th>Vehicle</th><th>Net kg</th><th>Bill kg</th><th>Farak</th></tr></thead>
+            <thead><tr><th>Slip</th><th>Vehicle</th><th>Net kg</th><th>Bill kg</th><th>Difference</th></tr></thead>
             <tbody>{opsOf(db, "Weighbridge").slice(0, 6).map((o) => (
               <tr key={o.id}><td>{o.number}</td><td>{String(o.data.vehicle ?? "")}</td>
                 <td>{o.weightKg}</td><td>{String(o.data.invoiceWeightKg ?? "")}</td>
@@ -665,15 +665,15 @@ export default function ForgingModules() {
               paidBy: "Us", createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Freight record ho gaya — TDS katkar payable accounting draft mein.")}>
-            Freight record karo</button>
+          }), "Freight recorded — payable after TDS deduction is in the accounting draft.")}>
+            Record Freight</button>
           <p className="muted">{freight.byTransporter.map((t) =>
-            `${t.transporter}: ${t.trips} trip, payable ${money(t.payable)}`).join(" · ")}</p>
+            `${t.transporter}: ${t.trips} trips, payable ${money(t.payable)}`).join(" · ")}</p>
 
           <h3 className="mt">Tool room — issued {tools.issued.length} ·
             calibration due {tools.calibrationDue.length}</h3>
           <div className="table-wrap mt"><table>
-            <thead><tr><th>Tool</th><th>Rack</th><th>Status</th><th>Kis ke paas</th><th>Use count</th></tr></thead>
+            <thead><tr><th>Tool</th><th>Rack</th><th>Status</th><th>Issued To</th><th>Use count</th></tr></thead>
             <tbody>{tools.tools.map((t) => (
               <tr key={t.id}><td>{String(t.data.code ?? "")} {String(t.data.name ?? "")}</td>
                 <td>{String(t.data.rackLocation ?? "")}</td>
@@ -683,11 +683,11 @@ export default function ForgingModules() {
           <div className="form-grid mt">
             <Field label="Tool code"><input value={ops.toolCode}
               onChange={(e) => setOps({ ...ops, toolCode: e.target.value })} /></Field>
-            <Field label="Tool naam (naya ho to)"><input value={ops.toolName}
+            <Field label="Tool name (if new)"><input value={ops.toolName}
               onChange={(e) => setOps({ ...ops, toolName: e.target.value })} /></Field>
             <Field label="Rack"><input value={ops.rack}
               onChange={(e) => setOps({ ...ops, rack: e.target.value })} /></Field>
-            <Field label="Kis ko diya"><input value={ops.issueTo}
+            <Field label="Issued to"><input value={ops.issueTo}
               onChange={(e) => setOps({ ...ops, issueTo: e.target.value })} /></Field>
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
@@ -696,23 +696,23 @@ export default function ForgingModules() {
               createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Tool room mein add ho gaya.")}>Tool add karo</button>
+          }), "Tool added to the tool room.")}>Add Tool</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = issueTool(d, ops.toolCode, ops.issueTo, user?.username);
               if ("error" in r) return r.error;
-            }), "Tool issue ho gaya — kis ke paas hai record hai.")}>Issue karo</button>
+            }), "Tool issued — who holds it is recorded.")}>Issue Tool</button>
           <button className="btn btn-ghost mt" disabled={saving} style={{ marginLeft: 8 }}
             onClick={() => done(act((d) => {
               const r = returnTool(d, ops.toolCode);
               if ("error" in r) return r.error;
-            }), "Tool wapas aa gaya.")}>Return karo</button>
+            }), "Tool returned.")}>Return Tool</button>
 
           <h3 className="mt">Export packing</h3>
           <div className="form-grid mt">
             <Field label="Item"><select value={ops.expItemId}
               onChange={(e) => setOps({ ...ops, expItemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(outputItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
             <Field label="Piece"><input type="number" value={ops.expPieces}
               onChange={(e) => setOps({ ...ops, expPieces: e.target.value })} /></Field>
             <Field label="Piece/box"><input type="number" value={ops.perBox}
@@ -738,8 +738,8 @@ export default function ForgingModules() {
               fumigation: true, createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Export packing list ban gayi — box/pallet/net-gross taiyaar.")}>
-            Packing list banao</button>
+          }), "Export packing list created — box/pallet/net-gross ready.")}>
+            Create Packing List</button>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Packing list</th><th>Item</th><th>Piece</th><th>Box</th>
               <th>Pallet</th><th>Net</th><th>Gross</th></tr></thead>
@@ -754,30 +754,30 @@ export default function ForgingModules() {
           <div className="form-grid mt">
             <Field label="Customer"><select value={cr.customerId} disabled={!isManager}
               onChange={(e) => setCr({ ...cr, customerId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {db.customers.filter((c) => !c.deleted).map((c) =>
                 <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
             <Field label="Item"><select value={cr.itemId}
               onChange={(e) => setCr({ ...cr, itemId: e.target.value })}>
-              <option value="">Select karo</option>{itemOptions(outputItems)}</select></Field>
+              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
             <Field label="Grade"><select value={cr.gradeId}
               onChange={(e) => setCr({ ...cr, gradeId: e.target.value })}>
-              <option value="">Select karo</option>
+              <option value="">Select</option>
               {grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
             <Field label="Rate ₹/piece"><input type="number" value={cr.rate}
               onChange={(e) => setCr({ ...cr, rate: e.target.value })} /></Field>
           </div>
           {cr.customerId && cr.itemId && cr.gradeId && (
-            <p className="muted">Abhi ka rate: {money(customerGradeRate(db, cr.customerId, cr.itemId, cr.gradeId))}/piece</p>)}
+            <p className="muted">Current rate: {money(customerGradeRate(db, cr.customerId, cr.itemId, cr.gradeId))}/piece</p>)}
           <button className="btn mt" disabled={saving || !isManager} onClick={() => done(act((d) => {
-            if (!isManager) return "Customer rate Manager set karta hai.";
+            if (!isManager) return "Only the Manager sets customer rates.";
             const r = setCustomerGradeRate(d, {
               customerId: cr.customerId, itemId: cr.itemId,
               gradeId: cr.gradeId, rate: +cr.rate, createdBy: user?.username,
             });
             if ("error" in r) return r.error;
-          }), "Customer grade rate set ho gaya — bill par yahi rate lagega.")}>
-            Rate set karo</button>
+          }), "Customer grade rate set — this rate will apply on bills.")}>
+            Set Rate</button>
         </div>)}
     </div>
   );

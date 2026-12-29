@@ -72,9 +72,9 @@ export function recordHeatLot(db: DB, input: {
   date?: string; heatNumber: string; itemId: string; supplierId?: string;
   qtyKg: number; millCertificate?: string; grnNumber?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!input.heatNumber?.trim()) return { error: "Heat number compulsory hai." };
-  if (!itemOf(db, input.itemId)) return { error: "Item nahi mila." };
-  if (!(input.qtyKg > 0)) return { error: "Heat lot ka weight (kg) daalo." };
+  if (!input.heatNumber?.trim()) return { error: "Heat number is compulsory." };
+  if (!itemOf(db, input.itemId)) return { error: "Item not found." };
+  if (!(input.qtyKg > 0)) return { error: "Enter the heat lot weight (kg)." };
   const op = addOp(db, {
     prefix: "HEAT", kind: "HeatLot", date: input.date ?? todayISO(),
     status: "In Stock", itemId: input.itemId, supplierId: input.supplierId,
@@ -135,10 +135,10 @@ export function addDie(db: DB, input: {
   code: string; name: string; itemId?: string; lifeShots: number;
   cost: number; currentShots?: number; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!input.code?.trim() || !input.name?.trim()) return { error: "Die code aur naam compulsory hai." };
-  if (!(input.lifeShots > 0)) return { error: "Die life (shots) daalo." };
+  if (!input.code?.trim() || !input.name?.trim()) return { error: "Die code and name are compulsory." };
+  if (!(input.lifeShots > 0)) return { error: "Enter the die life (shots)." };
   if (opsOf(db, "Die").some((o) => dstr(o.data.code).toUpperCase() === input.code.trim().toUpperCase()))
-    return { error: `Die ${input.code} pehle se hai.` };
+    return { error: `Die ${input.code} already exists.` };
   const op = addOp(db, {
     prefix: "DIE", kind: "Die", date: todayISO(), status: "Active",
     itemId: input.itemId, dieId: input.code.trim().toUpperCase(),
@@ -157,13 +157,13 @@ export function recordDieUsage(db: DB, input: {
   date?: string; dieCode: string; shots: number; batchNumber?: string; createdBy?: string;
 }): { op: ForgingOp; status: ReturnType<typeof dieStatus> } | { error: string } {
   const die = dieByCode(db, input.dieCode);
-  if (!die) return { error: "Die nahi mili — pehle die master banao." };
-  if (!(input.shots > 0)) return { error: "Shots daalo." };
+  if (!die) return { error: "Die not found — create the die master first." };
+  if (!(input.shots > 0)) return { error: "Enter the shots." };
   const op = addOp(db, {
     prefix: "DSHOT", kind: "DieUsage", date: input.date ?? todayISO(),
     dieId: die.dieId, batchNumber: input.batchNumber,
     qty: input.shots, qty2: 0, weightKg: 0, amount: 0, rate: 0,
-    data: {}, note: `Die ${die.dieId} par ${input.shots} shots`,
+    data: {}, note: `Die ${die.dieId}: ${input.shots} shots`,
     createdBy: input.createdBy,
   });
   return { op, status: dieStatus(db, die.dieId!) };
@@ -179,8 +179,8 @@ export function dieStatus(db: DB, dieCode: string) {
   const totalCost = r2(die.amount + dnum(die.data.resinkingCost));
   return {
     die, usedShots, lifeShots, remainingShots: remaining, usedPct,
-    alert: usedPct >= 100 ? "Die life khatam — re-sinking turant karo"
-      : usedPct >= 80 ? "Die life 80% khatam — re-sinking plan karo" : "",
+    alert: usedPct >= 100 ? "Die life over — re-sinking required immediately"
+      : usedPct >= 80 ? "Die life 80% used — plan re-sinking" : "",
     totalCost,
     costPerPiece: usedShots > 0 ? r2(totalCost / usedShots) : 0,
     plannedCostPerPiece: lifeShots > 0 ? r2(totalCost / lifeShots) : 0,
@@ -193,8 +193,8 @@ export function recordDieResinking(db: DB, input: {
   date?: string; dieCode: string; cost: number; newLifeShots?: number; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
   const die = dieByCode(db, input.dieCode);
-  if (!die) return { error: "Die nahi mili." };
-  if (!(input.cost > 0)) return { error: "Re-sinking kharcha daalo." };
+  if (!die) return { error: "Die not found." };
+  if (!(input.cost > 0)) return { error: "Enter the re-sinking cost." };
   const date = input.date ?? todayISO();
   die.data = {
     ...die.data,
@@ -214,7 +214,7 @@ export function recordDieResinking(db: DB, input: {
   });
   journalDraft(db, date, `Die re-sinking ${die.dieId} — ₹${input.cost}`,
     [L(accId(db, "5010"), input.cost, 0, "Die expense"),
-     L(accId(db, "1002"), 0, input.cost, "Bank se payment")],
+     L(accId(db, "1002"), 0, input.cost, "Payment from bank")],
     "DieResinking", op.number);
   return { op };
 }
@@ -225,8 +225,8 @@ export function setDualUnit(db: DB, itemId: string, input: {
   secondaryUnit: string; weightPerPieceKg: number; theoreticalWeightKg?: number;
 }): { itemId: string } | { error: string } {
   const item = itemOf(db, itemId);
-  if (!item) return { error: "Item nahi mila." };
-  if (!(input.weightPerPieceKg > 0)) return { error: "Ek piece ka wazan (kg) daalo." };
+  if (!item) return { error: "Item not found." };
+  if (!(input.weightPerPieceKg > 0)) return { error: "Enter the weight of one piece (kg)." };
   item.secondaryUnit = input.secondaryUnit.trim() || "Piece";
   item.weightPerPieceKg = r3(input.weightPerPieceKg);
   if (input.theoreticalWeightKg) item.theoreticalWeightKg = r3(input.theoreticalWeightKg);
@@ -328,15 +328,15 @@ export function recordBilletCutting(db: DB, input: {
 }): { op: ForgingOp; calc: ReturnType<typeof billetCuttingCalc> } | { error: string } {
   const bar = itemOf(db, input.barItemId);
   const billet = itemOf(db, input.billetItemId);
-  if (!bar || !billet) return { error: "Bar/billet item nahi mila." };
+  if (!bar || !billet) return { error: "Bar/billet item not found." };
   if (!(input.barLengthMm > 0) || !(input.cutLengthMm > 0) || !(input.bars > 0))
-    return { error: "Bar length, cut length aur bar qty daalo." };
+    return { error: "Enter bar length, cut length and bar qty." };
   const calc = billetCuttingCalc(input);
-  if (calc.pieces <= 0) return { error: "Cut length bar se bada hai — piece nahi niklega." };
+  if (calc.pieces <= 0) return { error: "Cut length is greater than the bar — no piece can be cut." };
   const barStockKg = /kg/i.test(bar.unit) ? itemStockOf(db, bar.id)
     : itemStockOf(db, bar.id) * (bar.weightPerPieceKg ?? 0);
   if (barStockKg < calc.totalBarKg)
-    return { error: `${bar.name} stock kam hai: ${calc.totalBarKg} kg chahiye, hai ${r3(barStockKg)} kg.` };
+    return { error: `${bar.name} stock is insufficient: ${calc.totalBarKg} kg required, ${r3(barStockKg)} kg available.` };
   const date = input.date ?? todayISO();
   const op = addOp(db, {
     prefix: "CUT", kind: "BilletCutting", date, itemId: billet.id,
@@ -351,7 +351,7 @@ export function recordBilletCutting(db: DB, input: {
       cutWeightPerPieceKg: calc.cutWeightPerPieceKg,
       bladeCuts: input.bladeCuts ?? calc.pieces,
     },
-    note: `${input.bars} bar → ${calc.pieces} billet, tukda ${calc.remnantKg} kg`,
+    note: `${input.bars} bars → ${calc.pieces} billets, remnant ${calc.remnantKg} kg`,
     createdBy: input.createdBy,
   });
   ledger(db, date, bar.id, op.number, "Billet Cutting", 0,
@@ -364,7 +364,7 @@ export function recordBilletCutting(db: DB, input: {
   const remnantTotal = r3(calc.remnantKg + calc.cuttingLossKg);
   if (scrap && remnantTotal > 0)
     ledger(db, date, scrap.id, op.number, "Billet Cutting", remnantTotal, 0,
-      `${op.number} tukda + cutting loss scrap mein`);
+      `${op.number} remnant + cutting loss to scrap`);
   return { op, calc };
 }
 
@@ -375,7 +375,7 @@ export function recordFuelEntry(db: DB, input: {
   batchNumber?: string; productionKg: number; machine?: string; createdBy?: string;
 }): { op: ForgingOp; fuelPerKg: number; costPerKg: number } | { error: string } {
   if (!(input.litres > 0) || !(input.productionKg > 0))
-    return { error: "Fuel litre aur production kg dono daalo." };
+    return { error: "Enter both fuel litres and production kg." };
   const date = input.date ?? todayISO();
   const cost = r2(input.litres * input.ratePerLitre);
   const op = addOp(db, {
@@ -420,8 +420,8 @@ export function recordPowerEntry(db: DB, input: {
   machine?: string; createdBy?: string;
 }): { op: ForgingOp; units: number; unitPerKg: number } | { error: string } {
   const units = r3(input.meterEnd - input.meterStart);
-  if (!(units > 0)) return { error: "Meter reading sahi daalo — end start se bada ho." };
-  if (!(input.productionKg > 0)) return { error: "Production kg daalo." };
+  if (!(units > 0)) return { error: "Enter a valid meter reading — end must be greater than start." };
+  if (!(input.productionKg > 0)) return { error: "Enter production kg." };
   const date = input.date ?? todayISO();
   const cost = r2(units * input.ratePerUnit);
   const op = addOp(db, {
@@ -485,9 +485,9 @@ export function pieceRateMonthly(db: DB, month: string) {
 /** Mahine ka wages draft — Manager approve kare, phir payment. */
 export function pieceRateWagesDraft(db: DB, month: string, createdBy?: string) {
   const report = pieceRateMonthly(db, month);
-  if (report.totalAmount <= 0) return { error: `${month} mein piece-rate entry nahi hai.` };
+  if (report.totalAmount <= 0) return { error: `No piece-rate entry for ${month}.` };
   const existing = opsOf(db, "PieceRatePayment").find((o) => dstr(o.data.month) === month);
-  if (existing) return { error: `${month} ka wages draft pehle se bana hai (${existing.number}).` };
+  if (existing) return { error: `A wages draft for ${month} already exists (${existing.number}).` };
   const date = todayISO();
   const op = addOp(db, {
     prefix: "WAGE", kind: "PieceRatePayment", date, status: "Draft",
@@ -497,7 +497,7 @@ export function pieceRateWagesDraft(db: DB, month: string, createdBy?: string) {
     note: `Piece-rate wages ${month} — payable ₹${report.totalPayable}`,
     createdBy,
   });
-  journalDraft(db, date, `Piece-rate wages ${month} — kul ₹${report.totalAmount}, advance katauti ke baad ₹${report.totalPayable}`,
+  journalDraft(db, date, `Piece-rate wages ${month} — total ₹${report.totalAmount}, ₹${report.totalPayable} after advance deduction`,
     [L(accId(db, "5004"), report.totalAmount, 0, "Wages"),
      L(accId(db, "2301"), 0, report.totalPayable, "Wages payable"),
      ...(report.totalAmount > report.totalPayable
@@ -515,12 +515,12 @@ export function recordScrapSale(db: DB, input: {
 }): { op: ForgingOp; invoice?: Voucher } | { error: string } {
   const scrap = itemOf(db, input.scrapItemId);
   const customer = db.customers.find((c) => c.id === input.customerId);
-  if (!scrap) return { error: "Scrap item nahi mila." };
-  if (!customer) return { error: "Customer/party nahi mili." };
-  if (!(input.qtyKg > 0)) return { error: "Scrap qty (kg) daalo." };
+  if (!scrap) return { error: "Scrap item not found." };
+  if (!customer) return { error: "Customer/party not found." };
+  if (!(input.qtyKg > 0)) return { error: "Enter scrap qty (kg)." };
   const available = itemStockOf(db, scrap.id);
   if (available < input.qtyKg)
-    return { error: `Scrap stock kam hai: ${input.qtyKg} kg chahiye, hai ${available} kg.` };
+    return { error: `Scrap stock is insufficient: ${input.qtyKg} kg required, ${available} kg available.` };
   const date = input.date ?? todayISO();
   const op = addOp(db, {
     prefix: "SSALE", kind: "ScrapSale", date, itemId: scrap.id,
@@ -574,7 +574,7 @@ export function scrapSaleReport(db: DB) {
         .reduce((s, b) => s + b.issueKg, 0)) * 100) : 0,
     // Bana hua scrap ya to bika ya stock mein — stock se zyada farak flag.
     theftFlag: unexplainedKg > stockKg + 50
-      ? `Scrap hisaab mein ${r3(unexplainedKg - stockKg)} kg ka farak hai — check karo`
+      ? `Scrap account has a difference of ${r3(unexplainedKg - stockKg)} kg — please check`
       : "",
   };
 }
@@ -614,9 +614,9 @@ export function recordHeatTreatment(db: DB, input: {
   process: string; ratePerKg: number; expectedReturnDate: string;
   heatNumber?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!input.partyName?.trim()) return { error: "Heat treatment party ka naam daalo." };
-  if (!itemOf(db, input.itemId)) return { error: "Item nahi mila." };
-  if (!(input.qty > 0) || !(input.weightKg > 0)) return { error: "Qty aur weight dono daalo." };
+  if (!input.partyName?.trim()) return { error: "Enter the heat treatment party name." };
+  if (!itemOf(db, input.itemId)) return { error: "Item not found." };
+  if (!(input.qty > 0) || !(input.weightKg > 0)) return { error: "Enter both qty and weight." };
   const date = input.date ?? todayISO();
   const charges = r2(input.weightKg * input.ratePerKg);
   const op = addOp(db, {
@@ -629,7 +629,7 @@ export function recordHeatTreatment(db: DB, input: {
       expectedReturnDate: input.expectedReturnDate, returnedQty: 0,
       returnedWeightKg: 0, rejectedQty: 0,
     },
-    note: `${input.process} — ${input.partyName} ko ${input.qty} pc / ${input.weightKg} kg`,
+    note: `${input.process} — ${input.qty} pc / ${input.weightKg} kg to ${input.partyName}`,
     createdBy: input.createdBy,
   });
   journalDraft(db, date, `Heat treatment charges accrual ${op.number} — ${input.partyName}`,
@@ -642,10 +642,10 @@ export function returnHeatTreatment(db: DB, input: {
   opId: string; returnedQty: number; returnedWeightKg: number; rejectedQty?: number;
 }): { op: ForgingOp } | { error: string } {
   const op = opsOf(db, "HeatTreatment").find((o) => o.id === input.opId);
-  if (!op) return { error: "Heat treatment challan nahi mila." };
+  if (!op) return { error: "Heat treatment challan not found." };
   const already = dnum(op.data.returnedQty);
   if (already + input.returnedQty > op.qty)
-    return { error: `Bheja ${op.qty} tha, wapas ${already + input.returnedQty} nahi ho sakta.` };
+    return { error: `${op.qty} was sent, so ${already + input.returnedQty} cannot be returned.` };
   op.data = {
     ...op.data,
     returnedQty: already + input.returnedQty,
@@ -687,7 +687,7 @@ export function itc04Report(db: DB, period?: string) {
     }));
   const all = [...rows, ...challanRows];
   return {
-    period: period ?? "Sab", rows: all,
+    period: period ?? "All periods", rows: all,
     totalPendingQty: all.reduce((s, r) => s + r.pendingQty, 0),
     totalCharges: r2(all.reduce((s, r) => s + r.charges, 0)),
   };
@@ -700,9 +700,9 @@ export function recordHardnessTest(db: DB, input: {
   reading: number; unit: "HRC" | "BHN"; minLimit: number; maxLimit: number;
   mpiResult?: "Pass" | "Fail" | "Not Done"; testedBy?: string; createdBy?: string;
 }): { op: ForgingOp; pass: boolean } | { error: string } {
-  if (!itemOf(db, input.itemId)) return { error: "Item nahi mila." };
+  if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.reading > 0) || !(input.maxLimit > input.minLimit))
-    return { error: "Hardness reading aur limit sahi daalo." };
+    return { error: "Enter a valid hardness reading and limits." };
   const pass = input.reading >= input.minLimit && input.reading <= input.maxLimit
     && input.mpiResult !== "Fail";
   const op = addOp(db, {
@@ -735,7 +735,7 @@ export function dispatchHardnessBlock(db: DB, batchNumber?: string, heatNumber?:
   if (!tests.length) return "";
   const failed = tests.find((t) => t.status === "Fail");
   return failed
-    ? `Hardness FAIL hai (${failed.number}: ${failed.note}) — ye lot dispatch nahi hoga, pehle quality clear karo.`
+    ? `Hardness FAIL (${failed.number}: ${failed.note}) — this lot cannot be dispatched, clear quality first.`
     : "";
 }
 export function hardnessCertificate(db: DB, opId: string) {
@@ -758,9 +758,9 @@ export function hardnessCertificate(db: DB, opId: string) {
 export function setCustomerGradeRate(db: DB, input: {
   customerId: string; itemId: string; gradeId: string; rate: number; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!db.customers.some((c) => c.id === input.customerId)) return { error: "Customer nahi mila." };
-  if (!itemOf(db, input.itemId)) return { error: "Item nahi mila." };
-  if (!(input.rate > 0)) return { error: "Rate daalo." };
+  if (!db.customers.some((c) => c.id === input.customerId)) return { error: "Customer not found." };
+  if (!itemOf(db, input.itemId)) return { error: "Item not found." };
+  if (!(input.rate > 0)) return { error: "Enter the rate." };
   const existing = opsOf(db, "CustomerGradeRate").find((o) =>
     o.customerId === input.customerId && o.itemId === input.itemId && o.gradeId === input.gradeId);
   if (existing) {
@@ -792,7 +792,7 @@ export function addMaintenance(db: DB, input: {
   estimatedCost?: number; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
   if (!input.machine?.trim() || !input.task?.trim() || !input.dueDate)
-    return { error: "Machine, kaam aur due date compulsory hai." };
+    return { error: "Machine, task and due date are compulsory." };
   const op = addOp(db, {
     prefix: "MAINT", kind: "Maintenance", date: todayISO(), status: "Due",
     machine: input.machine.trim(), qty: input.dueShots ?? 0, qty2: 0, weightKg: 0,
@@ -807,8 +807,8 @@ export function completeMaintenance(db: DB, input: {
   opId: string; cost: number; downtimeHours?: number; nextDueDate?: string;
 }): { op: ForgingOp } | { error: string } {
   const op = opsOf(db, "Maintenance").find((o) => o.id === input.opId);
-  if (!op) return { error: "Maintenance record nahi mila." };
-  if (op.status === "Done") return { error: "Ye maintenance pehle se done hai." };
+  if (!op) return { error: "Maintenance record not found." };
+  if (op.status === "Done") return { error: "This maintenance is already done." };
   op.status = "Done";
   op.amount = r2(input.cost);
   op.data = {
@@ -843,14 +843,14 @@ export function recordWeighbridge(db: DB, input: {
   invoiceWeightKg: number; partyName?: string; docNumber?: string;
   tolerancePct?: number; createdBy?: string;
 }): { op: ForgingOp; netKg: number; differenceKg: number; flag: string } | { error: string } {
-  if (!input.vehicle?.trim()) return { error: "Vehicle number daalo." };
-  if (!(input.grossKg > input.tareKg)) return { error: "Gross weight tare se bada hona chahiye." };
+  if (!input.vehicle?.trim()) return { error: "Enter the vehicle number." };
+  if (!(input.grossKg > input.tareKg)) return { error: "Gross weight must be greater than tare weight." };
   const netKg = r3(input.grossKg - input.tareKg);
   const differenceKg = r3(netKg - input.invoiceWeightKg);
   const diffPct = input.invoiceWeightKg > 0
     ? r2(Math.abs(differenceKg) / input.invoiceWeightKg * 100) : 0;
   const flag = diffPct > (input.tolerancePct ?? 0.5)
-    ? `Wazan farak ${differenceKg} kg (${diffPct}%) — bill se nahi mil raha, debit/credit note check karo`
+    ? `Weight difference ${differenceKg} kg (${diffPct}%) — does not match the bill, check the debit/credit note`
     : "";
   const op = addOp(db, {
     prefix: "WB", kind: "Weighbridge", date: input.date ?? todayISO(),
@@ -862,7 +862,7 @@ export function recordWeighbridge(db: DB, input: {
       invoiceWeightKg: input.invoiceWeightKg, differenceKg, diffPct,
       docNumber: input.docNumber ?? "",
     },
-    note: `${input.vehicle} net ${netKg} kg, bill ${input.invoiceWeightKg} kg, farak ${differenceKg} kg`,
+    note: `${input.vehicle} net ${netKg} kg, bill ${input.invoiceWeightKg} kg, difference ${differenceKg} kg`,
     createdBy: input.createdBy,
   });
   return { op, netKg, differenceKg, flag };
@@ -875,8 +875,8 @@ export function recordFreight(db: DB, input: {
   weightKg: number; freightAmount: number; tdsRate?: number;
   paidBy: "Us" | "Customer"; createdBy?: string;
 }): { op: ForgingOp; tds: number; payable: number; perKg: number } | { error: string } {
-  if (!input.transporter?.trim()) return { error: "Transporter ka naam daalo." };
-  if (!(input.freightAmount > 0)) return { error: "Freight amount daalo." };
+  if (!input.transporter?.trim()) return { error: "Enter the transporter name." };
+  if (!(input.freightAmount > 0)) return { error: "Enter the freight amount." };
   const date = input.date ?? todayISO();
   const tds = r2(input.freightAmount * (input.tdsRate ?? 0) / 100);
   const payable = r2(input.freightAmount - tds);
@@ -888,7 +888,7 @@ export function recordFreight(db: DB, input: {
       transporter: input.transporter.trim(), tdsRate: input.tdsRate ?? 0,
       tds, payable, paidBy: input.paidBy,
     },
-    note: `Freight ${input.transporter} ₹${input.freightAmount} (${input.paidBy === "Us" ? "hum denge" : "customer dega"})`,
+    note: `Freight ${input.transporter} ₹${input.freightAmount} (${input.paidBy === "Us" ? "paid by us" : "paid by customer"})`,
     createdBy: input.createdBy,
   });
   if (input.paidBy === "Us") journalDraft(db, date,
@@ -928,9 +928,9 @@ export function addTool(db: DB, input: {
   code: string; name: string; rackLocation: string; lifeCount?: number;
   calibrationDue?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!input.code?.trim() || !input.name?.trim()) return { error: "Tool code aur naam daalo." };
+  if (!input.code?.trim() || !input.name?.trim()) return { error: "Enter the tool code and name." };
   if (opsOf(db, "Tool").some((o) => dstr(o.data.code).toUpperCase() === input.code.trim().toUpperCase()))
-    return { error: `Tool ${input.code} pehle se hai.` };
+    return { error: `Tool ${input.code} already exists.` };
   const op = addOp(db, {
     prefix: "TOOL", kind: "Tool", date: todayISO(), status: "In Store",
     qty: input.lifeCount ?? 0, qty2: 0, weightKg: 0, amount: 0, rate: 0,
@@ -947,10 +947,10 @@ export function addTool(db: DB, input: {
 export function issueTool(db: DB, toolCode: string, issuedTo: string, createdBy?: string) {
   const tool = opsOf(db, "Tool").find((o) =>
     dstr(o.data.code) === toolCode.trim().toUpperCase());
-  if (!tool) return { error: "Tool nahi mila." };
+  if (!tool) return { error: "Tool not found." };
   if (tool.status === "Issued")
-    return { error: `Tool pehle se ${dstr(tool.data.issuedTo)} ke paas hai.` };
-  if (!issuedTo?.trim()) return { error: "Kis ko diya, naam daalo." };
+    return { error: `Tool is already with ${dstr(tool.data.issuedTo)}.` };
+  if (!issuedTo?.trim()) return { error: "Enter the name of the person it is issued to." };
   tool.status = "Issued";
   tool.data = { ...tool.data, issuedTo: issuedTo.trim(), issuedAt: todayISO() };
   const op = addOp(db, {
@@ -964,8 +964,8 @@ export function issueTool(db: DB, toolCode: string, issuedTo: string, createdBy?
 export function returnTool(db: DB, toolCode: string) {
   const tool = opsOf(db, "Tool").find((o) =>
     dstr(o.data.code) === toolCode.trim().toUpperCase());
-  if (!tool) return { error: "Tool nahi mila." };
-  if (tool.status !== "Issued") return { error: "Tool issued hi nahi hai." };
+  if (!tool) return { error: "Tool not found." };
+  if (tool.status !== "Issued") return { error: "Tool is not issued." };
   tool.status = "In Store";
   tool.qty2 += 1; // use count — life hisaab
   tool.data = { ...tool.data, issuedTo: "", returnedAt: todayISO() };
@@ -1032,9 +1032,9 @@ export function recordExportPacking(db: DB, input: {
   piecesPerBox: number; boxesPerPallet: number; netWeightPerPieceKg: number;
   boxTareKg: number; palletTareKg: number; fumigation?: boolean; createdBy?: string;
 }): { op: ForgingOp; calc: ReturnType<typeof exportPackingCalc> } | { error: string } {
-  if (!itemOf(db, input.itemId)) return { error: "Item nahi mila." };
+  if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.pieces > 0) || !(input.piecesPerBox > 0) || !(input.boxesPerPallet > 0))
-    return { error: "Piece, box aur pallet hisaab daalo." };
+    return { error: "Enter piece, box and pallet figures." };
   const calc = exportPackingCalc(input);
   const op = addOp(db, {
     prefix: "EXP", kind: "ExportPacking", date: input.date ?? todayISO(),
@@ -1073,8 +1073,8 @@ export function addPpapDoc(db: DB, input: {
   status: "Pending" | "Ready" | "Submitted" | "Approved";
   expiryDate?: string; fileNote?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!itemOf(db, input.itemId)) return { error: "Item/part nahi mila." };
-  if (!input.docType?.trim()) return { error: "Document type daalo." };
+  if (!itemOf(db, input.itemId)) return { error: "Item/part not found." };
+  if (!input.docType?.trim()) return { error: "Enter the document type." };
   const existing = opsOf(db, "PpapDoc").find((o) =>
     o.itemId === input.itemId && o.customerId === input.customerId &&
     dstr(o.data.docType) === input.docType);

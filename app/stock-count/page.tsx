@@ -55,7 +55,7 @@ export default function StockCount() {
   return (
     <>
       <div className="no-print">
-        <h1>Physical Stock Count — godown ginati</h1>
+        <h1>Physical Stock Count</h1>
         <p className="sub">Print the count sheet, count every item in the store, write the physical
           quantity, then the Manager enters it here and approves. The difference is posted as a
           stock-adjustment ledger entry with a reason — stock is never edited directly.</p>
@@ -65,7 +65,7 @@ export default function StockCount() {
           <div className="form-grid">
             <label className="field"><span>Search item / code / bin / store</span>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. IGBT or A-01" /></label>
-            <label className="field"><span>Counted by (ginati kisne ki)</span>
+            <label className="field"><span>Counted by</span>
               <input value={countedBy} onChange={(e) => setCountedBy(e.target.value)} placeholder="Store keeper name" /></label>
           </div>
           <div className="flex">

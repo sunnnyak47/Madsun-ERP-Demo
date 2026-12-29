@@ -34,21 +34,21 @@ export default function AccountsPage() {
 
   if (role === "store_keeper") return (
     <><h1>Accounts</h1><div className="alert alert-info">
-      Accounting Manager aur Purchase ke liye hai. Store Keeper ko hisaab nahi dikhta.
+      Accounting is for Manager and Purchase roles. Accounts are not visible to the Store Keeper.
     </div></>
   );
 
   const run = (fn: (draft: typeof db) => string | void, ok: string) => {
-    const e = act(fn, "Please wait… hisaab save ho raha hai");
+    const e = act(fn, "Please wait… saving accounts");
     if (e) { setErr(e); setMsg(null); } else { setErr(null); setMsg(ok); }
   };
 
   return (
     <>
-      <h1>🧾 Accounts — Full Accounting</h1>
-      <p className="sub">Double-entry hisaab: voucher, ledger, Trial Balance, P&amp;L,
-        Balance Sheet, GST, outstanding ageing. Posted voucher edit nahi hota —
-        sudhaar reversal se hota hai. DEMO data.</p>
+      <h1>Accounts — Full Accounting</h1>
+      <p className="sub">Double-entry accounting: vouchers, ledger, Trial Balance, P&amp;L,
+        Balance Sheet, GST, outstanding ageing. Posted vouchers cannot be edited —
+        corrections are made through reversals. DEMO data.</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
@@ -66,10 +66,10 @@ export default function AccountsPage() {
               <div className="stat-num">{money(ratios.cash)}</div></div>
             <div className="card"><div className="stat-label">Bank</div>
               <div className="stat-num">{money(ratios.bank)}</div></div>
-            <div className="card"><div className="stat-label">Receivable (lena hai)</div>
+            <div className="card"><div className="stat-label">Receivable</div>
               <div className="stat-num">{money(ratios.receivable)}</div>
               <div className="muted">Overdue {money(receivableDue(db, today).overdue)}</div></div>
-            <div className="card"><div className="stat-label">Payable (dena hai)</div>
+            <div className="card"><div className="stat-label">Payable</div>
               <div className="stat-num">{money(ratios.payable)}</div>
               <div className="muted">Overdue {money(paymentDue(db, today).overdue)}</div></div>
           </div>
@@ -88,7 +88,7 @@ export default function AccountsPage() {
               <h2>Month-End Checklist (autonomous)</h2>
               <div className="table-wrap"><table><tbody>
                 {checklist.map((c) => (
-                  <tr key={c.key}><td>{c.ok ? "✅" : "⚠️"}</td>
+                  <tr key={c.key}><td>{c.ok ? <Badge tone="green">OK</Badge> : <Badge tone="amber">Check</Badge>}</td>
                     <td><strong>{c.label}</strong><div className="muted">{c.detail}</div></td></tr>
                 ))}
               </tbody></table></div>
@@ -121,7 +121,7 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
     .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number));
   return (
     <section className="card">
-      <h2>Vouchers {isManager && <span className="muted">(draft approve = post)</span>}</h2>
+      <h2>Vouchers {isManager && <span className="muted">(approving a draft posts it)</span>}</h2>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {["All", "Draft", "Posted", "Reversed", ...VOUCHER_TYPES].map((f) => (
           <button key={f} type="button" className={`btn btn-sm ${filter === f ? "" : "btn-ghost"}`}
@@ -160,23 +160,23 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
               {v.status === "Draft" && <>
                 <button type="button" className="btn btn-sm" onClick={() => run((draft: typeof db) => {
                   const x = draft.vouchers.find((y) => y.id === v.id);
-                  if (!x) return "Voucher nahi mila.";
+                  if (!x) return "Voucher not found.";
                   const problem = validateVoucher(draft, x);
                   if (problem) return problem;
                   x.status = "Posted";
-                }, `${v.number} post ho gaya.`)}>Approve / Post</button>{" "}
+                }, `${v.number} posted.`)}>Approve / Post</button>{" "}
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {
                   draft.vouchers = draft.vouchers.filter((y) => y.id !== v.id);
-                }, `${v.number} draft hata diya.`)}>Delete draft</button>
+                }, `${v.number} draft deleted.`)}>Delete draft</button>
               </>}
               {v.status === "Posted" && (
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {
                   const x = draft.vouchers.find((y) => y.id === v.id);
-                  if (!x) return "Voucher nahi mila.";
+                  if (!x) return "Voucher not found.";
                   const rev = reversalVoucher(draft, x);
                   draft.vouchers.unshift(rev);
                   x.status = "Reversed"; x.reversedBy = rev.id;
-                }, `${v.number} ka reversal ban gaya.`)}>Reverse</button>
+                }, `Reversal created for ${v.number}.`)}>Reverse</button>
               )}
             </td>}
           </tr>
@@ -190,23 +190,23 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
               onChange={(e) => setChq({ ...chq, chequeNumber: e.target.value })} /></Field>
             <Field label="Cheque date"><input type="date" value={chq.chequeDate}
               onChange={(e) => setChq({ ...chq, chequeDate: e.target.value })} /></Field>
-            <Field label="Bank naam"><input value={chq.bankName}
+            <Field label="Bank name"><input value={chq.bankName}
               onChange={(e) => setChq({ ...chq, bankName: e.target.value })} /></Field>
-            <Field label="Payee naam (cheque par)"><input value={chq.payeeName}
+            <Field label="Payee name (on cheque)"><input value={chq.payeeName}
               onChange={(e) => setChq({ ...chq, payeeName: e.target.value })} /></Field>
           </div>
           <button type="button" className="btn btn-sm mt" onClick={() => run((draft: typeof db) => {
             const x = draft.vouchers.find((y) => y.id === chequeFor);
-            if (!x) return "Voucher nahi mila.";
-            if (!chq.chequeNumber.trim()) return "Cheque number daalo.";
+            if (!x) return "Voucher not found.";
+            if (!chq.chequeNumber.trim()) return "Enter the cheque number.";
             x.chequeNumber = chq.chequeNumber.trim();
             x.chequeDate = chq.chequeDate || x.date;
             x.bankName = chq.bankName.trim() || undefined;
             x.payeeName = chq.payeeName.trim() || undefined;
-          }, "Cheque detail save ho gayi — Cheque Print se print karo.")}>
-            Cheque detail save karo</button>
+          }, "Cheque details saved — print using Cheque Print.")}>
+            Save cheque details</button>
         </div>)}
-      {vouchers.length === 0 && <p className="muted">Is filter mein koi voucher nahi.</p>}
+      {vouchers.length === 0 && <p className="muted">No vouchers match this filter.</p>}
     </section>
   );
 }
@@ -239,25 +239,25 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
       const dParty = draft.accounts.find((a) => a.id === partyId);
       let vLines;
       if (type === "Sales Invoice") {
-        if (!dParty) return "Customer party chuno.";
-        if (amt <= 0) return "Taxable amount daalo.";
+        if (!dParty) return "Select the customer party.";
+        if (amt <= 0) return "Enter the taxable amount.";
         vLines = salesInvoiceLines(draft, dParty, amt, Number(gstRate) || 0, inter);
       } else if (type === "Purchase Invoice") {
-        if (!dParty) return "Supplier party chuno.";
-        if (amt <= 0) return "Taxable amount daalo.";
+        if (!dParty) return "Select the supplier party.";
+        if (amt <= 0) return "Enter the taxable amount.";
         vLines = purchaseInvoiceLines(draft, dParty, amt, Number(gstRate) || 0, inter,
           { tdsRate: Number(tdsRate) || 0 });
       } else if (type === "Journal" || type === "Debit Note" || type === "Credit Note") {
         vLines = lines.filter((l) => l.accountId && (Number(l.debit) || Number(l.credit)))
           .map((l) => ({ accountId: l.accountId, debit: r2(Number(l.debit) || 0), credit: r2(Number(l.credit) || 0) }));
-        if (vLines.length < 2) return "Kam se kam 2 line bharo.";
+        if (vLines.length < 2) return "Add at least 2 lines.";
       } else {
         // Payment / Receipt / Contra — party ya expense account + cash/bank
         const otherId = partyId || accountId;
-        if (!otherId) return "Party ya account chuno.";
-        if (amt <= 0) return "Amount daalo.";
+        if (!otherId) return "Select a party or an account.";
+        if (amt <= 0) return "Enter the amount.";
         const cashAcc = draft.accounts.find((a) => a.code === bankCash);
-        if (!cashAcc) return "Cash/Bank account nahi mila.";
+        if (!cashAcc) return "Cash/Bank account not found.";
         const tds = Number(tdsRate) ? tdsOn(amt, Number(tdsRate)) : 0;
         if (type === "Payment") {
           vLines = [{ accountId: otherId, debit: r2(amt), credit: 0 },
@@ -274,7 +274,7 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
             if (tdsAcc) vLines.push({ accountId: tdsAcc.id, debit: tds, credit: 0 });
           }
         } else { // Contra
-          if (!accountId) return "Doosra cash/bank account chuno.";
+          if (!accountId) return "Select the other cash/bank account.";
           vLines = [{ accountId, debit: r2(amt), credit: 0 },
             { accountId: cashAcc.id, debit: 0, credit: r2(amt) }];
         }
@@ -294,7 +294,7 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
       const problem = validateVoucher(draft, voucher);
       if (problem) return problem;
       draft.vouchers.unshift(voucher);
-    }, post ? "Voucher post ho gaya." : "Draft save ho gaya — Vouchers tab se approve karo.");
+    }, post ? "Voucher posted." : "Draft saved — approve it from the Vouchers tab.");
     done();
   };
 
@@ -307,11 +307,11 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
         <Field label="Date"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Party (supplier/customer/job-worker)">
           <select value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-            <option value="">— koi party nahi —</option>
+            <option value="">— no party —</option>
             {parties.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.partyType})</option>)}
           </select></Field>
         <Field label="Narration"><input value={narration} onChange={(e) => setNarration(e.target.value)}
-          placeholder="Kis liye hai ye entry" /></Field>
+          placeholder="Purpose of this entry" /></Field>
       </div>
       {(type === "Journal" || type === "Debit Note" || type === "Credit Note") ? (
         <>
@@ -320,7 +320,7 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
               <Field label={`Line ${i + 1} account`}>
                 <select value={l.accountId} onChange={(e) => {
                   const next = [...lines]; next[i] = { ...next[i], accountId: e.target.value }; setLines(next);
-                }}><option value="">— account chuno —</option>
+                }}><option value="">— select account —</option>
                   {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
                 </select></Field>
               <Field label="Debit ₹"><input inputMode="decimal" value={l.debit} onChange={(e) => {
@@ -333,20 +333,20 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
           ))}
           <p className={journalDr === journalCr && journalDr > 0 ? "alert alert-ok" : "alert alert-info"}>
             Debit {money(journalDr)} · Credit {money(journalCr)}
-            {journalDr !== journalCr && " — barabar nahi, save block hoga"}
+            {journalDr !== journalCr && " — not equal; saving will be blocked"}
           </p>
           <button type="button" className="btn btn-sm btn-ghost"
-            onClick={() => setLines([...lines, { accountId: "", debit: "", credit: "" }])}>+ Line add karo</button>
+            onClick={() => setLines([...lines, { accountId: "", debit: "", credit: "" }])}>+ Add line</button>
         </>
       ) : (
         <div className="form-grid">
-          <Field label={isInvoice ? "Taxable amount ₹ (GST alag judenga)" : "Amount ₹"}>
+          <Field label={isInvoice ? "Taxable amount ₹ (GST added separately)" : "Amount ₹"}>
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
           {isInvoice && <Field label="GST rate %">
             <select value={gstRate} onChange={(e) => setGstRate(e.target.value)}>
               {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
             </select></Field>}
-          <Field label="TDS rate % (0 = nahi)">
+          <Field label="TDS rate % (0 = none)">
             <select value={tdsRate} onChange={(e) => setTdsRate(e.target.value)}>
               {[0, 1, 2, 5, 10].map((r) => <option key={r} value={r}>{r}%</option>)}
             </select></Field>
@@ -355,9 +355,9 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
               <option value="1002">Bank — Current Account</option>
               <option value="1001">Cash in Hand</option>
             </select></Field>}
-          {!isInvoice && <Field label={type === "Contra" ? "Doosra account (jismein gaya)" : "Expense/Income account (party na ho to)"}>
+          {!isInvoice && <Field label={type === "Contra" ? "Other account (received into)" : "Expense/Income account (if no party)"}>
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-              <option value="">— account chuno —</option>
+              <option value="">— select account —</option>
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
             </select></Field>}
         </div>
@@ -368,12 +368,12 @@ function NewVoucherTab({ db, run, done }: { db: ReturnType<typeof useStore>["db"
             ? `IGST ${money(gst.igst)} (inter-state)`
             : `CGST ${money(gst.cgst)} + SGST ${money(gst.sgst)}`}
           {" "}= Bill total {money(Math.round(gst.total))} (round-off auto)
-          {Number(tdsRate) > 0 && ` · TDS ${money(tdsOn(amt, Number(tdsRate)))} katega`}
+          {Number(tdsRate) > 0 && ` · TDS of ${money(tdsOn(amt, Number(tdsRate)))} will be deducted`}
         </p>
       )}
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-        <button type="button" className="btn" onClick={() => submit(true)}>Post karo</button>
-        <button type="button" className="btn btn-ghost" onClick={() => submit(false)}>Draft save karo</button>
+        <button type="button" className="btn" onClick={() => submit(true)}>Post</button>
+        <button type="button" className="btn btn-ghost" onClick={() => submit(false)}>Save draft</button>
       </div>
     </section>
   );
@@ -411,7 +411,7 @@ function LedgerTab({ db }: { db: ReturnType<typeof useStore>["db"] }) {
             <td>{r.credit ? money(r.credit) : ""}</td><td><strong>{balLabel(r.running)}</strong></td></tr>
         ))}</tbody>
       </table></div>
-      {ledger.rows.length === 0 && <p className="muted">Is account mein koi entry nahi.</p>}
+      {ledger.rows.length === 0 && <p className="muted">No entries in this account.</p>}
     </section>
   );
 }
@@ -465,7 +465,7 @@ function ReportsTab({ db }: { db: ReturnType<typeof useStore>["db"] }) {
       </section>
       <div className="grid grid-2 mt">
         <section className="card">
-          <h2>Trial Balance {tb.tallied ? "✅ tally" : "⚠️ farak hai"}</h2>
+          <h2>Trial Balance {tb.tallied ? <Badge tone="green">Tallied</Badge> : <Badge tone="red">Difference</Badge>}</h2>
           <div className="table-wrap"><table>
             <thead><tr><th>Account</th><th>Debit</th><th>Credit</th></tr></thead>
             <tbody>{tb.rows.map((r) => (
@@ -487,7 +487,7 @@ function ReportsTab({ db }: { db: ReturnType<typeof useStore>["db"] }) {
       </div>
       <div className="grid grid-2 mt">
         <section className="card">
-          <h2>Balance Sheet {bs.tallied ? "✅ tally" : `⚠️ farak ${money(bs.difference)}`}</h2>
+          <h2>Balance Sheet {bs.tallied ? <Badge tone="green">Tallied</Badge> : <Badge tone="red">Difference {money(bs.difference)}</Badge>}</h2>
           {section("Assets", bs.assets)}
           <p>Total Assets: <strong>{money(bs.totalAssets)}</strong></p>
           {section("Liabilities", bs.liabilities)}
@@ -508,7 +508,7 @@ function ReportsTab({ db }: { db: ReturnType<typeof useStore>["db"] }) {
             <tr><td>Cash flow — Financing</td><td>{money(cf.financing)}</td></tr>
             <tr><td><strong>Net cash movement</strong></td><td><strong>{money(cf.net)}</strong></td></tr>
           </tbody></table></div>
-          <h3 className="mt">Day Book ({book.length} voucher)</h3>
+          <h3 className="mt">Day Book ({book.length} vouchers)</h3>
           <div className="table-wrap"><table><tbody>
             {book.slice(0, 30).map((v) => (
               <tr key={v.id}><td>{fmtDate(v.date)}</td><td>{v.number}</td>
@@ -531,20 +531,20 @@ function OutstandingTab({ db, isManager, today }: { db: ReturnType<typeof useSto
             <th>61-90</th><th>90+</th><th>Overdue</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.account.id}><td><strong>{r.account.name}</strong>
-              <div className="muted">Sabse purana {r.oldestDays} din</div></td>
+              <div className="muted">Oldest {r.oldestDays} days</div></td>
               <td><strong>{money(r.total)}</strong></td>
               <td>{money(r.buckets["0-30"])}</td><td>{money(r.buckets["31-60"])}</td>
               <td>{money(r.buckets["61-90"])}</td><td>{money(r.buckets["90+"])}</td>
               <td>{r.overdue ? <Badge tone="red">{money(r.overdue)}</Badge> : "—"}</td></tr>
           ))}</tbody>
         </table></div>
-        {rows.length === 0 && <p className="muted">Koi outstanding nahi.</p>}
+        {rows.length === 0 && <p className="muted">No outstanding amounts.</p>}
       </section>
     );
   };
   return (<>
-    {table("Payable — supplier ko dena hai (ageing)", "payable")}
-    {isManager && table("Receivable — customer se lena hai (ageing)", "receivable")}
+    {table("Payable — owed to suppliers (ageing)", "payable")}
+    {isManager && table("Receivable — due from customers (ageing)", "receivable")}
   </>);
 }
 
@@ -559,16 +559,16 @@ function ChartTab({ db, run }: { db: ReturnType<typeof useStore>["db"]; run: Run
     <section className="card">
       <h2>Chart of Accounts</h2>
       <div className="form-grid">
-        <Field label="Naya account naam"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="New account name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Group"><select value={group} onChange={(e) => setGroup(e.target.value as AccountGroup)}>
           {groups.map((g) => <option key={g}>{g}</option>)}</select></Field>
         <Field label="Sub-group"><input value={subGroup} onChange={(e) => setSubGroup(e.target.value)}
-          placeholder="Jaise Indirect Expense" /></Field>
+          placeholder="e.g. Indirect Expense" /></Field>
         <Field label="Opening balance ₹ (+ debit, − credit)">
           <input inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} /></Field>
       </div>
       <button type="button" className="btn btn-sm" onClick={() => run((draft: typeof db) => {
-        if (!name.trim()) return "Account naam daalo.";
+        if (!name.trim()) return "Enter the account name.";
         const used = new Set(draft.accounts.map((a) => a.code));
         let n = 7000; while (used.has(String(n))) n++;
         const open = Number(opening) || 0;
@@ -578,7 +578,7 @@ function ChartTab({ db, run }: { db: ReturnType<typeof useStore>["db"]; run: Run
           openingDebit: open > 0 ? open : 0, openingCredit: open < 0 ? -open : 0,
         });
         setName(""); setOpening("");
-      }, "Account ban gaya.")}>Account add karo</button>
+      }, "Account created.")}>Add account</button>
       {groups.map((g) => (
         <div key={g}><h3 className="mt">{g}</h3>
           <div className="table-wrap"><table>
@@ -601,17 +601,17 @@ function BankRecTab({ db, run }: { db: ReturnType<typeof useStore>["db"]; run: R
   return (
     <section className="card">
       <h2>Bank Reconciliation</h2>
-      <p className="muted">Bank statement CSV paste karo — format: date, narration, debit, credit, balance.
-        Amount + date (±3 din) par match suggestion khud aayega.</p>
+      <p className="muted">Paste the bank statement CSV — format: date, narration, debit, credit, balance.
+        Match suggestions appear automatically based on amount + date (±3 days).</p>
       <Field label="Statement CSV">
         <textarea rows={5} value={csv} onChange={(e) => setCsv(e.target.value)}
           placeholder={"2026-12-28,NEFT CUSTOMER PAYMENT,0,50000,535000"} /></Field>
       <button type="button" className="btn btn-sm mt" onClick={() => run((draft: typeof db) => {
         const parsed = parseBankCsv(csv);
-        if (!parsed.length) return "CSV mein koi sahi line nahi mili. Format: date,narration,debit,credit,balance";
+        if (!parsed.length) return "No valid line found in the CSV. Format: date,narration,debit,credit,balance";
         draft.bankStatementLines = [...parsed, ...(draft.bankStatementLines ?? [])];
         setCsv("");
-      }, "Statement import ho gaya.")}>Import karo</button>
+      }, "Statement imported.")}>Import</button>
       <div className="table-wrap mt"><table>
         <thead><tr><th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th><th>Match</th></tr></thead>
         <tbody>{lines.map((l) => {
@@ -620,17 +620,17 @@ function BankRecTab({ db, run }: { db: ReturnType<typeof useStore>["db"]; run: R
           return (
             <tr key={l.id}><td>{fmtDate(l.date)}</td><td>{l.narration}</td>
               <td>{l.debit ? money(l.debit) : ""}</td><td>{l.credit ? money(l.credit) : ""}</td>
-              <td>{matched ? <Badge tone="green">✅ {matched.number}</Badge>
+              <td>{matched ? <Badge tone="green">Matched {matched.number}</Badge>
                 : suggestions.length ? suggestions.map((v) => (
                   <button key={v.id} type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {
                     const x = draft.bankStatementLines.find((y) => y.id === l.id);
                     if (x) x.matchedVoucherId = v.id;
-                  }, `${v.number} se match ho gaya.`)}>Match {v.number}</button>
-                )) : <span className="muted">Suggestion nahi — voucher banao</span>}</td></tr>
+                  }, `Matched with ${v.number}.`)}>Match {v.number}</button>
+                )) : <span className="muted">No suggestion — create a voucher</span>}</td></tr>
           );
         })}</tbody>
       </table></div>
-      {lines.length === 0 && <p className="muted">Abhi koi statement line nahi.</p>}
+      {lines.length === 0 && <p className="muted">No statement lines yet.</p>}
     </section>
   );
 }
@@ -648,8 +648,8 @@ function AssetsTab({ db, run, today }: { db: ReturnType<typeof useStore>["db"]; 
       <section className="card">
         <h2>Fixed Assets &amp; Depreciation (WDV / SLM auto)</h2>
         <div className="table-wrap"><table>
-          <thead><tr><th>Asset</th><th>Khareed</th><th>Cost</th><th>Method</th>
-            <th>Book Value aaj</th><th>Agla saal depreciation</th></tr></thead>
+          <thead><tr><th>Asset</th><th>Purchased</th><th>Cost</th><th>Method</th>
+            <th>Book Value Today</th><th>Next Year Depreciation</th></tr></thead>
           <tbody>{(db.fixedAssets ?? []).filter((a) => !a.deleted).map((a) => {
             const years = Math.max(0, Math.floor(
               (Date.parse(today) - Date.parse(a.purchaseDate)) / (365 * 86400000)));
@@ -662,42 +662,42 @@ function AssetsTab({ db, run, today }: { db: ReturnType<typeof useStore>["db"]; 
           })}</tbody>
         </table></div>
         <div className="form-grid mt">
-          <Field label="Asset naam"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Asset name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <Field label="Cost ₹"><input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} /></Field>
           <Field label="Method"><select value={method} onChange={(e) => setMethod(e.target.value as "WDV" | "SLM")}>
             <option>WDV</option><option>SLM</option></select></Field>
-          <Field label="Rate % / saal"><input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /></Field>
+          <Field label="Rate % / year"><input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /></Field>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => run((draft: typeof db) => {
-          if (!name.trim() || !(Number(cost) > 0)) return "Asset naam aur cost daalo.";
+          if (!name.trim() || !(Number(cost) > 0)) return "Enter the asset name and cost.";
           draft.fixedAssets.push({
             id: "fa-" + Math.random().toString(36).slice(2, 10), name: name.trim(),
             purchaseDate: today, cost: Number(cost), method, ratePct: Number(rate) || 0,
           });
           setName(""); setCost("");
-        }, "Asset add ho gaya — saal poora hone par depreciation draft khud banega.")}>Asset add karo</button>
+        }, "Asset added — a depreciation draft will be created automatically at year-end.")}>Add asset</button>
       </section>
       <section className="card mt">
-        <h2>Recurring Vouchers (rent, salary — har mahine auto-draft)</h2>
+        <h2>Recurring Vouchers (rent, salary — auto-draft every month)</h2>
         <div className="table-wrap"><table>
-          <thead><tr><th>Naam</th><th>Type</th><th>Har mahine ki date</th><th>Amount</th><th>Active</th></tr></thead>
+          <thead><tr><th>Name</th><th>Type</th><th>Monthly Date</th><th>Amount</th><th>Active</th></tr></thead>
           <tbody>{(db.recurringVouchers ?? []).map((r) => (
             <tr key={r.id}><td><strong>{r.name}</strong><div className="muted">{r.narration}</div></td>
               <td>{r.type}</td><td>{r.dayOfMonth}</td>
               <td>{money(r.lines.reduce((s, l) => s + l.debit, 0))}</td>
-              <td>{r.active ? "✅" : "Band"}</td></tr>
+              <td>{r.active ? <Badge tone="green">Active</Badge> : <Badge tone="red">Inactive</Badge>}</td></tr>
           ))}</tbody>
         </table></div>
         <div className="form-grid mt">
-          <Field label="Naam (jaise Factory Rent)"><input value={recName} onChange={(e) => setRecName(e.target.value)} /></Field>
-          <Field label="Amount ₹ / mahina"><input inputMode="decimal" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} /></Field>
-          <Field label="Mahine ki date"><input inputMode="numeric" value={recDay} onChange={(e) => setRecDay(e.target.value)} /></Field>
+          <Field label="Name (e.g. Factory Rent)"><input value={recName} onChange={(e) => setRecName(e.target.value)} /></Field>
+          <Field label="Amount ₹ / month"><input inputMode="decimal" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} /></Field>
+          <Field label="Day of month"><input inputMode="numeric" value={recDay} onChange={(e) => setRecDay(e.target.value)} /></Field>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => run((draft: typeof db) => {
-          if (!recName.trim() || !(Number(recAmount) > 0)) return "Naam aur amount daalo.";
+          if (!recName.trim() || !(Number(recAmount) > 0)) return "Enter a name and amount.";
           const rent = draft.accounts.find((a) => a.code === "6001");
           const bank = draft.accounts.find((a) => a.code === "1002");
-          if (!rent || !bank) return "Rent/Bank account nahi mila.";
+          if (!rent || !bank) return "Rent/Bank account not found.";
           draft.recurringVouchers.push({
             id: "rec-" + Math.random().toString(36).slice(2, 10), name: recName.trim(),
             type: "Payment", dayOfMonth: Math.min(28, Math.max(1, Number(recDay) || 5)),
@@ -706,7 +706,7 @@ function AssetsTab({ db, run, today }: { db: ReturnType<typeof useStore>["db"]; 
               { accountId: bank.id, debit: 0, credit: Number(recAmount) }],
           });
           setRecName(""); setRecAmount("");
-        }, "Recurring voucher ban gaya — har mahine draft khud aayega.")}>Recurring add karo</button>
+        }, "Recurring voucher created — a draft will be generated every month.")}>Add recurring voucher</button>
       </section>
     </>
   );

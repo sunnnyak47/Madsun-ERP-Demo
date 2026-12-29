@@ -64,7 +64,7 @@ export default function UsersPage() {
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     if (await call("/api/users", "POST", f,
-      `User @${f.username.trim().toLowerCase()} created. Yehi password unka password hai — login karke seedha kaam shuru kar sakte hain.`)) {
+      `User @${f.username.trim().toLowerCase()} created. This is their password — they can log in and start work right away.`)) {
       setF({ displayName: "", username: "", role: "store_keeper", tempPassword: "" });
     }
   };
@@ -73,9 +73,9 @@ export default function UsersPage() {
     <>
       <h1>Staff Users</h1>
       <p className="sub">
-        Create a login for each staff member. Manager jo password set karega
-        wahi staff ka password hoga — pehle login par badalna compulsory nahi hai.
-        Staff chahe to khud Change Password se badal sakta hai.
+        Create a login for each staff member. The password set by the Manager
+        is the staff member's password — changing it at first login is not compulsory.
+        Staff can change it themselves via Change Password.
         Only the Manager can approve purchase requisitions.
       </p>
       {err && <div className="alert alert-error">{err}</div>}
@@ -98,7 +98,7 @@ export default function UsersPage() {
                 <option value="manager">Manager</option>
               </select>
             </Field>
-            <Field label="Password (min 8 characters) — yehi staff ka password hoga">
+            <Field label="Password (min 8 characters) — this will be the staff password">
               <input value={f.tempPassword} onChange={(e) => setF({ ...f, tempPassword: e.target.value })} required minLength={8} placeholder="Tell this to the staff member" />
             </Field>
           </div>
@@ -136,9 +136,9 @@ export default function UsersPage() {
                     </button>
                     {u.role !== "manager" && (
                       <button className="btn btn-ghost btn-sm"
-                        onClick={() => { if (window.confirm(`@${u.username} ki saari devices reset kar dein? Agle login par jo PC/phone hoga wahi bandh jayega.`))
+                        onClick={() => { if (window.confirm(`Reset all devices for @${u.username}? The PC/phone used at next login will be bound.`))
                           void call(`/api/users/${u.id}`, "PATCH", { deviceAction: "reset_devices" },
-                            `@${u.username} ki devices reset ho gayi — agla login naya PC bandhega.`); }}>
+                            `Devices reset for @${u.username} — next login will bind the new PC.`); }}>
                         Reset devices
                       </button>
                     )}
@@ -146,10 +146,10 @@ export default function UsersPage() {
                   {resetFor === u.id && (
                     <span className="flex mt">
                       <input value={resetPassword} onChange={(e) => setResetPassword(e.target.value)}
-                        placeholder="New password (yehi chalega)" minLength={8} style={{ maxWidth: 240 }} />
+                        placeholder="New password (this will be used)" minLength={8} style={{ maxWidth: 240 }} />
                       <button className="btn btn-sm" onClick={async () => {
                         if (await call(`/api/users/${u.id}`, "PATCH", { tempPassword: resetPassword },
-                          `Password reset for @${u.username}. They are logged out; naya password hi unka password hai, badalna zaroori nahi.`))
+                          `Password reset for @${u.username}. They are logged out; the new password is their password, changing it is not required.`))
                           setResetFor(null);
                       }}>Save</button>
                     </span>
@@ -162,13 +162,13 @@ export default function UsersPage() {
       </section>
 
       <section className="card mt">
-        <h2>🔒 Device Lock — staff sirf approved PC/phone se login karega</h2>
+        <h2>Device Lock — staff can log in only from an approved PC/phone</h2>
         <p className="sub">
-          Store Keeper aur Purchase staff ka pehla PC/phone apne aap bandh jata hai
-          (Manager ko alert milta hai). Uske baad nayi device se sahi password par bhi
-          login nahi hoga — pehle yahan se <b>Approve</b> karna hoga.
-          Browser cookies clear hon ya PC badle, to nayi device approval lagegi.
-          Ek time par staff ka ek hi login chalega.
+          The first PC/phone used by Store Keeper and Purchase staff is bound automatically
+          (the Manager receives an alert). After that, login from a new device will not work
+          even with the correct password — it must first be <b>Approved</b> here.
+          If browser cookies are cleared or the PC changes, new-device approval is required.
+          Only one login per staff member is active at a time.
         </p>
         <p>
           <label className="flex" style={{ alignItems: "center", gap: 8 }}>
@@ -176,19 +176,19 @@ export default function UsersPage() {
               onChange={async (e) => {
                 const enabled = e.target.checked;
                 if (enabled && !window.confirm(
-                  "Manager par bhi device lock lag jayega. Ye PC approve ho jayega, lekin doosre phone/PC se Manager login ke liye doosre Manager ki approval lagegi. Pakka?")) return;
+                  "Device lock will also apply to the Manager. This PC will be approved, but Manager login from another phone/PC will need approval from another Manager. Continue?")) return;
                 await call("/api/users/device-lock", "POST", { enabled },
-                  enabled ? "Manager device lock ON — ye device approve ho gayi." : "Manager device lock OFF — Manager kahin se bhi login kar sakta hai.");
+                  enabled ? "Manager device lock ON — this device is approved." : "Manager device lock OFF — Manager can log in from anywhere.");
               }} />
-            <span>Manager par bhi device lock lagao (default band hai, taaki Manager phone/bahar se kaam kar sake)</span>
+            <span>Apply device lock to the Manager too (off by default, so the Manager can work from phone/outside)</span>
           </label>
         </p>
 
         {devices.some((d) => d.status === "pending") && (
           <>
-            <h3>⏳ Approval pending devices</h3>
+            <h3>Devices pending approval</h3>
             <div className="table-wrap"><table>
-              <thead><tr><th>Staff</th><th>Device</th><th>IP</th><th>Koshish kab</th><th>Action</th></tr></thead>
+              <thead><tr><th>Staff</th><th>Device</th><th>IP</th><th>Attempted at</th><th>Action</th></tr></thead>
               <tbody>
                 {devices.filter((d) => d.status === "pending").map((d) => (
                   <tr key={d.id}>
@@ -198,9 +198,9 @@ export default function UsersPage() {
                     <td>{fmtDate(d.lastSeenAt)}</td>
                     <td><span className="flex">
                       <button className="btn btn-sm" onClick={() => call(`/api/users/devices/${d.id}`, "PATCH", { action: "approve" },
-                        `@${d.username} ki device approve ho gayi — ab wahan se login hoga.`)}>Approve</button>
+                        `Device approved for @${d.username} — login from there will now work.`)}>Approve</button>
                       <button className="btn btn-ghost btn-sm" onClick={() => call(`/api/users/devices/${d.id}`, "PATCH", { action: "reject" },
-                        `@${d.username} ki device reject ho gayi.`)}>Reject</button>
+                        `Device rejected for @${d.username}.`)}>Reject</button>
                     </span></td>
                   </tr>
                 ))}
@@ -209,11 +209,11 @@ export default function UsersPage() {
           </>
         )}
 
-        <h3>Saari devices</h3>
+        <h3>All devices</h3>
         {devices.length === 0
-          ? <p className="muted">Abhi koi device bandhi nahi hai. Staff ke pehle login par unka PC/phone yahan dikhega.</p>
+          ? <p className="muted">No device is bound yet. A staff member's PC/phone will appear here at their first login.</p>
           : <div className="table-wrap"><table>
-            <thead><tr><th>Staff</th><th>Device</th><th>Status</th><th>Pehla login</th><th>Aakhri login</th><th>IP</th><th>Action</th></tr></thead>
+            <thead><tr><th>Staff</th><th>Device</th><th>Status</th><th>First login</th><th>Last login</th><th>IP</th><th>Action</th></tr></thead>
             <tbody>
               {devices.map((d) => (
                 <tr key={d.id}>
@@ -228,15 +228,15 @@ export default function UsersPage() {
                   <td><span className="flex">
                     {d.status === "approved" && (
                       <button className="btn btn-ghost btn-sm"
-                        onClick={() => { if (window.confirm(`@${d.username} ki ye device revoke kar dein? Wahan login turant band ho jayega.`))
+                        onClick={() => { if (window.confirm(`Revoke this device for @${d.username}? Login from there will stop immediately.`))
                           void call(`/api/users/devices/${d.id}`, "PATCH", { action: "revoke" },
-                            `@${d.username} ki device revoke ho gayi — wahan session band.`); }}>
+                            `Device revoked for @${d.username} — session there is closed.`); }}>
                         Revoke</button>
                     )}
                     {(d.status === "rejected" || d.status === "revoked") && (
                       <button className="btn btn-ghost btn-sm"
                         onClick={() => call(`/api/users/devices/${d.id}`, "PATCH", { action: "approve" },
-                          `@${d.username} ki device approve ho gayi.`)}>Approve</button>
+                          `Device approved for @${d.username}.`)}>Approve</button>
                     )}
                   </span></td>
                 </tr>
@@ -244,8 +244,8 @@ export default function UsersPage() {
             </tbody>
           </table></div>}
         <p className="muted mt">
-          PC badal gaya ho to user ke saamne wala <b>Reset devices</b> dabayein
-          (All users table mein) — agle login par naya PC bandh jayega.
+          If the PC has changed, press <b>Reset devices</b> next to the user
+          (in the All users table) — the new PC will be bound at next login.
         </p>
       </section>
     </>

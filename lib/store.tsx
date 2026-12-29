@@ -103,7 +103,7 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
       if (!href.startsWith("/") || href.startsWith("//")) return;
       const target = href.split(/[?#]/)[0];
       if (target === pathname) return;
-      busyLabelRef.current = "Please wait… page khul raha hai";
+      busyLabelRef.current = "Please wait… opening page";
       setBusyLabel(busyLabelRef.current);
       setNavigating(true);
       // Safety: navigation kisi wajah se na ho to indicator atka na rahe.
@@ -233,7 +233,7 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
       if (res.status === 401) { window.location.href = "/login"; return; }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setSaveError((data.error || "Save failed.") + " Latest data dobara load kar diya hai — entry phir se karo.");
+        setSaveError((data.error || "Save failed.") + " The latest data has been reloaded — please make the entry again.");
         await loadFromServer();
         return;
       }
@@ -242,7 +242,7 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
       // Server may have added auto-PRs — take its copy as truth.
       if (data.db) setDb(normalizeDB(data.db));
     } catch {
-      setSaveError("Server tak nahi pahunch paya. Change save nahi hua hoga — connection check karke page reload karo.");
+      setSaveError("Could not reach the server. The change may not have been saved — check your connection and reload the page.");
     }
   }, [loadFromServer]);
 
@@ -280,8 +280,8 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
     <StoreCtx.Provider value={value}>
       {saveError && (
         <div className="alert alert-error no-print" role="alert" style={{ position: "sticky", top: 8, zIndex: 60, margin: "8px 16px" }}>
-          ⚠️ Save nahi hua: {saveError}{" "}
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSaveError(null)}>Band karo</button>
+          Save failed: {saveError}{" "}
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSaveError(null)}>Close</button>
         </div>
       )}
       {children}

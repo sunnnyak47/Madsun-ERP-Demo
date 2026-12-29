@@ -83,10 +83,10 @@ export function jobWorkerAgeing(db: DB, today = todayISO()): {
       const daysOut = daysAgo(c.date, today);
       const daysOverdue = c.expectedReturnDate ? Math.max(0, daysAgo(c.expectedReturnDate, today)) : 0;
       const reminderText =
-        `Namaste, ${db.firms[0]?.name ?? "Factory"} se. Challan ${c.number} (${fmtDate(c.date)}) ka ` +
+        `Hello, this is ${db.firms[0]?.name ?? "Factory"}. Challan ${c.number} (${fmtDate(c.date)}) for ` +
         lines.map((l) => `${l.itemName} ${l.pendingQty} ${l.unit}`).join(", ") +
-        ` abhi pending hai — ${daysOut} din ho gaye${daysOverdue > 0 ? `, expected date se ${daysOverdue} din upar` : ""}. ` +
-        `Kripya batayein kab tak wapas aayega. Dhanyavaad.`;
+        ` is still pending — ${daysOut} days have passed${daysOverdue > 0 ? `, ${daysOverdue} days past the expected date` : ""}. ` +
+        `Please let us know when it will be returned. Thank you.`;
       return {
         challanId: c.id, number: c.number, party: c.partyName, partyPhone: c.partyPhone,
         date: c.date, expectedReturnDate: c.expectedReturnDate, daysOut, daysOverdue,
@@ -181,7 +181,7 @@ export function deadStock(db: DB, today = todayISO()): {
   }
   rows.sort((a, b) => b.value - a.value);
   const buckets = (["30-60", "60-90", "90+"] as const).map((label) => ({
-    label: label === "90+" ? "90+ din" : `${label} din`,
+    label: label === "90+" ? "90+ days" : `${label} days`,
     count: rows.filter((r) => r.bucket === label).length,
     value: rows.filter((r) => r.bucket === label).reduce((s, r) => s + r.value, 0),
   }));
@@ -229,9 +229,9 @@ export function stockoutShield(db: DB): StockoutRow[] {
     const lastSupplierId = lastPoRate(db, item.id)?.supplierId;
     const supplier = db.suppliers.find((x) => x.id === lastSupplierId) ?? db.suppliers[0];
     const poMessage =
-      `Namaste, ${db.firms[0]?.name ?? "Factory"} se purchase order request hai:\n` +
+      `Hello, purchase order request from ${db.firms[0]?.name ?? "Factory"}:\n` +
       `Item: ${item.name} (${item.code})\nQty: ${item.reorderQty} ${item.unit}\n` +
-      `Kripya rate aur delivery date confirm karein. Dhanyavaad.`;
+      `Please confirm the rate and delivery date. Thank you.`;
     rows.push({
       item, stock: s, daysCover,
       openPoQty: cover.qty, openPoNumbers: cover.numbers, pendingPrQty,
@@ -347,7 +347,7 @@ export function factoryBoard(db: DB, today = todayISO()) {
 /* 1. "Aaj Kya Atka Hai" — control tower                               */
 /* ------------------------------------------------------------------ */
 export interface TowerRow {
-  key: string; icon: string; title: string; detail: string;
+  key: string; title: string; detail: string;
   value: number | null; days: number; href: string; action: string;
   tone: "red" | "amber" | "green";
 }
@@ -358,84 +358,84 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
 
   const pendingPR = db.prs.filter((p) => p.status === "Pending Approval");
   if (pendingPR.length) rows.push({
-    key: "approval", icon: "⏳", title: `Approval pending — ${pendingPR.length} PR`,
+    key: "approval", title: `Approval pending — ${pendingPR.length} PR`,
     detail: pendingPR.map((p) => `${p.number} ${itemOf(db, p.itemId)?.name ?? ""}`).join(" · "),
     value: pendingPR.reduce((s, p) => s + p.qty * rateOf(db, p.itemId), 0),
     days: Math.max(...pendingPR.map((p) => daysAgo(p.date, today))),
-    href: "/purchase?filter=pending-pr", action: "Approve karo", tone: "amber",
+    href: "/purchase?filter=pending-pr", action: "Approve", tone: "amber",
   });
 
   const qc = db.gateEntries.filter((g) => g.status === "Awaiting QC");
   if (qc.length) rows.push({
-    key: "qc", icon: "🔍", title: `QC pending — ${qc.length} gate entry`,
+    key: "qc", title: `QC pending — ${qc.length} gate entry`,
     detail: qc.map((g) => `${g.number} (${g.lines.map((l) => itemOf(db, l.itemId)?.name ?? "").join(", ")})`).join(" · "),
     value: qc.reduce((s, g) => s + valueOf(g.lines), 0),
     days: Math.max(...qc.map((g) => daysAgo(g.date, today))),
-    href: "/purchase?filter=qc-pending", action: "QC karo", tone: "amber",
+    href: "/purchase?filter=qc-pending", action: "Do QC", tone: "amber",
   });
 
   const bahar = jobWorkerAgeing(db, today);
   if (bahar.overdueCount) rows.push({
-    key: "jobworker", icon: "🏭", title: `Job-worker overdue — ${bahar.overdueCount} challan`,
+    key: "jobworker", title: `Job-worker overdue — ${bahar.overdueCount} challan`,
     detail: bahar.rows.filter((r) => r.daysOverdue > 0)
-      .map((r) => `${r.number} ${r.party} (${r.daysOverdue} din overdue)`).join(" · "),
+      .map((r) => `${r.number} ${r.party} (${r.daysOverdue} days overdue)`).join(" · "),
     value: bahar.overdueValue,
     days: Math.max(...bahar.rows.map((r) => r.daysOverdue)),
-    href: "/control#bahar", action: "Reminder bhejo", tone: "red",
+    href: "/control#bahar", action: "Send reminder", tone: "red",
   });
 
   const unbilled = db.dispatches.filter((d) => !d.invoiced);
   if (unbilled.length) rows.push({
-    key: "unbilled", icon: "📦", title: `Dispatch hua, bill nahi — ${unbilled.length}`,
+    key: "unbilled", title: `Dispatched, not billed — ${unbilled.length}`,
     detail: unbilled.map((d) => `${d.number} (${d.lines.map((l) => itemOf(db, l.itemId)?.name ?? "").join(", ")})`).join(" · "),
     value: unbilled.reduce((s, d) => s + valueOf(d.lines), 0),
     days: Math.max(...unbilled.map((d) => daysAgo(d.date, today))),
-    href: "/dispatch?filter=not-invoiced", action: "Bill banao", tone: "red",
+    href: "/dispatch?filter=not-invoiced", action: "Create bill", tone: "red",
   });
 
   const shield = stockoutShield(db).filter((r) => r.daysCover !== null && r.daysCover <= 3);
   if (shield.length) rows.push({
-    key: "stockout", icon: "🔴", title: `Stock khatam hone wala — ${shield.length} item`,
-    detail: shield.map((r) => `${r.item.name}: sirf ${r.daysCover} din ka stock`).join(" · "),
+    key: "stockout", title: `Stock running out — ${shield.length} items`,
+    detail: shield.map((r) => `${r.item.name}: only ${r.daysCover} days of stock`).join(" · "),
     value: shield.reduce((s, r) => s + r.item.reorderQty * r.item.rate, 0),
-    days: 0, href: "/control#stockout", action: "PR banao", tone: "red",
+    days: 0, href: "/control#stockout", action: "Create PR", tone: "red",
   });
 
   const hikes = rateHikes(db, today);
   if (hikes.length) rows.push({
-    key: "rate", icon: "📈", title: `Rate badha — ${hikes.length} item`,
+    key: "rate", title: `Rate increase — ${hikes.length} items`,
     detail: hikes.map((h) => `${h.itemName} +${h.hikePct}% (${inr(h.prevRate)} → ${inr(h.newRate)})`).join(" · "),
     value: hikes.reduce((s, h) => s + h.annualImpact, 0),
     days: Math.min(...hikes.map((h) => daysAgo(h.newDate, today))),
-    href: "/control#rate", action: "Rate dekho", tone: "amber",
+    href: "/control#rate", action: "View rates", tone: "amber",
   });
 
   const overduePO = db.pos.filter((p) => isOpenPO(p) && p.expectedDate < today &&
     p.lines.some((l) => l.qty > l.receivedQty));
   if (overduePO.length) rows.push({
-    key: "po", icon: "🚚", title: `Supplier delivery overdue — ${overduePO.length} PO`,
+    key: "po", title: `Supplier delivery overdue — ${overduePO.length} PO`,
     detail: overduePO.map((p) => `${p.number} ${db.suppliers.find((s) => s.id === p.supplierId)?.name ?? ""}`).join(" · "),
     value: overduePO.reduce((s, p) => s + p.lines.reduce(
       (a, l) => a + Math.max(0, l.qty - l.receivedQty) * l.rate, 0), 0),
     days: Math.max(...overduePO.map((p) => daysAgo(p.expectedDate, today))),
-    href: "/purchase?filter=open-pos", action: "PO dekho", tone: "amber",
+    href: "/purchase?filter=open-pos", action: "View POs", tone: "amber",
   });
 
   const dead = deadStock(db, today);
   if (dead.value90 > 0) rows.push({
-    key: "dead", icon: "💤", title: `Soya hua paisa — 90+ din se pada stock`,
+    key: "dead", title: `Idle money — stock lying idle for over 90 days`,
     detail: dead.rows.filter((r) => r.bucket === "90+")
-      .map((r) => `${r.item.name} (${r.idleDays} din)`).join(" · "),
+      .map((r) => `${r.item.name} (${r.idleDays} days)`).join(" · "),
     value: dead.value90,
     days: Math.max(...dead.rows.filter((r) => r.bucket === "90+").map((r) => r.idleDays)),
-    href: "/control#dead", action: "Dead stock dekho", tone: "amber",
+    href: "/control#dead", action: "View dead stock", tone: "amber",
   });
 
   const board = factoryBoard(db, today);
   const atke = board.stuckJobs.filter((x) => x.stuckDays >= 2);
   if (atke.length) rows.push({
-    key: "job", icon: "🔧", title: `Job atka hai — ${atke.length} job 2+ din se ek stage par`,
-    detail: atke.map((x) => `${x.job.code} ${x.job.stage} (${x.stuckDays} din)`).join(" · "),
+    key: "job", title: `Jobs stuck — ${atke.length} jobs at one stage for 2+ days`,
+    detail: atke.map((x) => `${x.job.code} ${x.job.stage} (${x.stuckDays} days)`).join(" · "),
     value: null,
     days: Math.max(...atke.map((x) => x.stuckDays)),
     href: "/control#factory", action: "Factory Board", tone: "red",
@@ -443,77 +443,77 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
 
   const payDue = paymentDue(db, today);
   if (payDue.overdue > 0 || payDue.dueSoon > 0) rows.push({
-    key: "paydue", icon: "💸",
+    key: "paydue",
     title: `Supplier payment due — ${payDue.overdueCount} overdue`,
     detail: payDue.rows.filter((r) => r.overdue > 0 || r.dueSoon > 0)
-      .map((r) => `${r.account.name}: ${inr(r.overdue || r.dueSoon)}${r.overdue ? " overdue" : " 7 din mein due"}`)
+      .map((r) => `${r.account.name}: ${inr(r.overdue || r.dueSoon)}${r.overdue ? " overdue" : " due in 7 days"}`)
       .join(" · "),
     value: payDue.overdue || payDue.dueSoon,
     days: Math.max(0, ...payDue.rows.map((r) => r.oldestDays)),
-    href: "/accounts", action: "Payment dekho",
+    href: "/accounts", action: "View payments",
     tone: payDue.overdue > 0 ? "red" : "amber",
   });
 
   const eway = ewayAlerts(db, today);
   if (eway.missing.length) rows.push({
-    key: "eway-missing", icon: "🚛",
-    title: `E-way bill zaroori hai — ${eway.missing.length} dispatch 50,000 se upar, bill number nahi`,
+    key: "eway-missing",
+    title: `E-way bill required — ${eway.missing.length} dispatches above 50,000, no bill number`,
     detail: eway.missing.map((d) => `${d.number} (${inr(Math.round(dispatchValue(db, d)))})`).join(" · "),
     value: eway.missing.reduce((s, d) => s + dispatchValue(db, d), 0),
     days: Math.max(...eway.missing.map((d) => daysAgo(d.date, today))),
-    href: "/dispatch", action: "E-way data export karo", tone: "red",
+    href: "/dispatch", action: "Export e-way data", tone: "red",
   });
   if (eway.expiring.length) rows.push({
-    key: "eway-expiry", icon: "⏰",
-    title: `E-way bill validity khatam hone wali — ${eway.expiring.length}`,
+    key: "eway-expiry",
+    title: `E-way bill validity expiring — ${eway.expiring.length}`,
     detail: eway.expiring.map((d) =>
       `${d.number} bill ${d.ewayBillNumber} valid till ${d.ewayValidTill}`).join(" · "),
     value: eway.expiring.reduce((s, d) => s + dispatchValue(db, d), 0),
-    days: 0, href: "/dispatch", action: "Validity dekho", tone: "red",
+    days: 0, href: "/dispatch", action: "Check validity", tone: "red",
   });
 
   const book = orderBook(db, today);
   if (book.overdue.length) rows.push({
-    key: "order-overdue", icon: "📋",
+    key: "order-overdue",
     title: `Sales order delivery overdue — ${book.overdue.length} order`,
     detail: book.overdue.map((o) =>
-      `${o.number} ${db.customers.find((c) => c.id === o.customerId)?.name ?? ""} (${orderOverdueDays(o, today)} din overdue)`).join(" · "),
+      `${o.number} ${db.customers.find((c) => c.id === o.customerId)?.name ?? ""} (${orderOverdueDays(o, today)} days overdue)`).join(" · "),
     value: book.overdue.reduce((s, o) => s + orderPendingTaxable(o), 0),
     days: Math.max(...book.overdue.map((o) => orderOverdueDays(o, today))),
-    href: "/sales", action: "Order book dekho", tone: "red",
+    href: "/sales", action: "View order book", tone: "red",
   });
 
   // Forging 21 modules alerts: die life, maintenance, hardness fail, burning.
   const dieAlerts = dieSummary(db).filter((d) => d.usedPct >= 80);
   if (dieAlerts.length) rows.push({
-    key: "die-life", icon: "🎯",
-    title: `Die life khatam hone wali — ${dieAlerts.length} die 80%+ use`,
-    detail: dieAlerts.map((d) => `${d.die.dieId} ${d.usedPct}% (${d.remainingShots} shots bache)`).join(" · "),
-    value: null, days: 0, href: "/forging", action: "Re-sinking plan karo",
+    key: "die-life",
+    title: `Die life ending — ${dieAlerts.length} dies at 80%+ use`,
+    detail: dieAlerts.map((d) => `${d.die.dieId} ${d.usedPct}% (${d.remainingShots} shots left)`).join(" · "),
+    value: null, days: 0, href: "/forging", action: "Plan re-sinking",
     tone: dieAlerts.some((d) => d.usedPct >= 100) ? "red" : "amber",
   });
   const maintDue = maintenanceAlerts(db, today).filter((m) => m.daysLeft <= 3);
   if (maintDue.length) rows.push({
-    key: "maintenance", icon: "🛠",
-    title: `Maintenance due — ${maintDue.length} kaam`,
-    detail: maintDue.map((m) => `${m.op.machine} ${String(m.op.data.task ?? "")} (${m.daysLeft <= 0 ? "due ho gaya" : m.daysLeft + " din"})`).join(" · "),
+    key: "maintenance",
+    title: `Maintenance due — ${maintDue.length} tasks`,
+    detail: maintDue.map((m) => `${m.op.machine} ${String(m.op.data.task ?? "")} (${m.daysLeft <= 0 ? "due now" : m.daysLeft + " days"})`).join(" · "),
     value: maintDue.reduce((sum, m) => sum + m.op.amount, 0),
     days: Math.max(0, ...maintDue.map((m) => -m.daysLeft)),
-    href: "/forging", action: "Maintenance dekho",
+    href: "/forging", action: "View maintenance",
     tone: maintDue.some((m) => m.daysLeft <= 0) ? "red" : "amber",
   });
   const hardness = hardnessReport(db);
   if (hardness.fail > 0) rows.push({
-    key: "hardness-fail", icon: "🧪",
+    key: "hardness-fail",
     title: `Hardness FAIL — ${hardness.fail} lot dispatch block`,
     detail: hardness.tests.filter((t) => t.status === "Fail")
       .map((t) => `${t.number} ${t.note}`).join(" · "),
-    value: null, days: 0, href: "/forging", action: "Quality dekho", tone: "red",
+    value: null, days: 0, href: "/forging", action: "View quality", tone: "red",
   });
   const burning = burningLossReport(db);
   if (burning.overTargetCount > 0) rows.push({
-    key: "burning", icon: "🔥",
-    title: `Burning loss target se upar — ${burning.overTargetCount} batch (${burning.overallPct}%)`,
+    key: "burning",
+    title: `Burning loss above target — ${burning.overTargetCount} batches (${burning.overallPct}%)`,
     detail: burning.rows.filter((r) => r.overTarget)
       .map((r) => `${r.batchNumber} ${r.burningPct}%`).join(" · "),
     value: burning.totalLossValue, days: 0,
@@ -543,29 +543,29 @@ export function dailySummaryText(db: DB, showMoney: boolean, today = todayISO())
   const tower = controlTower(db, today);
 
   const lines: string[] = [
-    `🏭 ${firm} — Daily Summary (${fmtDate(today)})`,
-    `• Aaj purchase (GRN): ${grnToday.length} entry${money(purchaseValue)}`,
-    `• Aaj material issue: ${issueToday.length} slip${money(issueValue)}`,
-    `• Aaj production: target ${board.todayTarget} piece, QC-pass ${board.todayGood} (${board.todayPct}%)` +
-      (board.downtimeToday > 0 ? `, machine band ${board.downtimeToday} min` : ""),
+    `${firm} — Daily Summary (${fmtDate(today)})`,
+    `• Today's purchases (GRN): ${grnToday.length} entries${money(purchaseValue)}`,
+    `• Today's material issues: ${issueToday.length} slips${money(issueValue)}`,
+    `• Today's production: target ${board.todayTarget} pieces, QC-pass ${board.todayGood} (${board.todayPct}%)` +
+      (board.downtimeToday > 0 ? `, machine downtime ${board.downtimeToday} min` : ""),
   ];
   if (shield.length) {
-    lines.push(`• Low stock / khatam hone wala:`);
+    lines.push(`• Low stock / running out:`);
     for (const r of shield)
-      lines.push(`   - ${r.item.name}: ${r.stock} ${r.item.unit} bacha` +
-        (r.daysCover !== null ? ` (sirf ${r.daysCover} din ka)` : "") +
-        (r.openPoQty > 0 ? ` — PO ${r.openPoNumbers.join(",")} raaste mein hai` : ""));
+      lines.push(`   - ${r.item.name}: ${r.stock} ${r.item.unit} left` +
+        (r.daysCover !== null ? ` (only ${r.daysCover} days of cover)` : "") +
+        (r.openPoQty > 0 ? ` — PO ${r.openPoNumbers.join(",")} on the way` : ""));
   }
-  lines.push(`• Job-worker ke paas bahar: ${bahar.rows.length} challan${money(bahar.totalValue)}` +
+  lines.push(`• Out with job-workers: ${bahar.rows.length} challans${money(bahar.totalValue)}` +
     (bahar.overdueCount ? ` — ${bahar.overdueCount} overdue${money(bahar.overdueValue)}` : ""));
   if (tower.length) {
-    lines.push(`• Aaj kya atka hai:`);
+    lines.push(`• Pending today:`);
     for (const t of tower)
-      lines.push(`   ${t.icon} ${t.title}` +
+      lines.push(`   - ${t.title}` +
         (showMoney && t.value !== null ? ` — ${inr(Math.round(t.value))}` : "") +
-        (t.days > 0 ? ` (${t.days} din se)` : ""));
+        (t.days > 0 ? ` (${t.days} days)` : ""));
   } else {
-    lines.push(`• Aaj kuch atka nahi hai ✅`);
+    lines.push(`• Nothing is pending today`);
   }
   lines.push(`— Madsun Factory ERP (DEMO)`);
   return lines.join("\n");

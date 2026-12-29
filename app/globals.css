@@ -361,3 +361,52 @@ body.is-busy .btn-busy::after{content:"";width:16px;height:16px;flex:0 0 auto;bo
 .qc-summary{background:#eef6ff;border:1px solid #b9d6f2;border-radius:10px;padding:12px 14px;margin:12px 0}
 .grn-block{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
 .grn-rejection{background:#fff5f4;border:1px solid #f5b5ae;border-radius:10px;padding:10px 12px;margin-top:10px}
+
+/* ---------- Professional UI polish + language switcher ---------- */
+:root{--radius:10px}
+body{font-size:14.5px}
+h1{font-size:22px;font-weight:750;letter-spacing:-.01em}
+h2{font-size:16px;font-weight:720}
+.card{border-radius:var(--radius);padding:18px}
+.btn{border-radius:8px;font-weight:650;box-shadow:none}
+.btn:focus-visible,.tab:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid rgba(15,76,129,.35);outline-offset:2px}
+input,select,textarea{border-radius:8px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(15,76,129,.16)}
+th{background:#f8fafc;font-weight:700}
+tbody tr:hover td{background:#f8fafc}
+tbody tr.row-low:hover td{background:#fff1ef}
+tbody tr.row-zero:hover td{background:#fdeceb}
+.badge{border:1px solid rgba(16,24,40,.08)}
+.tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;scrollbar-width:thin}
+.tab{flex:0 0 auto;border-radius:8px;font-weight:650}
+.tab-active{box-shadow:none}
+.sidebar-link{font-weight:560}
+.sidebar-link-active{font-weight:700}
+.sidebar-icon{display:inline-grid;place-items:center;flex:0 0 24px}
+.sidebar-icon svg{display:block}
+.lang-switcher{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:7px 10px;border:1px solid rgba(255,255,255,.28);border-radius:9px;color:#fff;font-size:13px;font-weight:650}
+.lang-switcher-label{white-space:nowrap}
+.lang-switcher select{width:auto;min-height:36px;padding:5px 28px 5px 9px;border:none;background:#fff;color:var(--brand2);font-weight:700;font-size:13.5px;cursor:pointer}
+.lang-switcher-compact{margin:0;padding:4px 6px}
+.lang-switcher-compact .lang-switcher-label{display:none}
+.lang-switcher-compact select{min-height:36px;max-width:112px}
+.sidebar-is-collapsed .lang-switcher{justify-content:center;padding:6px 4px}
+.sidebar-is-collapsed .lang-switcher-label{display:none}
+.sidebar-is-collapsed .lang-switcher select{max-width:52px;padding:5px 2px}
+.auth-lang{display:flex;justify-content:flex-end;max-width:1440px;margin:0 auto;padding:12px 22px 0}
+.auth-lang .lang-switcher{color:var(--ink);border-color:var(--line);background:#fff;margin:0}
+.auth-lang .lang-switcher select{border:1px solid var(--line)}
+.staging-banner{font-weight:650;font-size:13px;padding:8px 16px}
+@media(max-width:900px){
+  .sidebar-is-collapsed .lang-switcher{justify-content:flex-start;padding:7px 10px}
+  .sidebar-is-collapsed .lang-switcher-label{display:inline}
+  .sidebar-is-collapsed .lang-switcher select{max-width:none;padding:5px 28px 5px 9px}
+}
+@media(max-width:640px){
+  .tabs{margin-left:-2px;margin-right:-2px}
+  .tab{flex:0 0 auto}
+  .card{padding:14px 12px}
+  .auth-lang{padding:10px 12px 0}
+  .lang-switcher-compact select{max-width:96px}
+}
+@media print{.lang-switcher,.auth-lang{display:none!important}}

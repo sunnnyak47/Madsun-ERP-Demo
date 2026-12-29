@@ -253,16 +253,16 @@ function customerTamperCheck(prev: DB, next: DB, role: Role): string | null {
       return "Customer name on a job is Manager-only. Please reload the page and try again.";
   const prevDispatch = new Set(prev.dispatches.map((d) => d.id));
   if (next.dispatches.some((d) => !prevDispatch.has(d.id)))
-    return "New dispatch note Manager hi banata hai (customer select Manager karta hai).";
+    return "Only the Manager can create a new dispatch note (the Manager selects the customer).";
   if (Array.isArray(next.salesOrders) && next.salesOrders.length > 0)
-    return "Sales order Manager-only hai. Please reload the page and try again.";
+    return "Sales orders are Manager-only. Please reload the page and try again.";
   if (Array.isArray(next.billCorrections) && next.billCorrections.length > 0)
-    return "Bill correction sirf Manager kar sakta hai.";
+    return "Only the Manager can make a bill correction.";
   if (Array.isArray(next.gstr2bLines) && next.gstr2bLines.length > 0)
-    return "GSTR-2B import sirf Manager kar sakta hai.";
+    return "Only the Manager can import GSTR-2B.";
   const prevReturn = new Set(prev.salesReturns.map((r) => r.id));
   if (next.salesReturns.some((r) => !prevReturn.has(r.id)))
-    return "Sales return Manager hi record karta hai (customer select Manager karta hai).";
+    return "Only the Manager can record a sales return (the Manager selects the customer).";
   return null;
 }
 /** Non-manager save par accounting server se restore — browser se hisaab nahi badlega. */
@@ -1067,10 +1067,10 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       if (same(strip(old as never, allowed), strip(cur as never, allowed))) continue;
       const corr = newCorr.find((c) => c.dispatchId === old.id);
       if (!corr || role !== "manager" || !corr.reason?.trim())
-        return `A posted dispatch note cannot be edited except its workflow status. Grade galti ho to Manager bill correction kare (reason ke saath).`;
+        return `A posted dispatch note cannot be edited except its workflow status. If the grade is wrong, the Manager should make a bill correction (with a reason).`;
       if (!same(strip(old as never, [...allowed, "lines"]),
                 strip(cur as never, [...allowed, "lines"])))
-        return `${old.number}: bill correction mein sirf grade line badal sakti hai, baaki dispatch wahi rahega.`;
+        return `${old.number}: in a bill correction only the grade line can change, the rest of the dispatch must stay the same.`;
       const qtyByItem = (lines: typeof old.lines) => {
         const m = new Map<string, number>();
         for (const l of lines) m.set(l.itemId, (m.get(l.itemId) ?? 0) + l.qty);
@@ -1079,7 +1079,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       const before = qtyByItem(old.lines), after = qtyByItem(cur.lines);
       for (const [itemId, qty] of before)
         if (Math.abs((after.get(itemId) ?? 0) - qty) > 1e-9)
-          return `${old.number}: bill correction mein kul qty nahi badal sakti, sirf grade.`;
+          return `${old.number}: in a bill correction the total qty cannot change, only the grade.`;
     }
   }
   // PO: status/received aage badhta hai. Manager reason ke saath cancel,
@@ -1103,44 +1103,44 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       const dateChanged = cur.expectedDate !== old.expectedDate;
       const newAmendments = (cur.amendments ?? []).slice((old.amendments ?? []).length);
       if ((lineChanged || dateChanged) && newAmendments.length === 0)
-        return `${cur.number}: PO amend karne par reason compulsory hai — bina reason qty/rate/date nahi badlega.`;
+        return `${cur.number}: a reason is compulsory to amend a PO — qty/rate/date cannot change without a reason.`;
       if (newAmendments.length > 0) {
-        if (role !== "manager") return "PO amend sirf Manager kar sakta hai.";
+        if (role !== "manager") return "Only the Manager can amend a PO.";
         if (old.status === "Closed" || old.status === "Cancelled" || old.status === "Short Closed")
-          return `${cur.number}: band PO amend nahi hota. Naya PO banao.`;
+          return `${cur.number}: a closed PO cannot be amended. Create a new PO.`;
         if (newAmendments.some((a) => !a.reason?.trim() || !a.changes?.length))
-          return `${cur.number}: amendment ka reason aur kya badla, dono likhna compulsory hai.`;
+          return `${cur.number}: both the amendment reason and what changed must be recorded.`;
       }
       for (let i = 0; i < old.lines.length; i++) {
         const a = old.lines[i], b = cur.lines[i];
         if (a.itemId !== b.itemId) return "Purchase order item cannot be changed after release.";
-        if (!(b.qty > 0) || !(b.rate >= 0)) return `${cur.number}: qty 0 se zyada aur rate 0 ya zyada hona chahiye.`;
+        if (!(b.qty > 0) || !(b.rate >= 0)) return `${cur.number}: qty must be greater than 0 and rate must be 0 or more.`;
         if (b.receivedQty < a.receivedQty) return "PO received quantity cannot go backwards.";
         const committed = b.receivedQty + awaitingQty(b.itemId);
         if (b.qty < committed - 1e-9)
-          return `${cur.number}: qty ${b.qty} received + gate par aaye ${committed} se kam nahi ho sakti.`;
+          return `${cur.number}: qty ${b.qty} cannot be less than received + arrived at gate (${committed}).`;
       }
       if (old.status !== cur.status) {
         const closing = cur.status === "Cancelled" || cur.status === "Short Closed";
         if (closing) {
-          if (role !== "manager") return "PO cancel/short-close sirf Manager kar sakta hai.";
+          if (role !== "manager") return "Only the Manager can cancel/short-close a PO.";
           if (!cur.closureReason?.trim())
-            return `${cur.number}: cancel/short-close ka reason compulsory hai.`;
+            return `${cur.number}: a reason is compulsory for cancel/short-close.`;
           if (old.status === "Closed" || old.status === "Cancelled" || old.status === "Short Closed")
-            return `${cur.number}: band PO dobara band nahi hota.`;
+            return `${cur.number}: a closed PO cannot be closed again.`;
           const received = cur.lines.reduce((s, l) => s + l.receivedQty, 0);
           const awaiting = cur.lines.reduce((s, l) => s + awaitingQty(l.itemId), 0);
           if (awaiting > 0)
-            return `${cur.number}: gate par maal QC ke liye pending hai — pehle QC/GRN karo, phir PO band karo.`;
+            return `${cur.number}: goods are pending QC at the gate — complete QC/GRN first, then close the PO.`;
           if (cur.status === "Cancelled" && received > 0)
-            return `${cur.number}: kuch maal receive ho chuka hai — Cancel nahi, Short Close karo.`;
+            return `${cur.number}: some goods have been received — use Short Close, not Cancel.`;
           if (cur.status === "Short Closed" && received <= 0)
-            return `${cur.number}: kuch receive hi nahi hua — Short Close nahi, Cancel karo.`;
+            return `${cur.number}: nothing has been received — use Cancel, not Short Close.`;
           if (cur.status === "Short Closed" &&
               cur.lines.every((l) => l.receivedQty >= l.qty))
-            return `${cur.number}: poora maal aa chuka hai, PO khud Closed hai.`;
+            return `${cur.number}: all goods have arrived, the PO is already Closed.`;
         } else if (old.status === "Cancelled" || old.status === "Short Closed" || old.status === "Closed") {
-          return `${cur.number}: band PO dobara khola nahi ja sakta. Naya PO banao.`;
+          return `${cur.number}: a closed PO cannot be reopened. Create a new PO.`;
         }
       }
     }
@@ -1189,32 +1189,32 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
   {
     const activeFirms = next.firms.filter((f) => !f.deleted);
     if (activeFirms.length > 3)
-      return "Group mein 3 companies hi hain — teesri se zyada company profile nahi ban sakta.";
+      return "The group has only 3 companies — no more than three company profiles can be created.";
     if (activeFirms.length === 0)
-      return "Kam se kam ek company profile rehna chahiye.";
+      return "At least one company profile must remain.";
     const firmNames = new Set<string>();
     for (const f of activeFirms) {
-      if (!f.name.trim()) return "Company ka naam compulsory hai.";
+      if (!f.name.trim()) return "Company name is compulsory.";
       const key = f.name.trim().toLowerCase();
       if (firmNames.has(key)) return `Duplicate company name: ${f.name}`;
       firmNames.add(key);
       if (f.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(f.gstin.trim().toUpperCase()))
-        return `${f.name}: GSTIN 15-character format mein sahi likhein.`;
+        return `${f.name}: enter the GSTIN in the correct 15-character format.`;
       if (f.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(f.pan.trim().toUpperCase()))
-        return `${f.name}: PAN 10-character format mein sahi likhein (jaise ABCDE1234F).`;
+        return `${f.name}: enter the PAN in the correct 10-character format (e.g. ABCDE1234F).`;
       if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim()))
-        return `${f.name}: email sahi nahi hai.`;
+        return `${f.name}: email is not valid.`;
     }
     if (role !== "manager" &&
         JSON.stringify(prev.firms) !== JSON.stringify(next.firms))
-      return "Company settings sirf Manager badal sakta hai.";
+      return "Only the Manager can change company settings.";
     const firmIds = new Set(next.firms.map((f) => f.id));
     const firmDocs = [...next.pos, ...next.gateEntries, ...next.grns, ...next.rejections,
       ...next.movements, ...next.assemblyJobs, ...next.finishedUnits,
       ...next.dispatches, ...next.challans, ...next.salesReturns, ...next.purchaseReturns];
     for (const doc of firmDocs)
       if (doc.firmId && !firmIds.has(doc.firmId))
-        return "Document par company profile nahi mila. Company Settings check karein.";
+        return "Company profile not found on the document. Please check Company Settings.";
   }
   const supplierIds = new Set(next.suppliers.map((x) => x.id));
   const customerIds = new Set(next.customers.map((x) => x.id));
@@ -1277,7 +1277,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         (po.status === "Cancelled" || po.status === "Short Closed") &&
         prev.pos.find((x) => x.id === po.id)?.status !== po.status);
       if (role !== "manager" || !poClosedNow)
-        return `${pr.number}: PR wapas Approved sirf Manager PO cancel/short-close ke saath kar sakta hai.`;
+        return `${pr.number}: only the Manager can move a PR back to Approved, along with a PO cancel/short-close.`;
     }
   }
 
@@ -1311,35 +1311,35 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     for (const grn of newGrns) {
       const gate = gateById.get(grn.gateEntryId)!;
       if (prevGateIdsWithGrn.has(grn.gateEntryId) || gatesUsed.has(grn.gateEntryId))
-        return `${grn.number}: this gate entry (${gate.number}) already has a GRN. Duplicate GRN blocked — stock double nahi hoga.`;
+        return `${grn.number}: this gate entry (${gate.number}) already has a GRN. Duplicate GRN blocked — stock will not be doubled.`;
       gatesUsed.add(grn.gateEntryId);
       if (grn.billReceived && !(grn.billNumber || "").trim())
-        return `${grn.number}: Bill Received mark kiya hai to supplier bill number compulsory hai.`;
+        return `${grn.number}: supplier bill number is compulsory when Bill Received is marked.`;
       if (gate.status !== "QC Done")
-        return `${grn.number}: gate entry ${gate.number} QC Done mark nahi hai. GRN blocked.`;
+        return `${grn.number}: gate entry ${gate.number} is not marked QC Done. GRN blocked.`;
       const itemIds = new Set([...gate.lines.map((l) => l.itemId), ...grn.lines.map((l) => l.itemId)]);
       for (const itemId of itemIds) {
         const arrived = gate.lines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.qty, 0);
         const accepted = grn.lines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.acceptedQty, 0);
         const rejected = grn.lines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.rejectedQty, 0);
         if (Math.abs(accepted + rejected - arrived) > 1e-9)
-          return `${grn.number}: accepted ${accepted} + rejected ${rejected} gate quantity ${arrived} ke barabar hona chahiye. Quantity gayab ya zyada nahi ho sakti.`;
+          return `${grn.number}: accepted ${accepted} + rejected ${rejected} must equal the gate quantity ${arrived}. Quantity cannot go missing or exceed it.`;
         if (rejected > 0) {
           const faultMissing = next.rejections.filter((r) => r.grnId === grn.id)
             .flatMap((r) => r.lines).some((l) => !l.fault || !l.fault.trim());
           if (faultMissing)
-            return `${grn.number}: rejected qty ka reason (fault) likhna compulsory hai. QC step par reason bharo.`;
+            return `${grn.number}: a reason (fault) for the rejected qty is compulsory. Fill in the reason at the QC step.`;
           const noted = next.rejections.filter((r) => r.grnId === grn.id)
             .flatMap((r) => r.lines).filter((l) => l.itemId === itemId)
             .reduce((s, l) => s + l.qty, 0);
           if (Math.abs(noted - rejected) > 1e-9)
-            return `${grn.number}: rejected ${rejected} ka rejection note nahi bana (note mein ${noted}). Rejection aage badhna compulsory hai.`;
+            return `${grn.number}: rejection note not created for the rejected ${rejected} (${noted} in the note). The rejection must be carried forward.`;
         }
         const ledgerIn = next.ledger
           .filter((e) => e.docNumber === grn.number && e.itemId === itemId)
           .reduce((s, e) => s + e.qtyIn - e.qtyOut, 0);
         if (Math.abs(ledgerIn - accepted) > 1e-9)
-          return `${grn.number}: stock ledger mein ${ledgerIn} gaya, accepted ${accepted} hai. Dono barabar hone chahiye.`;
+          return `${grn.number}: ${ledgerIn} went into the stock ledger, accepted is ${accepted}. Both must match.`;
         const prevPo = prev.pos.find((p) => p.id === grn.poId);
         const nextPo = next.pos.find((p) => p.id === grn.poId);
         const prevLine = prevPo?.lines.find((l) => l.itemId === itemId);
@@ -1347,7 +1347,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (prevLine && nextLine) {
           const expected = Math.min(prevLine.qty, prevLine.receivedQty + accepted);
           if (Math.abs(nextLine.receivedQty - expected) > 1e-9)
-            return `${grn.number}: PO received quantity ${nextLine.receivedQty} hai, accepted ke hisaab se ${expected} honi chahiye.`;
+            return `${grn.number}: PO received quantity is ${nextLine.receivedQty}, it should be ${expected} based on the accepted quantity.`;
         }
       }
     }
@@ -1376,9 +1376,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     for (const m of next.movements) {
       if (m.type !== "Return to Store" || prevMovementIds.has(m.id)) continue;
       const item = itemById.get(m.itemId)!;
-      if (!(m.qty > 0)) return `${m.number}: return quantity 0 se zyada honi chahiye.`;
+      if (!(m.qty > 0)) return `${m.number}: return quantity must be greater than 0.`;
       if (item.issueType === "Job-wise" && !m.jobId)
-        return `${m.number}: ${item.name} job-wise item hai — return par job number compulsory hai, bina job return nahi hoga.`;
+        return `${m.number}: ${item.name} is a job-wise item — job number is compulsory on return, return is not allowed without a job.`;
       const scope = (x: DB["movements"][number]) =>
         x.itemId === m.itemId && (m.jobId ? x.jobId === m.jobId : !x.jobId);
       const issued = next.movements
@@ -1389,9 +1389,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         .reduce((s, x) => s + x.qty, 0);
       const returnable = Math.round((issued - returnedBefore) * 1000) / 1000;
       if (issued <= 0)
-        return `${m.number}: ${item.name} ${m.jobId ? "is job par" : ""} issue hi nahi hua — bina issue return daal kar stock nahi badh sakta. Return blocked.`;
+        return `${m.number}: ${item.name} was never issued${m.jobId ? " on this job" : ""} — stock cannot be increased by a return without an issue. Return blocked.`;
       if (m.qty > returnable + 1e-9)
-        return `${m.number}: return ${m.qty} ${item.unit} issued se zyada hai. Kul issue ${issued}, pehle return ${returnedBefore} — ab sirf ${Math.max(0, returnable)} ${item.unit} wapas aa sakta hai.`;
+        return `${m.number}: return ${m.qty} ${item.unit} is more than issued. Total issued ${issued}, already returned ${returnedBefore} — only ${Math.max(0, returnable)} ${item.unit} can be returned now.`;
     }
   }
 
@@ -1439,28 +1439,28 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     const seenNames = new Set<string>();
     for (const name of after) {
       if (!name?.trim() || name.trim().length > 60)
-        return `${label} ka naam 1-60 character ka hona chahiye.`;
+        return `${label} name must be 1-60 characters.`;
       const key = name.trim().toLowerCase();
       if (seenNames.has(key)) return `Duplicate ${label.toLowerCase()}: ${name}`;
       seenNames.add(key);
     }
     if (role !== "manager" && JSON.stringify(before) !== JSON.stringify(after))
-      return `Nayi ${label.toLowerCase()} sirf Manager Factory Board se add kar sakta hai.`;
+      return `Only the Manager can add a new ${label.toLowerCase()} from the Factory Board.`;
   }
   for (const e of next.floorEntries) {
     if (!e.machine?.trim() || !e.operator?.trim())
-      return "Floor entry mein machine aur operator ka naam compulsory hai.";
+      return "Machine and operator names are compulsory in a floor entry.";
     if (!(next.machines ?? []).includes(e.machine))
-      return `Machine "${e.machine}" master mein nahi hai — pehle Manager Factory Board se machine add kare.`;
+      return `Machine "${e.machine}" is not in the master — the Manager should add the machine from the Factory Board first.`;
     if (!(next.operators ?? []).includes(e.operator))
-      return `Operator "${e.operator}" master mein nahi hai — pehle Manager Factory Board se operator add kare.`;
+      return `Operator "${e.operator}" is not in the master — the Manager should add the operator from the Factory Board first.`;
     for (const v of [e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.pieceRate])
       if (!Number.isFinite(v) || v < 0)
-        return `Floor entry (${e.machine} / ${e.operator}) mein galat number hai.`;
+        return `Floor entry (${e.machine} / ${e.operator}) has an invalid number.`;
     if (e.downtimeMins > 0 && !e.downtimeReason?.trim())
-      return `Machine ${e.machine} band rahi to downtime ka reason likhna compulsory hai.`;
+      return `A downtime reason is compulsory when machine ${e.machine} was stopped.`;
     if (e.jobId && !next.jobs.some((j) => j.id === e.jobId))
-      return "Floor entry ka job nahi mila.";
+      return "Job for the floor entry not found.";
   }
 
   // BOM sanity.
@@ -1591,7 +1591,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         .flatMap((x) => x.lines.map((l) => ({ ...l, status: x.status })))
         .reduce((s, l) => s + (l.status === "Short Closed" ? l.receivedQty : l.qty), 0);
       if (alreadyOnPO + prItemQty > prNext.qty + 1e-9)
-        return `${po.number}: PO qty ${prItemQty} approved PR ${prNext.number} ki qty ${prNext.qty} se zyada hai (pehle se PO par ${alreadyOnPO}). Zyada chahiye to naya PR Manager se approve karwao.`;
+        return `${po.number}: PO qty ${prItemQty} is more than approved PR ${prNext.number} qty ${prNext.qty} (${alreadyOnPO} already on PO). If more is needed, get a new PR approved by the Manager.`;
     } else {
       if (role !== "manager")
         return "PO without an approved PR can be released only by the Manager, with a reason. Purchase/Store must first get the PR approved.";
@@ -1614,7 +1614,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       .reduce((s, l) => s + (l.status === "Short Closed" ? l.receivedQty : l.qty), 0);
     const mine = po.lines.filter((l) => l.itemId === pr.itemId).reduce((s, l) => s + l.qty, 0);
     if (others + mine > pr.qty + 1e-9)
-      return `${po.number}: amend qty approved PR ${pr.number} ki qty ${pr.qty} se zyada hai. Zyada chahiye to naya PR approve karwao.`;
+      return `${po.number}: amend qty is more than approved PR ${pr.number} qty ${pr.qty}. If more is needed, get a new PR approved.`;
   }
 
   // 2) Gate entry quantity server check + replacement gate entries.
@@ -1644,7 +1644,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (!po) return `${gate.number}: PO not found.`;
     if (gate.kind !== "Replacement" &&
         (po.status === "Cancelled" || po.status === "Short Closed" || po.status === "Closed"))
-      return `${gate.number}: ${po.number} ${po.status} hai — band PO par gate entry nahi hogi.`;
+      return `${gate.number}: ${po.number} is ${po.status} — gate entry is not allowed on a closed PO.`;
     if (!gate.lines.length || gate.lines.some((l) => !(l.qty > 0)))
       return `${gate.number}: enter received quantity for at least one item.`;
     if (gate.kind === "Replacement") {
@@ -1732,7 +1732,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         o.kind === "HardnessTest" && o.status === "Fail" &&
         o.heatNumber === l.heatNumber);
       if (fail)
-        return `${dsp.number}: heat ${l.heatNumber} hardness FAIL hai (${fail.number}) — ye lot dispatch nahi ho sakta.`;
+        return `${dsp.number}: heat ${l.heatNumber} hardness FAIL (${fail.number}) — this lot cannot be dispatched.`;
     }
   }
 
@@ -1802,46 +1802,46 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       if (numbers.has(o.number)) return `Duplicate sales order number: ${o.number}`;
       numbers.add(o.number);
       if (!next.customers.some((c) => c.id === o.customerId))
-        return `${o.number}: customer nahi mila.`;
-      if (!o.lines?.length) return `${o.number}: kam se kam ek item line chahiye.`;
+        return `${o.number}: customer not found.`;
+      if (!o.lines?.length) return `${o.number}: at least one item line is required.`;
       if (!["Pending", "Partially Dispatched", "Completed", "Cancelled", "Rejected"].includes(o.status))
-        return `${o.number}: status galat hai.`;
+        return `${o.number}: status is invalid.`;
       if ((o.advanceReceived || 0) < 0 || (o.advanceAdjusted || 0) < 0 ||
           (o.advanceAdjusted || 0) > (o.advanceReceived || 0) + 1e-9)
-        return `${o.number}: advance hisaab galat hai (adjust received se zyada nahi).`;
+        return `${o.number}: advance figures are invalid (adjustment cannot exceed received).`;
       if ((o.status === "Cancelled" || o.status === "Rejected") && !o.closeReason?.trim())
-        return `${o.number}: ${o.status} karne par reason compulsory hai.`;
+        return `${o.number}: a reason is compulsory to mark ${o.status}.`;
       for (const l of o.lines) {
         if (!itemById.has(l.itemId)) return `${o.number}: unknown item.`;
         if (!(l.qty > 0) || l.rate < 0 || l.gstRate < 0 || l.gstRate > 40)
-          return `${o.number}: qty/rate/GST sahi bharo.`;
+          return `${o.number}: fill in qty/rate/GST correctly.`;
         if (l.dispatchedQty < 0 || l.dispatchedQty > l.qty + 1e-9)
-          return `${o.number}: dispatched qty order qty se zyada nahi ho sakti.`;
+          return `${o.number}: dispatched qty cannot exceed the order qty.`;
       }
     }
     for (const dsp of next.dispatches) {
       if (dsp.ewayDistanceKm !== undefined && dsp.ewayDistanceKm < 0)
-        return `${dsp.number}: e-way distance negative nahi ho sakta.`;
+        return `${dsp.number}: e-way distance cannot be negative.`;
       if (dsp.salesOrderId && !(next.salesOrders ?? []).some((o) => o.id === dsp.salesOrderId))
-        return `${dsp.number}: linked sales order nahi mila.`;
+        return `${dsp.number}: linked sales order not found.`;
     }
     if (role !== "manager" && prev !== next &&
         JSON.stringify(prev.salesOrders ?? []) !== JSON.stringify(next.salesOrders ?? []))
-      return "Sales order sirf Manager badal sakta hai.";
+      return "Only the Manager can change a sales order.";
   }
 
   /* ---- Accounting: double-entry professional rules ---- */
   {
     const codes = new Set<string>();
     for (const a of next.accounts ?? []) {
-      if (!a.name.trim() || !a.code.trim()) return "Account ka naam aur code compulsory hai.";
+      if (!a.name.trim() || !a.code.trim()) return "Account name and code are compulsory.";
       const key = a.code.trim().toUpperCase();
       if (codes.has(key)) return `Duplicate account code: ${a.code}`;
       codes.add(key);
       if (!["Assets", "Liabilities", "Capital", "Income", "Expense"].includes(a.group))
-        return `Account ${a.code}: group galat hai.`;
+        return `Account ${a.code}: group is invalid.`;
       if ((a.openingDebit || 0) < 0 || (a.openingCredit || 0) < 0)
-        return `Account ${a.code}: opening balance negative nahi ho sakta.`;
+        return `Account ${a.code}: opening balance cannot be negative.`;
     }
     const numbers = new Set<string>();
     const prevVoucher = new Map((prev.vouchers ?? []).map((v) => [v.id, v]));
@@ -1861,18 +1861,18 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         const { status: _ns, reversedBy: _nr, chequeNumber: _ncn, chequeDate: _ncd,
           bankName: _nbn, payeeName: _npn, ...nextRest } = v;
         if (!same(beforeRest, nextRest))
-          return `${v.number}: posted voucher edit nahi hota. Reversal voucher se sudhaar karo.`;
+          return `${v.number}: a posted voucher cannot be edited. Correct it with a reversal voucher.`;
         if (v.status === "Reversed") {
           const reversal = (next.vouchers ?? []).find(
             (x) => x.reversalOf === v.id && !prevVoucher.has(x.id));
           if (!reversal)
-            return `${v.number}: Reversed mark karne ke liye reversal voucher compulsory hai.`;
+            return `${v.number}: a reversal voucher is compulsory to mark it Reversed.`;
         }
         if (v.status === "Draft")
-          return `${v.number}: posted voucher wapas draft nahi ho sakta.`;
+          return `${v.number}: a posted voucher cannot go back to draft.`;
       }
       if (before && before.status === "Reversed" && !same(before, v))
-        return `${v.number}: reversed voucher band hai, edit nahi hoga.`;
+        return `${v.number}: a reversed voucher is closed and cannot be edited.`;
     }
     // Accounting badlav sirf Manager (non-manager save par server restore
     // kar deta hai; ye doosri suraksha hai seedha API call ke liye).
@@ -1891,7 +1891,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         voucherChanged;
       // Reset/clean-start prev===next hota hai, wahan ye nahi lagega.
       if (acctChanged && prev !== next)
-        return "Accounting sirf Manager badal sakta hai.";
+        return "Only the Manager can change accounting.";
     }
   }
 
@@ -1900,20 +1900,20 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     const gradeIds = new Set((next.grades ?? []).map((g) => g.id));
     const codes = new Set<string>();
     for (const g of next.grades ?? []) {
-      if (!g.code?.trim() || !g.name?.trim()) return "Grade code aur naam compulsory hai.";
+      if (!g.code?.trim() || !g.name?.trim()) return "Grade code and name are compulsory.";
       const key = g.code.trim().toUpperCase();
       if (!g.deleted && codes.has(key)) return `Duplicate grade code: ${g.code}`;
       codes.add(key);
       if ((g.valueRate || 0) < 0 || (g.saleRate || 0) < 0)
-        return `Grade ${g.code}: rate negative nahi ho sakta.`;
+        return `Grade ${g.code}: rate cannot be negative.`;
     }
     // Grade stock kabhi negative nahi — B ka maal A se nahi katega.
     const gradeBal = new Map<string, number>();
     for (const e of next.gradeStock ?? []) {
-      if (!gradeIds.has(e.gradeId)) return `${e.docNumber}: grade nahi mili.`;
-      if (!itemById.has(e.itemId)) return `${e.docNumber}: grade stock item nahi mila.`;
+      if (!gradeIds.has(e.gradeId)) return `${e.docNumber}: grade not found.`;
+      if (!itemById.has(e.itemId)) return `${e.docNumber}: grade stock item not found.`;
       if (e.qtyIn < 0 || e.qtyOut < 0 || e.weightInKg < 0 || e.weightOutKg < 0)
-        return `${e.docNumber}: grade qty/weight negative nahi ho sakta.`;
+        return `${e.docNumber}: grade qty/weight cannot be negative.`;
       const key = e.itemId + "|" + e.gradeId;
       gradeBal.set(key, (gradeBal.get(key) ?? 0) + e.qtyIn - e.qtyOut);
     }
@@ -1921,62 +1921,62 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       if (bal < -1e-9) {
         const [itemId, gradeId] = key.split("|");
         const grade = (next.grades ?? []).find((g) => g.id === gradeId);
-        return `${itemById.get(itemId)?.name} ${grade?.name ?? gradeId} grade stock negative ho raha hai (${Math.round(bal * 1000) / 1000}). Pehle us grade ka production/return daalo.`;
+        return `${itemById.get(itemId)?.name} ${grade?.name ?? gradeId} grade stock is going negative (${Math.round(bal * 1000) / 1000}). Enter production/return for that grade first.`;
       }
     const batchNumbers = new Set<string>();
     for (const b of next.forgingBatches ?? []) {
       if (batchNumbers.has(b.number)) return `Duplicate forging batch number: ${b.number}`;
       batchNumbers.add(b.number);
-      if (!(b.issueKg > 0)) return `${b.number}: issue kg compulsory hai.`;
+      if (!(b.issueKg > 0)) return `${b.number}: issue kg is compulsory.`;
       if (!itemById.has(b.rawItemId) || !itemById.has(b.outputItemId))
-        return `${b.number}: raw/output item nahi mila.`;
+        return `${b.number}: raw/output item not found.`;
       if (!b.outputs?.length || b.outputs.some((o) => !(o.qty > 0) || !gradeIds.has(o.gradeId)))
-        return `${b.number}: grade output sahi bharo.`;
+        return `${b.number}: fill in the grade output correctly.`;
       const accounted = b.outputs.reduce((s, o) => s + o.weightKg, 0) +
         b.scrapKg + b.dustKg + b.burningLossKg;
       if (Math.abs(b.issueKg - accounted - b.varianceKg) > 0.01)
-        return `${b.number}: weight balance hisaab nahi baith raha.`;
+        return `${b.number}: weight balance does not match.`;
     }
     for (const r of next.packingRules ?? []) {
       if (!itemById.has(r.itemId) || !itemById.has(r.packingItemId))
-        return "Packing rule ka item nahi mila.";
-      if (!(r.piecesPerPack > 0)) return "Packing rule: kitne piece par 1 bori, ye daalo.";
-      if ((r.ratePerPack || 0) < 0) return "Packing rule rate negative nahi ho sakta.";
+        return "Item for the packing rule not found.";
+      if (!(r.piecesPerPack > 0)) return "Packing rule: enter how many pieces make 1 bag.";
+      if ((r.ratePerPack || 0) < 0) return "Packing rule rate cannot be negative.";
     }
     const prevCorr = new Set((prev.billCorrections ?? []).map((c) => c.id));
     for (const c of next.billCorrections ?? []) {
-      if (!c.reason?.trim()) return `${c.number}: bill correction reason compulsory hai.`;
+      if (!c.reason?.trim()) return `${c.number}: bill correction reason is compulsory.`;
       if (!gradeIds.has(c.fromGradeId) || !gradeIds.has(c.toGradeId) ||
           c.fromGradeId === c.toGradeId)
-        return `${c.number}: purana/naya grade sahi chuno.`;
-      if (!(c.qty > 0)) return `${c.number}: correction qty daalo.`;
+        return `${c.number}: select the old/new grades correctly.`;
+      if (!(c.qty > 0)) return `${c.number}: enter the correction qty.`;
       if (!prevCorr.has(c.id) && role !== "manager" && prev !== next)
-        return "Bill correction sirf Manager kar sakta hai.";
+        return "Only the Manager can make a bill correction.";
     }
     if (role !== "manager" && prev !== next) {
       if (JSON.stringify(prev.grades ?? []) !== JSON.stringify(next.grades ?? []) ||
           JSON.stringify(prev.packingRules ?? []) !== JSON.stringify(next.packingRules ?? []))
-        return "Grade category aur packing rule sirf Manager set kar sakta hai.";
+        return "Only the Manager can set grade categories and packing rules.";
       if (JSON.stringify(prev.gstr2bLines ?? []) !== JSON.stringify(next.gstr2bLines ?? []))
-        return "GSTR-2B sirf Manager import kar sakta hai.";
+        return "Only the Manager can import GSTR-2B.";
     }
     for (const l of next.gstr2bLines ?? [])
       if (!l.supplierGstin?.trim() || !l.invoiceNumber?.trim())
-        return "GSTR-2B line mein GSTIN aur invoice number compulsory hai.";
+        return "GSTIN and invoice number are compulsory on a GSTR-2B line.";
     // Forging 21 modules: number unique, qty/amount negative nahi,
     // customer grade rate sirf Manager.
     const opNumbers = new Set<string>();
     const prevOps = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
     for (const o of next.forgingOps ?? []) {
-      if (!o.kind || !o.number) return "Forging module record adhoora hai.";
+      if (!o.kind || !o.number) return "Forging module record is incomplete.";
       if (opNumbers.has(o.number)) return `Duplicate forging record number: ${o.number}`;
       opNumbers.add(o.number);
       if ((o.qty || 0) < 0 || (o.amount || 0) < 0 || (o.rate || 0) < 0)
-        return `${o.number}: qty/amount/rate negative nahi ho sakta.`;
+        return `${o.number}: qty/amount/rate cannot be negative.`;
       const before = prevOps.get(o.id);
       if (o.kind === "CustomerGradeRate" && role !== "manager" && prev !== next &&
           (!before || JSON.stringify(before) !== JSON.stringify(o)))
-        return "Customer grade rate sirf Manager set kar sakta hai.";
+        return "Only the Manager can set customer grade rates.";
     }
   }
 

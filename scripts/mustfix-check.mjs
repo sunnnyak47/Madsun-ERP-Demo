@@ -52,7 +52,7 @@ console.log("1. Factory Board machine/operator add");
     validateTransition(prev, next, "manager") === null,
     validateTransition(prev, next, "manager") ?? "");
   check("Store Keeper master nahi badal sakta",
-    /sirf Manager/.test(validateTransition(prev, next, "store_keeper") ?? ""));
+    /Only the Manager/.test(validateTransition(prev, next, "store_keeper") ?? ""));
   const dup = clone(prev); dup.machines.push(dup.machines[0].toLowerCase());
   check("Duplicate machine blocked",
     /Duplicate/.test(validateTransition(prev, dup, "manager") ?? ""));
@@ -61,7 +61,7 @@ console.log("1. Factory Board machine/operator add");
     operator: prev.operators[0], targetQty: 1, goodQty: 1, rejectQty: 0,
     downtimeMins: 0, pieceRate: 0 });
   check("Master mein na ho to floor entry blocked",
-    /master mein nahi hai/.test(validateTransition(prev, unknown, "manager") ?? ""));
+    /is not in the master/.test(validateTransition(prev, unknown, "manager") ?? ""));
   const legacy = base(); delete legacy.machines; delete legacy.operators;
   normalizeDB(legacy);
   check("Purana data: master floor entry/job se khud ban jata hai",
@@ -106,17 +106,17 @@ console.log("3. Return-to-Store validation");
   excess.movements.unshift({ id: "ret-big", number: "RET-901", date: today,
     type: "Return to Store", itemId: "i1", qty: 816, jobId: "j1" });
   check("Issued se zyada return blocked",
-    /issued se zyada/.test(validateTransition(prev, excess, "store_keeper") ?? ""));
+    /is more than issued/.test(validateTransition(prev, excess, "store_keeper") ?? ""));
   const noIssue = clone(prev);
   noIssue.movements.unshift({ id: "ret-none", number: "RET-902", date: today,
     type: "Return to Store", itemId: "i2", qty: 10, jobId: "j1" });
   check("Bina issue return blocked",
-    /issue hi nahi hua/.test(validateTransition(prev, noIssue, "store_keeper") ?? ""));
+    /was never issued/.test(validateTransition(prev, noIssue, "store_keeper") ?? ""));
   const noJob = clone(prev);
   noJob.movements.unshift({ id: "ret-nojob", number: "RET-903", date: today,
     type: "Return to Store", itemId: "i1", qty: 10 });
   check("Job-wise return bina job blocked",
-    /job number compulsory/.test(validateTransition(prev, noJob, "store_keeper") ?? ""));
+    /job number is compulsory/.test(validateTransition(prev, noJob, "store_keeper") ?? ""));
 }
 
 console.log("4. PO cancel / short-close / amend");
@@ -130,11 +130,11 @@ console.log("4. PO cancel / short-close / amend");
     validateTransition(prev, cancel, "manager") === null,
     validateTransition(prev, cancel, "manager") ?? "");
   check("Purchase PO cancel nahi kar sakta",
-    /sirf Manager/.test(validateTransition(prev, cancel, "purchase") ?? ""));
+    /Only the Manager/.test(validateTransition(prev, cancel, "purchase") ?? ""));
   const noReason = clone(prev);
   noReason.pos.find((p) => p.id === "po4").status = "Cancelled";
   check("Bina reason cancel blocked",
-    /reason compulsory/.test(validateTransition(prev, noReason, "manager") ?? ""));
+    /reason is compulsory/.test(validateTransition(prev, noReason, "manager") ?? ""));
   check("Audit summary mein cancel + reason",
     diffSummary(prev, cancel).includes("PO-004 Cancelled: Supplier band ho gaya"));
 
@@ -150,7 +150,7 @@ console.log("4. PO cancel / short-close / amend");
   Object.assign(cancelReceived.pos.find((p) => p.id === "po1"),
     { status: "Cancelled", closureReason: "galti", closedBy: "manager", closedDate: today });
   check("Received wala PO cancel blocked (short-close karo)",
-    /Short Close karo/.test(validateTransition(prev, cancelReceived, "manager") ?? ""));
+    /use Short Close, not Cancel/.test(validateTransition(prev, cancelReceived, "manager") ?? ""));
 
   const amend = clone(prev);
   const apo = amend.pos.find((p) => p.id === "po4");
@@ -161,23 +161,23 @@ console.log("4. PO cancel / short-close / amend");
     validateTransition(prev, amend, "manager") === null,
     validateTransition(prev, amend, "manager") ?? "");
   check("Purchase amend nahi kar sakta",
-    /sirf Manager/.test(validateTransition(prev, amend, "purchase") ?? ""));
+    /Only the Manager/.test(validateTransition(prev, amend, "purchase") ?? ""));
   const silentAmend = clone(prev);
   silentAmend.pos.find((p) => p.id === "po4").lines[0].qty = 9999;
   check("Chup-chaap qty badalna blocked",
-    /reason compulsory/.test(validateTransition(prev, silentAmend, "manager") ?? ""));
+    /reason is compulsory/.test(validateTransition(prev, silentAmend, "manager") ?? ""));
   const belowReceived = clone(prev);
   const bpo = belowReceived.pos.find((p) => p.id === "po1");
   bpo.lines[0].qty = 500; // received 540
   bpo.amendments = [{ date: today, by: "manager", reason: "kam karo", changes: ["qty 900 → 500"] }];
   check("Received se kam qty amend blocked",
-    /kam nahi ho sakti/.test(validateTransition(prev, belowReceived, "manager") ?? ""));
+    /cannot be less than/.test(validateTransition(prev, belowReceived, "manager") ?? ""));
   const gateOnCancelled = clone(cancel);
   gateOnCancelled.gateEntries.unshift({ id: "ge-x", number: "GE-900", date: today,
     poId: "po4", kind: "Normal", supplierInvoice: "INV-X", vehicle: "-",
     lines: [{ itemId: "i1", qty: 10 }], status: "Awaiting QC" });
   check("Cancelled PO par gate entry blocked",
-    /band PO par gate entry nahi/.test(validateTransition(cancel, gateOnCancelled, "store_keeper") ?? ""));
+    /gate entry is not allowed on a closed PO/.test(validateTransition(cancel, gateOnCancelled, "store_keeper") ?? ""));
 }
 
 console.log("5. PO qty approved PR se validate");

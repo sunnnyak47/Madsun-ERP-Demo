@@ -7,130 +7,130 @@ export default function Help() {
   const { user, role } = useStore();
   return (
     <>
-      <h1>Help & Training — kaam kaise karein</h1>
+      <h1>Help & Training — How to Do the Work</h1>
       <p className="sub">You are logged in as <b>{user?.displayName}</b> ({ROLE_LABEL[role]}).
-        Neeche teeno role ka roz ka kaam step-by-step diya hai. Golden rule:{" "}
-        <b>stock kabhi haath se edit nahi hota</b> — har entry ek document se hoti hai,
-        isliye galti ho to correction entry banao, purani entry badlo mat.</p>
+        The daily work for all three roles is given step by step below. Golden rule:{" "}
+        <b>stock is never edited by hand</b> — every entry comes from a document,
+        so if a mistake happens, make a correction entry; do not change the old entry.</p>
 
       <div className="help-grid">
         <section className="card help-card">
-          <h2>Store Keeper — roz ka kaam</h2>
-          <h3>Material aaya (Inward)</h3>
+          <h2>Store Keeper — Daily Work</h2>
+          <h3>Material Received (Inward)</h3>
           <ol>
-            <li>Purchase page par PO dekho, material aane par <b>Gate Entry</b> banao (invoice no, vehicle).</li>
-            <li>Quantity check + quality check karo.</li>
-            <li><b>GRN</b> banao: accepted qty aur rejected qty alag-alag. Stock sirf accepted qty se badhega.</li>
-            <li>Rejected material ka rejection note auto banega — print karke Accounts ko do.</li>
-            <li>GRN print karke Accounts ko do (yeh purchase ki proof hai).</li>
+            <li>Check the PO on the Purchase page; when material arrives, create a <b>Gate Entry</b> (invoice no., vehicle).</li>
+            <li>Check quantity and quality.</li>
+            <li>Create the <b>GRN</b>: accepted quantity and rejected quantity separately. Stock increases only by the accepted quantity.</li>
+            <li>A rejection note is created automatically for rejected material — print it and give it to Accounts.</li>
+            <li>Print the GRN and give it to Accounts (this is the proof of purchase).</li>
           </ol>
-          <h3>Material diya (Issue)</h3>
+          <h3>Material Issued (Issue)</h3>
           <ol>
-            <li>Job-wise item (IGBT, copper tube) — <b>Material Issue</b>, job number zaroori hai.</li>
-            <li>Bulk item (nut-bolt, welding rod, gloves) — <b>Consumable Issue</b>, lene wale ka naam + department zaroori hai.</li>
-            <li>Stock se zyada issue system rok dega — pehle physical stock check karo.</li>
-            <li>Bacha material wapas aaye to <b>Return to Store</b>, kharab/scrap ho to <b>Scrap</b> reason ke saath.</li>
+            <li>Job-wise item (IGBT, copper tube) — <b>Material Issue</b>; job number is compulsory.</li>
+            <li>Bulk item (nuts and bolts, welding rods, gloves) — <b>Consumable Issue</b>; receiver name and department are compulsory.</li>
+            <li>The system blocks issuing more than the available stock — check the physical stock first.</li>
+            <li>If leftover material comes back, use <b>Return to Store</b>; if it is damaged or scrap, use <b>Scrap</b> with a reason.</li>
           </ol>
-          <h3>Production, dispatch, challan</h3>
+          <h3>Production, Dispatch, Challan</h3>
           <ul>
-            <li>Assembly complete ho to <b>Production Receipt</b> — component kam, sub-assembly stock zyada.</li>
-            <li>Machine test pass ho to <b>Finished Goods</b> mein serial number daalo; fail ho to Rework.</li>
-            <li>Machine bhejte time <b>Dispatch Note</b>: serial tick karo, transporter/LR/vehicle likho, print Accounts ko do.</li>
-            <li>Job-work/repair par material jaye to <b>Returnable Challan</b>; wapas aane par QC karke return entry.</li>
+            <li>When assembly is complete, use <b>Production Receipt</b> — components decrease, sub-assembly stock increases.</li>
+            <li>When a machine passes testing, enter its serial number in <b>Finished Goods</b>; if it fails, send it to Rework.</li>
+            <li>When dispatching a machine, create a <b>Dispatch Note</b>: tick the serial, enter transporter/LR/vehicle, and give the print to Accounts.</li>
+            <li>When material goes out for job work or repair, use a <b>Returnable Challan</b>; on return, do QC and make the return entry.</li>
           </ul>
         </section>
 
         <section className="card help-card">
-          <h2>Purchase — roz ka kaam</h2>
+          <h2>Purchase — Daily Work</h2>
           <ol>
-            <li>Dashboard par low-stock aur pending PR dekho. Stock reorder level par aate hi <b>Auto-PR</b> khud ban jata hai.</li>
-            <li>Zaroorat ho to haath se bhi <b>Purchase Requisition</b> banao — item, qty, reason.</li>
-            <li>Manager approve kare tab <b>Purchase Order</b> banao — supplier, rate, expected date.</li>
-            <li>PO print/email supplier ko bhejo. Partial delivery chalti hai — ek PO par kai GRN ban sakte hain.</li>
-            <li>Dashboard par overdue PO follow karo.</li>
-            <li>Supplier bill aaye to GRN par <b>Bill Received</b> mark karo, bill number ke saath.</li>
-            <li>Dispatch ka invoice ban jaye to <b>Mark Invoiced</b> karo.</li>
+            <li>Check low stock and pending PRs on the Dashboard. When stock reaches the reorder level, an <b>Auto-PR</b> is created automatically.</li>
+            <li>If needed, also create a <b>Purchase Requisition</b> manually — item, quantity, reason.</li>
+            <li>After the Manager approves, create the <b>Purchase Order</b> — supplier, rate, expected date.</li>
+            <li>Print or email the PO to the supplier. Partial delivery is allowed — multiple GRNs can be made against one PO.</li>
+            <li>Follow up overdue POs from the Dashboard.</li>
+            <li>When the supplier bill arrives, mark <b>Bill Received</b> on the GRN with the bill number.</li>
+            <li>When the dispatch invoice is made, mark it <b>Invoiced</b>.</li>
           </ol>
-          <h3>Reports (Accounts ke liye)</h3>
+          <h3>Reports (for Accounts)</h3>
           <ul>
-            <li><b>GRN bill pending</b> — material aa gaya, bill nahi aaya.</li>
-            <li><b>Dispatched not invoiced</b> — machine gayi, invoice nahi bana.</li>
-            <li>Har report Excel (CSV) mein download hoti hai.</li>
+            <li><b>GRN bill pending</b> — material received, bill not received.</li>
+            <li><b>Dispatched not invoiced</b> — machine dispatched, invoice not made.</li>
+            <li>Every report can be downloaded in Excel (CSV).</li>
           </ul>
         </section>
 
         <section className="card help-card">
-          <h2>Manager — control ka kaam</h2>
+          <h2>Manager — Control Work</h2>
           <ol>
-            <li>Roz Dashboard: PR approval pending, low stock, overdue PO/challan.</li>
-            <li><b>PR approve/reject</b> sirf Manager kar sakta hai — qty aur reason dekh kar.</li>
-            <li>Reorder level/qty sirf Manager badal sakta hai (Item page). System suggestion: daily use × delivery days + safety stock.</li>
-            <li><b>Staff Users</b>: naya staff add karo (Manager jo password de wahi unka password hai, badalna optional), jaane wale ko usi din deactivate karo.</li>
-            <li><b>🔒 Device Lock</b>: staff sirf apne approved factory PC/phone se login kar sakta hai. Pehla PC apne aap bandh jata hai (alert aata hai — check kar lo wahi factory PC hai). Nayi device se login ki koshish ho to Staff Users page par <b>Approve/Reject</b> karo. PC badle ya cookies clear hon to staff ko bolo, wahan se approve ya <b>Reset devices</b> karo. Manager par lock default band hai (phone/bahar se kaam ke liye), chaaho to Staff Users se on kar sakte ho.</li>
-            <li><b>Import</b>: Excel template se master data + opening stock lao — pehle preview, phir confirm.</li>
-            <li><b>Stock Count</b>: ginati ke baad difference approve karke post karo, reason ke saath.</li>
-            <li>Har hafte <b>Backup & Audit</b> se backup download karke pen drive/Drive mein rakho.</li>
-            <li>Audit log mein dekho kisne kab kya kiya.</li>
+            <li>Check the Dashboard daily: PR approvals pending, low stock, overdue POs/challans.</li>
+            <li>Only the Manager can <b>approve or reject a PR</b> — after checking quantity and reason.</li>
+            <li>Only the Manager can change reorder level/quantity (Item page). System suggestion: daily use × delivery days + safety stock.</li>
+            <li><b>Staff Users</b>: add new staff (the password given by the Manager is their password; changing it is optional), and deactivate anyone who leaves on the same day.</li>
+            <li><b>Device Lock</b>: staff can log in only from their approved factory PC/phone. The first PC is bound automatically (an alert is sent — verify it is the factory PC). If a login is attempted from a new device, <b>Approve or Reject</b> it on the Staff Users page. If the PC changes or cookies are cleared, ask the staff member, then approve there or use <b>Reset devices</b>. The lock is off by default for the Manager (for working from phone/outside); it can be switched on from Staff Users if required.</li>
+            <li><b>Import</b>: bring master data and opening stock from the Excel template — preview first, then confirm.</li>
+            <li><b>Stock Count</b>: after counting, approve and post the difference with a reason.</li>
+            <li>Every week, download a backup from <b>Backup & Audit</b> and keep it on a pen drive/Drive.</li>
+            <li>Check the audit log to see who did what, and when.</li>
           </ol>
-          <h3>Galti ho jaye to?</h3>
+          <h3>If a Mistake Happens</h3>
           <ul>
-            <li>Entry delete/edit nahi hoti — return, scrap ya adjustment entry se theek karo.</li>
-            <li>Password bhool gaya: Staff Users se reset karo. Manager password bhool jaye to doosra Manager account backup rakho.</li>
-            <li>Document number aur screenshot note karke developer ko bhejo.</li>
+            <li>Entries cannot be deleted or edited — correct them with a return, scrap or adjustment entry.</li>
+            <li>Forgot a password: reset it from Staff Users. Keep a second Manager account as backup in case the Manager forgets the password.</li>
+            <li>Note the document number and take a screenshot, then send it to the developer.</li>
           </ul>
         </section>
       </div>
 
       <section className="card mt help-card">
-        <h2>Alerts — bell aur email</h2>
+        <h2>Alerts — Bell and Email</h2>
         <ul>
-          <li>Upar <b>🔔 Alerts</b> par naye alerts ki ginti dikhti hai — low stock, PR approval, PO/challan overdue, bill/invoice baki.</li>
-          <li>Roz subah <b>8 baje daily digest</b> aata hai: low stock, pending approval, overdue aur kal ka summary.</li>
-          <li>Manager <b>Alerts page</b> se alert on/off, role-wise email aur test email set kar sakta hai.</li>
-          <li>Email setup developer Vercel mein karta hai (Resend/SMTP) — password kisi ko mat batao. Email band ho to bhi alerts software ke andar milte rahenge.</li>
+          <li>The <b>Alerts</b> button at the top shows the count of new alerts — low stock, PR approval, overdue PO/challan, pending bill/invoice.</li>
+          <li>Every morning at <b>8:00 AM, a daily digest</b> arrives: low stock, pending approvals, overdue items and yesterday&apos;s summary.</li>
+          <li>The Manager can switch alerts on/off, set role-wise emails and send a test email from the <b>Alerts page</b>.</li>
+          <li>Email setup is done by the developer in Vercel (Resend/SMTP) — never share the password with anyone. Even if email is off, alerts remain available inside the software.</li>
         </ul>
       </section>
 
       <section className="card mt help-card">
-        <h2>Photo lagana + PO supplier ko bhejna</h2>
+        <h2>Attaching Photos and Sending the PO to the Supplier</h2>
         <ul>
-          <li><b>Photo (optional):</b> Gate entry, GRN/QC, rejection, dispatch, challan aur sales return par <b>📷 Photo</b> button hai. Phone par <b>Camera se photo</b> dabate hi camera khulega. Maal ki photo saboot hai — supplier bole &quot;maal sahi bheja tha&quot; to photo dikhao.</li>
-          <li>Ek document par max <b>5 photo</b>. Photo apne aap chhoti ho jati hai. Photo sirf login kiye staff ko dikhti hai, bahar koi link nahi khulta.</li>
-          <li>Galti se lagi photo usi din khud hata sakte ho; baad mein sirf Manager hatayega.</li>
-          <li><b>PO supplier ko bhejna:</b> Purchase page par PO ke saath <b>📤 Supplier ko bhejein</b> — Email (PDF ke saath), WhatsApp, ya PDF download. Supplier ka email/WhatsApp number Supplier master mein save kar do, phir har baar apne aap aa jayega.</li>
-          <li>WhatsApp par message taiyaar milega; <b>PDF download karke chat mein attach</b> karni hogi (WhatsApp link se PDF apne aap attach nahi hoti).</li>
-          <li>Kab, kisko, kis channel se PO gaya — iska record PO ke neeche dikhta hai, &quot;Sent to supplier&quot; badge bhi lag jata hai.</li>
+          <li><b>Photo (optional):</b> a <b>Photo</b> button is available on gate entry, GRN/QC, rejection, dispatch, challan and sales return. On a phone, tapping <b>Take photo with camera</b> opens the camera. A photo of the goods is evidence — if the supplier says &quot;the goods were sent correctly&quot;, show the photo.</li>
+          <li>Maximum <b>5 photos</b> per document. Photos are compressed automatically. Photos are visible only to logged-in staff; no public link opens.</li>
+          <li>A photo attached by mistake can be removed by the same user on the same day; after that, only the Manager can remove it.</li>
+          <li><b>Sending the PO to the supplier:</b> use <b>Send to supplier</b> next to the PO on the Purchase page — Email (with PDF), WhatsApp, or PDF download. Save the supplier&apos;s email/WhatsApp number in the Supplier master and it will be filled in automatically every time.</li>
+          <li>A ready message opens on WhatsApp; the <b>PDF must be downloaded and attached</b> in the chat (the WhatsApp link does not attach the PDF automatically).</li>
+          <li>When the PO was sent, to whom, and through which channel — this record appears below the PO, along with a &quot;Sent to supplier&quot; badge.</li>
         </ul>
       </section>
 
       <section className="card mt help-card">
-        <h2>Store Number — maal kis store mein hai</h2>
+        <h2>Store Number — Which Store the Material Is In</h2>
         <ul>
-          <li>Har item par <b>Bin ke baad Store Number</b> hai. Ye <b>haath se type</b> hota hai — jaise <b>Store 1</b>, <b>S-2</b> ya <b>Main Store</b>. Koi dropdown nahi hai.</li>
-          <li>Item add/edit karte time Bin ke just baad wala box bharo. Khaali chhodna bhi chalega.</li>
-          <li>Items page par <b>All Stores</b> filter se ek store ke item alag dekho, ya search mein store ka naam likh do.</li>
-          <li>Issue karte time Bin ke saath Store Number dikhega — seedha wahi store jao.</li>
+          <li>Every item has a <b>Store Number after the Bin</b>. It is <b>typed manually</b> — for example <b>Store 1</b>, <b>S-2</b> or <b>Main Store</b>. There is no dropdown.</li>
+          <li>When adding or editing an item, fill the box right after Bin. Leaving it blank is also allowed.</li>
+          <li>On the Items page, use the <b>All Stores</b> filter to see one store&apos;s items separately, or type the store name in search.</li>
+          <li>At issue time, the Store Number appears with the Bin — go straight to that store.</li>
         </ul>
       </section>
 
       <section className="card mt help-card">
-        <h2>Customer sirf Manager ko dikhega</h2>
+        <h2>Customers Are Visible Only to the Manager</h2>
         <ul>
-          <li><b>Store Keeper aur Purchase</b> login par Customers tab nahi hota — page ka naam <b>Suppliers &amp; Jobs</b> dikhega. Ye rule hai, galti nahi.</li>
-          <li>Job/Machine list mein customer ka naam nahi dikhta — material hamesha <b>job number</b> se issue karo.</li>
-          <li>Dispatch note aur sales return <b>Manager</b> banata hai. Store Keeper dispatch list, photo, invoice mark aur inspection decision kar sakta hai.</li>
+          <li>On <b>Store Keeper and Purchase</b> logins there is no Customers tab — the page is named <b>Suppliers &amp; Jobs</b>. This is a rule, not a mistake.</li>
+          <li>Customer names do not appear in the Job/Machine list — always issue material against the <b>job number</b>.</li>
+          <li>The <b>Manager</b> creates dispatch notes and sales returns. The Store Keeper can view the dispatch list and photos, mark invoices, and record inspection decisions.</li>
         </ul>
       </section>
 
       <section className="card mt help-card">
-        <h2>Go-live checklist — factory mein shuru karne se pehle</h2>
+        <h2>Go-Live Checklist — Before Starting in the Factory</h2>
         <ol>
-          <li>Manager account + staff accounts bane, sab login karke check kar lein.</li>
-          <li>Demo data par 2–3 din practice, phir backup lekar <b>Clean Start</b> (Backup & Audit page).</li>
-          <li>Excel template bhar kar <b>Import</b> — items, suppliers, customers, jobs.</li>
-          <li>Physical ginati karke <b>Opening Stock</b> import, phir Stock Count sheet se match.</li>
-          <li>Ek hafta <b>parallel run</b>: register + software dono, roz shaam ko stock match karo.</li>
-          <li>Sab match ho to register band, sirf software. Har hafte backup.</li>
+          <li>Manager account and staff accounts are created; everyone logs in and checks.</li>
+          <li>Practise with demo data for 2–3 days, then take a backup and use <b>Clean Start</b> (Backup & Audit page).</li>
+          <li>Fill the Excel template and <b>Import</b> — items, suppliers, customers, jobs.</li>
+          <li>Do a physical count and import <b>Opening Stock</b>, then match it with the Stock Count sheet.</li>
+          <li>Run in <b>parallel for one week</b>: register and software together; match stock every evening.</li>
+          <li>Once everything matches, stop the register and use only the software. Take a backup every week.</li>
         </ol>
       </section>
     </>

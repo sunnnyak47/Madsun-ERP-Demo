@@ -240,12 +240,12 @@ export function poSummaryText(db: DB, po: PurchaseOrder): string {
     return `- ${it?.name ?? l.itemId}: ${l.qty} ${it?.unit ?? ""} @ ${rs(l.rate)}`;
   });
   return [
-    `Namaste ${supplier?.name ?? ""},`,
-    `${firmForDoc(db, po).name} ki taraf se Purchase Order ${po.number} (Date: ${fmtDate(po.date)})`,
+    `Hello ${supplier?.name ?? ""},`,
+    `Purchase Order ${po.number} from ${firmForDoc(db, po).name} (Date: ${fmtDate(po.date)})`,
     ...items,
     `Total (excluding GST): ${rs(total)}`,
     `Expected delivery: ${fmtDate(po.expectedDate)}`,
-    "Kripya invoice/challan par PO number likhein. PO ki PDF is chat mein attach kar rahe hain.",
+    "Please mention the PO number on the invoice/challan. The PO PDF is attached in this chat.",
     `- ${firmForDoc(db, po).name}`,
   ].join("\n");
 }
@@ -277,21 +277,21 @@ export async function emailPoToSupplier(
   user: AuthUser, poId: string, toEmail: string
 ): Promise<PoSendResult> {
   if (user.role === "store_keeper")
-    return { ok: false, status: 403, message: "PO supplier ko bhejna Purchase/Manager ka kaam hai (rate dikhta hai)." };
+    return { ok: false, status: 403, message: "Sending a PO to a supplier is a Purchase/Manager task (rates are visible)." };
   const { db, po } = await findPo(poId);
-  if (!po) return { ok: false, status: 404, message: "PO nahi mila." };
+  if (!po) return { ok: false, status: 404, message: "PO not found." };
   const supplier = db.suppliers.find((s) => s.id === po.supplierId);
   const to = (toEmail || supplier?.email || "").trim().toLowerCase();
   if (!validEmail(to))
-    return { ok: false, status: 400, message: "Supplier ka sahi email likhein (Supplier master mein bhi save kar sakte hain)." };
+    return { ok: false, status: 400, message: "Please enter a valid supplier email (you can also save it in the Supplier master)." };
   const cfg = emailConfig();
   if (cfg.suppressed) {
     await logSent(po, "email", to, "suppressed-staging", "Staging environment", user);
-    return { ok: false, status: 400, message: "Ye staging/test copy hai — yahan se asli email nahi jata. Live site se bhejein, ya PDF download karke bhej dein." };
+    return { ok: false, status: 400, message: "This is a staging/test copy — real email is not sent from here. Send it from the live site, or download the PDF and send it yourself." };
   }
   if (!cfg.configured) {
     await logSent(po, "email", to, "not-configured", "Email not configured", user);
-    return { ok: false, status: 400, message: "Email abhi configured nahi hai, isliye PO email nahi gaya. PDF download karke apne email/WhatsApp se bhej dein. Email setup ke liye HANDOVER guide dekhein." };
+    return { ok: false, status: 400, message: "Email is not configured yet, so the PO email was not sent. Download the PDF and send it from your own email/WhatsApp. See the HANDOVER guide for email setup." };
   }
   const pdf = buildPoPdf(db, po, user.username);
   const result = await sendEmail([to],
@@ -300,26 +300,26 @@ export async function emailPoToSupplier(
     [{ filename: `${po.number}.pdf`, content: pdf, contentType: "application/pdf" }]);
   await logSent(po, "email", to, result.status, result.error || "", user);
   return result.ok
-    ? { ok: true, message: `PO ${po.number} PDF ke saath ${to} par email ho gaya.` }
-    : { ok: false, status: 502, message: `Email fail hua: ${result.error}. PDF download karke bhej dein.` };
+    ? { ok: true, message: `PO ${po.number} has been emailed to ${to} with the PDF.` }
+    : { ok: false, status: 502, message: `Email failed: ${result.error}. Please download the PDF and send it yourself.` };
 }
 
 export async function whatsappPoLink(
   user: AuthUser, poId: string, number: string
 ): Promise<PoSendResult> {
   if (user.role === "store_keeper")
-    return { ok: false, status: 403, message: "PO supplier ko bhejna Purchase/Manager ka kaam hai (rate dikhta hai)." };
+    return { ok: false, status: 403, message: "Sending a PO to a supplier is a Purchase/Manager task (rates are visible)." };
   const { db, po } = await findPo(poId);
-  if (!po) return { ok: false, status: 404, message: "PO nahi mila." };
+  if (!po) return { ok: false, status: 404, message: "PO not found." };
   const supplier = db.suppliers.find((s) => s.id === po.supplierId);
   const raw = number || supplier?.whatsapp || supplier?.phone || "";
   const link = whatsappLink(db, po, raw);
   if (!link)
-    return { ok: false, status: 400, message: "Supplier ka sahi WhatsApp number likhein (10 digit mobile). Supplier master mein WhatsApp number save bhi kar sakte hain." };
+    return { ok: false, status: 400, message: "Please enter a valid supplier WhatsApp number (10-digit mobile). You can also save the WhatsApp number in the Supplier master." };
   await logSent(po, "whatsapp", whatsappNumber(raw)!, "link_opened", "", user);
   return {
     ok: true, link,
-    message: "WhatsApp khulega, message taiyaar milega. PDF alag se download karke chat mein attach kar dein — WhatsApp link se PDF apne aap attach nahi hoti.",
+    message: "WhatsApp will open with the message ready. Download the PDF separately and attach it in the chat — a WhatsApp link cannot attach the PDF automatically.",
   };
 }
 
@@ -327,9 +327,9 @@ export async function downloadPoPdf(
   user: AuthUser, poId: string
 ): Promise<{ ok: true; pdf: Buffer; filename: string } | { ok: false; status: number; message: string }> {
   if (user.role === "store_keeper")
-    return { ok: false, status: 403, message: "PO PDF mein rate hota hai — Purchase/Manager login chahiye." };
+    return { ok: false, status: 403, message: "The PO PDF contains rates — a Purchase/Manager login is required." };
   const { db, po } = await findPo(poId);
-  if (!po) return { ok: false, status: 404, message: "PO nahi mila." };
+  if (!po) return { ok: false, status: 404, message: "PO not found." };
   await logSent(po, "pdf_download", "", "downloaded", "", user);
   return { ok: true, pdf: buildPoPdf(db, po, user.username), filename: `${po.number}.pdf` };
 }

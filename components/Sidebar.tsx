@@ -6,6 +6,8 @@ import { useStore } from "@/lib/store";
 import { COMPANY, ROLE_LABEL } from "@/lib/types";
 import { NICHE_IDS, NICHE_LABEL, defaultNiche, type NicheId } from "@/lib/niche-presets";
 import AlertBell from "@/components/AlertBell";
+import { LanguageSwitcher } from "@/components/LanguageProvider";
+import NavIcon from "@/components/NavIcon";
 
 /**
  * Left sidebar navigation (Sunny, 27 Dec 2026): dashboard + workflow
@@ -18,47 +20,47 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
   {
     title: "Overview",
     links: [
-      ["/", "Dashboard", "🏠"],
-      ["/control", "Owner Control", "🎯"],
-      ["/alerts", "Alerts", "🔔"],
-      ["/reports", "Reports", "📊"],
+      ["/", "Dashboard", "home"],
+      ["/control", "Owner Control", "target"],
+      ["/alerts", "Alerts", "bell"],
+      ["/reports", "Reports", "chart"],
     ],
   },
   {
     title: "Store",
     links: [
-      ["/items", "Items & Stock", "📦"],
-      ["/issue", "Issue / Return / Scrap", "↗️"],
-      ["/stock-count", "Stock Count", "🧮"],
-      ["/masters", "Suppliers & Customers", "👥"],
+      ["/items", "Items & Stock", "box"],
+      ["/issue", "Issue / Return / Scrap", "swap"],
+      ["/stock-count", "Stock Count", "count"],
+      ["/masters", "Suppliers & Customers", "users"],
     ],
   },
   {
     title: "Purchase",
-    links: [["/purchase", "Purchase PR → PO → GRN", "🛒"]],
+    links: [["/purchase", "Purchase PR → PO → GRN", "cart"]],
   },
   {
     title: "Production & Dispatch",
     links: [
-      ["/production", "Production (BOM)", "🏭"],
-      ["/forging", "Forging — Batch & Grade", "🔥"],
-      ["/finished", "Finished Goods", "✅"],
-      ["/sales", "Sales Orders", "📋"],
-      ["/dispatch", "Dispatch", "🚚"],
-      ["/challans", "Challans & Job Work", "📋"],
+      ["/production", "Production (BOM)", "factory"],
+      ["/forging", "Forging — Batch & Grade", "flame"],
+      ["/finished", "Finished Goods", "check"],
+      ["/sales", "Sales Orders", "list"],
+      ["/dispatch", "Dispatch", "truck"],
+      ["/challans", "Challans & Job Work", "doc"],
     ],
   },
   {
     title: "Help",
-    links: [["/help", "Help & Training", "❓"]],
+    links: [["/help", "Help & Training", "help"]],
   },
 ];
 
 const MANAGER_LINKS: [string, string, string][] = [
-  ["/users", "Staff Users", "👤"],
-  ["/import", "Import Master Data", "📥"],
-  ["/admin", "Backup & Audit", "🛡️"],
-  ["/firms", "Company Settings (3 Firms)", "🏢"],
+  ["/users", "Staff Users", "user"],
+  ["/import", "Import Master Data", "download"],
+  ["/admin", "Backup & Audit", "shield"],
+  ["/firms", "Company Settings (3 Firms)", "building"],
 ];
 
 export default function Sidebar() {
@@ -103,7 +105,7 @@ export default function Sidebar() {
         ? [href, "Suppliers & Jobs", icon] as [string, string, string]
         : [href, label, icon] as [string, string, string]),
   }));
-  const accountsGroup = { title: "Accounts", links: [["/accounts", "Accounts — Hisaab", "🧾"]] as [string, string, string][] };
+  const accountsGroup = { title: "Accounts", links: [["/accounts", "Accounts", "ledger"]] as [string, string, string][] };
   const groups = user.role === "manager"
     ? [...baseGroups.slice(0, 4), accountsGroup, { title: "Manager", links: MANAGER_LINKS }, baseGroups[4]]
     : user.role === "purchase"
@@ -122,7 +124,7 @@ export default function Sidebar() {
           aria-expanded={drawerOpen}
           onClick={() => setDrawerOpen(true)}
         >
-          ☰
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
         <div className="mobile-brand">
           <div className="brand-mark brand-mark-sm">M</div>
@@ -131,6 +133,7 @@ export default function Sidebar() {
             <div className="brand-sub">Factory ERP — DEMO</div>
           </div>
         </div>
+        <LanguageSwitcher compact />
         <AlertBell compact />
       </header>
 
@@ -154,7 +157,7 @@ export default function Sidebar() {
             aria-label="Close menu"
             onClick={() => setDrawerOpen(false)}
           >
-            ✕
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
           </button>
         </div>
 
@@ -171,7 +174,7 @@ export default function Sidebar() {
                   title={label}
                   aria-current={isActive(href) ? "page" : undefined}
                 >
-                  <span className="sidebar-icon" aria-hidden="true">{icon}</span>
+                  <NavIcon name={icon} />
                   <span className="sidebar-label">{label}</span>
                 </Link>
               ))}
@@ -189,17 +192,18 @@ export default function Sidebar() {
               className={mode === "database" ? "db-badge db-live" : "db-badge db-demo"}
               title={mode === "database" ? "Data is saved in the live PostgreSQL database" : "Loading…"}
             >
-              {mode === "database" ? "● Live" : "○ Loading"}
+              {mode === "database" ? "Live" : "Loading"}
             </span>
           </div>
+          <LanguageSwitcher />
           <div className="sidebar-actions">
             <Link href="/change-password" className="sidebar-action" title="Change password">
-              <span aria-hidden="true">🔑</span><span className="sidebar-label">Change password</span>
+              <NavIcon name="key" /><span className="sidebar-label">Change password</span>
             </Link>
             {user.role === "manager" && (
               <>
-                <label className="sidebar-action" title="Demo niche chuno, phir Reset demo dabao">
-                  <span aria-hidden="true">🏭</span>
+                <label className="sidebar-action" title="Choose a demo niche, then reset the demo">
+                  <NavIcon name="factory" />
                   <select
                     aria-label="Demo niche"
                     value={niche}
@@ -215,14 +219,14 @@ export default function Sidebar() {
                   type="button"
                   className="sidebar-action"
                   title="Reset demo data"
-                  onClick={() => { if (confirm(`Demo data ${NICHE_LABEL[niche]} niche par reset ho jayega. Chalega?`)) resetDemo(niche); }}
+                  onClick={() => { if (confirm(`Reset demo data to the ${NICHE_LABEL[niche]} niche?`)) resetDemo(niche); }}
                 >
-                  <span aria-hidden="true">↺</span><span className="sidebar-label">Reset demo</span>
+                  <NavIcon name="reset" /><span className="sidebar-label">Reset demo</span>
                 </button>
               </>
             )}
             <button type="button" className="sidebar-action" title="Logout" onClick={logout}>
-              <span aria-hidden="true">⏻</span><span className="sidebar-label">Logout</span>
+              <NavIcon name="power" /><span className="sidebar-label">Logout</span>
             </button>
           </div>
           <button

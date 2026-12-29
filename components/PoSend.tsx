@@ -9,9 +9,9 @@ const CHANNEL_LABEL: Record<string, string> = {
   email: "Email", whatsapp: "WhatsApp", pdf_download: "PDF download",
 };
 const STATUS_LABEL: Record<string, string> = {
-  sent: "bhej diya", failed: "fail", "not-configured": "email configured nahi",
-  "suppressed-staging": "staging — nahi gaya", link_opened: "link khola",
-  downloaded: "download hua",
+  sent: "sent", failed: "failed", "not-configured": "email not configured",
+  "suppressed-staging": "staging — not sent", link_opened: "link opened",
+  downloaded: "downloaded",
 };
 
 /** One-click PO to supplier: Email (PDF attached) / WhatsApp / PDF. */
@@ -46,7 +46,7 @@ export default function PoSend({ poId, poNumber, supplierEmail, supplierWhatsapp
         body: JSON.stringify({ channel, to: channel === "email" ? email : whatsapp }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) setErr(j.error || "PO bhejna fail hua.");
+      if (!r.ok) setErr(j.error || "Sending the PO failed.");
       else {
         setMsg(j.message);
         if (channel === "whatsapp" && j.link) window.open(j.link, "_blank");
@@ -58,39 +58,39 @@ export default function PoSend({ poId, poNumber, supplierEmail, supplierWhatsapp
   return (
     <span className="photo-attach">
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(!open)}>
-        📤 Supplier ko bhejein{sent ? " ✓" : ""}
+        Send to supplier{sent ? " (sent)" : ""}
       </button>
       {sent && <span className="badge badge-green" style={{ marginLeft: 6 }}>Sent to supplier</span>}
       {open && (
         <span className="po-send-panel" style={{ display: "block" }}>
-          <strong>{poNumber} supplier ko bhejein</strong>
+          <strong>Send {poNumber} to supplier</strong>
           {err && <span className="alert alert-error photo-err" style={{ display: "block", marginTop: 8 }}>{err}</span>}
           {msg && <span className="alert alert-ok photo-err" style={{ display: "block", marginTop: 8 }}>{msg}</span>}
           <label className="field" style={{ marginTop: 10 }}><span>Supplier Email</span>
             <input type="email" inputMode="email" autoComplete="email" value={email}
               onChange={(e) => setEmail(e.target.value)} placeholder="supplier@example.com" /></label>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void send("email")}>
-            {busy ? "Bhej raha hai…" : "✉️ Email PO (PDF ke saath)"}
+            {busy ? "Sending…" : "Email PO (with PDF)"}
           </button>
           <label className="field" style={{ marginTop: 12 }}><span>Supplier WhatsApp Number</span>
             <input type="tel" inputMode="tel" autoComplete="tel" value={whatsapp}
               onChange={(e) => setWhatsapp(e.target.value)} placeholder="98140 00000" /></label>
           <span className="flex" style={{ flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void send("whatsapp")}>
-              💬 WhatsApp par bhejein
+              Send on WhatsApp
             </button>
             <a className="btn btn-ghost btn-sm" href={`/api/po/${poId}/pdf`}
               onClick={() => setTimeout(() => void loadLog(), 1500)}>
-              ⬇️ PO PDF Download
+              Download PO PDF
             </a>
           </span>
           <span className="muted photo-note">
-            WhatsApp par message taiyaar milega; PDF download karke chat mein attach kar dein
-            (WhatsApp link se PDF apne aap attach nahi hoti).
+            A ready message will open on WhatsApp; download the PDF and attach it in the chat
+            (the WhatsApp link does not attach the PDF automatically).
           </span>
           {log.length > 0 && (
             <span className="po-sent-log" style={{ display: "block" }}>
-              <strong>Bhejne ka record:</strong>
+              <strong>Sending record:</strong>
               {log.slice(0, 5).map((l) => (
                 <span key={l.id} style={{ display: "block" }}>
                   {new Date(l.createdAt).toLocaleString("en-IN")} · {CHANNEL_LABEL[l.channel] || l.channel}

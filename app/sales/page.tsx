@@ -32,19 +32,19 @@ export default function SalesPage() {
     setLines(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
 
   const createOrder = () => done(act((d) => {
-    if (!isManager) return "Sales order Manager hi banata hai.";
+    if (!isManager) return "Only the Manager can create sales orders.";
     const cust = d.customers.find((c) => c.id === f.customerId);
-    if (!cust) return "Customer select karo.";
-    if (!f.customerOrderNumber.trim()) return "Customer order number compulsory hai.";
-    if (!f.deliveryDate) return "Delivery date bharo.";
+    if (!cust) return "Select a customer.";
+    if (!f.customerOrderNumber.trim()) return "Customer order number is required.";
+    if (!f.deliveryDate) return "Enter the delivery date.";
     const valid = lines.filter((l) => l.itemId && +l.qty > 0);
-    if (!valid.length) return "Kam se kam ek item line bharo (item + qty).";
+    if (!valid.length) return "Add at least one item line (item + qty).";
     const seen = new Set<string>();
     for (const l of valid) {
       const key = l.itemId + "|" + (l.gradeId || "");
-      if (seen.has(key)) return "Ek item ek hi grade mein do baar aa gaya — qty jod kar ek line banao.";
+      if (seen.has(key)) return "The same item appears twice in the same grade — combine the quantities into one line.";
       seen.add(key);
-      if (+l.rate < 0) return "Rate negative nahi ho sakta.";
+      if (+l.rate < 0) return "Rate cannot be negative.";
     }
     const order = {
       id: uid(), number: nextNumber(d, "SO"), date: todayISO(),
@@ -62,21 +62,21 @@ export default function SalesPage() {
     stampFirm(d, order, f.firmId);
     d.salesOrders = d.salesOrders ?? [];
     d.salesOrders.unshift(order);
-  }), "Sales order ban gaya. Dispatch karte time ye order select karna — kitna gaya, kitna bacha khud hisaab hoga.");
+  }), "Sales order created. Select this order while dispatching — dispatched and balance quantities are tracked automatically.");
 
   const closeOrder = (id: string, status: "Cancelled" | "Rejected") => {
     const reason = window.prompt(status === "Rejected"
-      ? "Order reject ka reason (customer ne kyun mana kiya):"
-      : "Order cancel ka reason:");
+      ? "Reason for rejecting the order (why the customer declined):"
+      : "Reason for cancelling the order:");
     if (!reason?.trim()) return;
     done(act((d) => {
       const o = (d.salesOrders ?? []).find((x) => x.id === id);
-      if (!o) return "Order nahi mila.";
-      if (!isOpenOrder(o)) return `${o.number} pehle se ${o.status} hai.`;
+      if (!o) return "Order not found.";
+      if (!isOpenOrder(o)) return `${o.number} is already ${o.status}.`;
       if (o.lines.some((l) => l.dispatchedQty > 0) && status === "Rejected")
-        return `${o.number} ka maal ja chuka hai — reject nahi, sales return record karo.`;
+        return `Material for ${o.number} has already been dispatched — record a sales return instead of rejecting.`;
       o.status = status; o.closeReason = reason.trim();
-    }), status === "Rejected" ? "Order rejected mark ho gaya, reason ke saath." : "Order cancelled mark ho gaya, reason ke saath.");
+    }), status === "Rejected" ? "Order marked as rejected, with the reason recorded." : "Order marked as cancelled, with the reason recorded.");
   };
 
   const invoiceDraft = (id: string) => {
@@ -84,9 +84,9 @@ export default function SalesPage() {
     const e = act((d) => {
       const r = salesInvoiceDraftFromOrder(d, id);
       if ("error" in r) return r.error;
-      note = `Sales invoice draft ${r.voucher.number} ban gaya` +
-        (r.advanceAdjusted > 0 ? `, advance ${inr(r.advanceAdjusted)} adjust ho gaya` : "") +
-        " — Accounts page par approve karo.";
+      note = `Sales invoice draft ${r.voucher.number} created` +
+        (r.advanceAdjusted > 0 ? `, advance of ${inr(r.advanceAdjusted)} adjusted` : "") +
+        " — approve it on the Accounts page.";
     });
     setErr(e); setMsg(e ? null : note);
   };
@@ -96,15 +96,15 @@ export default function SalesPage() {
     if (!amt || !(+amt > 0)) return;
     done(act((d) => {
       const o = (d.salesOrders ?? []).find((x) => x.id === id);
-      if (!o) return "Order nahi mila.";
+      if (!o) return "Order not found.";
       o.advanceReceived = Math.round(((o.advanceReceived || 0) + +amt) * 100) / 100;
-    }), "Advance jod diya. Invoice draft banate time khud adjust hoga.");
+    }), "Advance added. It will be adjusted automatically when the invoice draft is created.");
   };
 
   if (!isManager) return (
     <>
       <h1>Sales Orders</h1>
-      <div className="alert alert-info">Sales order mein customer aur rate hota hai — ye <b>Manager</b> ka page hai.</div>
+      <div className="alert alert-info">Sales orders contain customer and rate information — this is a <b>Manager</b>-only page.</div>
     </>
   );
 
@@ -114,20 +114,20 @@ export default function SalesPage() {
   return (
     <>
       <h1>Sales Orders — Order Book</h1>
-      <p className="sub">Customer order, kitna dispatch hua kitna bacha, advance, delivery overdue — sab ek jagah.
-        Dispatch karte time order select karo, hisaab khud badhega. Order reject/cancel reason ke saath record hota hai.</p>
+      <p className="sub">Customer orders, dispatched vs balance quantities, advances and overdue deliveries — all in one place.
+        Select the order while dispatching and quantities update automatically. Rejections/cancellations are recorded with a reason.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
 
       <div className="grid grid-4">
         <section className="card stat-card"><div className="stat-label">Open Orders</div>
           <div className="stat-num">{book.openCount}</div><div className="muted">Pending + partial</div></section>
         <section className="card stat-card stat-amber"><div className="stat-label">Pending Order Value</div>
-          <div className="stat-num">{inr(book.pendingValue)}</div><div className="muted">Bina GST, bhejna baaki</div></section>
+          <div className="stat-num">{inr(book.pendingValue)}</div><div className="muted">Excluding GST, yet to dispatch</div></section>
         <section className="card stat-card stat-red"><div className="stat-label">Delivery Overdue</div>
-          <div className="stat-num">{book.overdue.length}</div><div className="muted">Date nikal gayi, maal baaki</div></section>
+          <div className="stat-num">{book.overdue.length}</div><div className="muted">Date passed, material pending</div></section>
         <section className="card stat-card stat-green"><div className="stat-label">Advance Balance</div>
           <div className="stat-num">{inr(book.byCustomer.reduce((s, c) => s + c.advanceBalance, 0))}</div>
-          <div className="muted">Invoice mein adjust hona baaki</div></section>
+          <div className="muted">Yet to be adjusted in invoices</div></section>
       </div>
 
       <section className="card mt">
@@ -148,10 +148,10 @@ export default function SalesPage() {
               <option value="">Select item…</option>
               {db.items.filter((x) => !x.deleted).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
             <Field label="Qty"><input type="number" inputMode="decimal" min="0" value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} /></Field>
-            <Field label="Rate (₹, bina GST)"><input type="number" inputMode="decimal" min="0" value={l.rate} onChange={(e) => setLine(i, "rate", e.target.value)} placeholder="khali = item rate +40%" /></Field>
+            <Field label="Rate (₹, excl. GST)"><input type="number" inputMode="decimal" min="0" value={l.rate} onChange={(e) => setLine(i, "rate", e.target.value)} placeholder="blank = item rate +40%" /></Field>
             <Field label="GST %"><input type="number" inputMode="decimal" min="0" value={l.gstRate} onChange={(e) => setLine(i, "gstRate", e.target.value)} /></Field>
             <Field label="Grade (A/B/C)"><select value={l.gradeId} onChange={(e) => setLine(i, "gradeId", e.target.value)}>
-              <option value="">Grade nahi</option>
+              <option value="">No grade</option>
               {(db.grades ?? []).filter((g) => !g.deleted).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select></Field>
           </div>
@@ -165,13 +165,13 @@ export default function SalesPage() {
       <section className="card mt">
         <h2>Orders ({orders.length})</h2>
         <div className="table-wrap"><table>
-          <thead><tr><th>Order</th><th>Customer</th><th>Items — gaya / kul</th><th>Value / Pending</th><th>Advance</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Order</th><th>Customer</th><th>Items — dispatched / total</th><th>Value / Pending</th><th>Advance</th><th>Status</th><th></th></tr></thead>
           <tbody>{orders.map((o) => {
             const overdue = orderOverdueDays(o);
             return (
               <tr key={o.id} className={overdue > 0 ? "row-low" : ""}>
                 <td><strong>{o.number}</strong><div className="muted">{fmtDate(o.date)} · Cust. order {o.customerOrderNumber}</div>
-                  <div className="muted">Delivery {fmtDate(o.deliveryDate)}{overdue > 0 && <span className="stock-low"> · {overdue} din OVERDUE</span>}</div></td>
+                  <div className="muted">Delivery {fmtDate(o.deliveryDate)}{overdue > 0 && <span className="stock-low"> · {overdue} days OVERDUE</span>}</div></td>
                 <td>{customer(o.customerId)}</td>
                 <td>{o.lines.map((l) => `${item(l.itemId)?.name}${l.gradeId ? " [" + ((db.grades ?? []).find((g) => g.id === l.gradeId)?.name ?? "") + "]" : ""}: ${l.dispatchedQty}/${l.qty} ${item(l.itemId)?.unit ?? ""}`).join(" · ")}</td>
                 <td>{inr(orderTaxable(o))}<div className="muted">pending {inr(orderPendingTaxable(o))} · dispatched {inr(orderDispatchedTaxable(o))}</div></td>
@@ -179,7 +179,7 @@ export default function SalesPage() {
                 <td><Badge tone={statusTone(o.status)}>{o.status}</Badge>
                   {o.closeReason && <div className="muted">{o.closeReason}</div>}</td>
                 <td><span className="flex">
-                  {isOpenOrder(o) && <Link className="btn btn-sm" href="/dispatch">Dispatch karo</Link>}
+                  {isOpenOrder(o) && <Link className="btn btn-sm" href="/dispatch">Dispatch</Link>}
                   {orderDispatchedTaxable(o) > (o.invoicedTaxable || 0) && isOpenOrder(o) || (o.status === "Completed" && orderDispatchedTaxable(o) > (o.invoicedTaxable || 0))
                     ? <button className="btn btn-sm btn-ghost" onClick={() => invoiceDraft(o.id)}>Invoice draft</button> : null}
                   {isOpenOrder(o) && <button className="btn btn-sm btn-ghost" onClick={() => addAdvance(o.id)}>Advance +</button>}
@@ -187,7 +187,7 @@ export default function SalesPage() {
                   {isOpenOrder(o) && <button className="btn btn-sm btn-ghost" onClick={() => closeOrder(o.id, "Cancelled")}>Cancel</button>}
                 </span></td></tr>);
           })}</tbody></table></div>
-        {orders.length === 0 && <p className="muted mt">Abhi koi sales order nahi. Upar se pehla order banao.</p>}
+        {orders.length === 0 && <p className="muted mt">No sales orders yet. Create the first order above.</p>}
       </section>
 
       <section className="card mt">
@@ -199,7 +199,7 @@ export default function SalesPage() {
               <td>{c.customerName}</td><td>{c.orders}</td><td>{inr(c.pendingValue)}</td>
               <td>{c.overdueOrders || "-"}</td><td>{c.advanceBalance ? inr(c.advanceBalance) : "-"}</td></tr>))}
           </tbody></table></div>
-        {book.byCustomer.length === 0 && <p className="muted mt">Koi pending order nahi hai.</p>}
+        {book.byCustomer.length === 0 && <p className="muted mt">No pending orders.</p>}
       </section>
     </>
   );

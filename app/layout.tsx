@@ -5,6 +5,7 @@ import { StoreProvider } from "@/lib/store";
 import { COMPANY } from "@/lib/types";
 import { dbConfigured, getCurrentUser, userCount } from "@/lib/auth";
 import Sidebar from "@/components/Sidebar";
+import LanguageProvider, { LanguageSwitcher } from "@/components/LanguageProvider";
 
 export const metadata = {
   title: `${COMPANY.name} — Demo`,
@@ -30,8 +31,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const isAuthPage = AUTH_PAGES.includes(pathname);
     const stagingBanner = (
     <div className="staging-banner no-print" role="alert">
-      🎬 DEMO — Madsun Factory ERP ka sample data hai. Ye kisi asli factory ka
-      system nahi hai, aur yahan se koi email nahi bheja jata.
+      DEMO — Sample data for Madsun Factory ERP. This is not a live factory
+      system, and no email is sent from here.
     </div>
   );
 
@@ -75,6 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body>
+        <LanguageProvider>
         <StoreProvider user={user}>
           {showChrome ? (
             <div className="app-shell">
@@ -88,11 +90,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           ) : (
             <>
               {stagingBanner}
+              <div className="auth-lang no-print"><LanguageSwitcher /></div>
               <main className="container">{children}</main>
               <footer className="footer no-print">{COMPANY.name} · Demo data · Madsun Media, Ludhiana</footer>
             </>
           )}
         </StoreProvider>
+        </LanguageProvider>
       </body>
     </html>
   );

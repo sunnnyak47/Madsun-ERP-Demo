@@ -288,7 +288,7 @@ console.log("7. GSTR-2B import + match/mismatch");
     JSON.stringify(m.rows));
   check("mismatch: DEMO/999 sirf 2B mein",
     m.rows.some((r) => r.invoiceNumber === "DEMO/999" &&
-      r.status === "2B mein hai, book mein nahi"));
+      r.status === "In 2B, not in books"));
   check("input credit 2B > 0", m.inputCredit2b > 0);
   // Amount farak wala case
   const db2 = base();

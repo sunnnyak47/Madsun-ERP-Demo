@@ -25,7 +25,7 @@ export default function ChangePasswordPage() {
   return (
     <AuthShell
       title="Change password"
-      subtitle="Password badalna optional hai — jab chaho tab badlo. Manager ne jo password diya hai wahi chalta rahega."
+      subtitle="Changing your password is optional — change it any time. The password given by the Manager will keep working."
     >
       {err && <div className="alert alert-error">{err}</div>}
       <form onSubmit={submit}>

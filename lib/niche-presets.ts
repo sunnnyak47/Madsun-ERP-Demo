@@ -53,7 +53,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     firmName: "Sharma Auto Components (Demo)",
     firmAddress: "Plot 42, Focal Point Phase 5, Ludhiana 141010 (Demo)",
     tagline: "Auto parts factory · Store, purchase & job-work control",
-    rejectFault: "Shaft diameter tolerance se bahar — drawing size match nahi",
+    rejectFault: "Shaft diameter out of tolerance — does not match drawing size",
     items: [
       ["EN8-RB-32", "EN8 Round Bar 32mm", R, "Kg", 78, 2400, 800],
       ["EN8-RB-50", "EN8 Round Bar 50mm", R, "Kg", 76, 1800, 600],
@@ -136,7 +136,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     ],
     machines: ["CNC Turning-1", "CNC Turning-2", "Milling M-3", "Drilling D-2", "Grinding G-1", "Assembly Line"],
     operators: ["Ramesh Kumar", "Suresh Pal", "Vikram Singh", "Anil Kumar", "Deepak Raj", "Mohan Lal"],
-    stages: ["Cutting", "Turning", "Milling", "Drilling", "Heat Treatment (Bahar)", "Grinding", "Assembly", "Final QC", "Packing"],
+    stages: ["Cutting", "Turning", "Milling", "Drilling", "Heat Treatment (Outsourced)", "Grinding", "Assembly", "Final QC", "Packing"],
     pieceRateBase: 2.5,
   },
   "cycle-parts": {
@@ -144,7 +144,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     firmName: "Gill Cycle Components (Demo)",
     firmAddress: "Plot 18, Industrial Area B, Ludhiana 141003 (Demo)",
     tagline: "Cycle parts factory · Store, purchase & job-work control",
-    rejectFault: "Rim joint weld crack — QC mein pakda gaya",
+    rejectFault: "Rim joint weld crack — caught in QC",
     items: [
       ["CR-STRIP-2MM", "CR Strip 2mm (Rim ke liye)", R, "Kg", 82, 2600, 900],
       ["MS-WIRE-3.2", "MS Wire 3.2mm (Spoke)", R, "Kg", 74, 850, 350],
@@ -226,7 +226,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     ],
     machines: ["Rim Rolling R-1", "Spoke Threading S-2", "Frame Welding W-1", "Tube Bending B-1", "Press P-3", "Paint Shop"],
     operators: ["Gurpreet Singh", "Balwinder Singh", "Harjeet Singh", "Raj Kumar", "Sunil Kumar", "Pawan Kumar"],
-    stages: ["Rolling", "Welding", "Bending", "Chrome Plating (Bahar)", "Painting", "Assembly", "Final QC", "Packing"],
+    stages: ["Rolling", "Welding", "Bending", "Chrome Plating (Outsourced)", "Painting", "Assembly", "Final QC", "Packing"],
     pieceRateBase: 3.5,
   },
   "fasteners": {
@@ -234,7 +234,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     firmName: "Khalsa Fasteners (Demo)",
     firmAddress: "Plot 7, Dhandari Kalan, Ludhiana 141014 (Demo)",
     tagline: "Fasteners factory · Store, purchase & job-work control",
-    rejectFault: "Thread gauge fail — nut bolt par free nahi chal raha",
+    rejectFault: "Thread gauge fail — nut does not run freely on the bolt",
     items: [
       ["WR-1008-5.5", "Wire Rod 1008 — 5.5mm", R, "Kg", 62, 8200, 3000],
       ["WR-1018-8MM", "Wire Rod 1018 — 8mm", R, "Kg", 64, 6400, 2500],
@@ -316,7 +316,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     ],
     machines: ["Heading H-1", "Heading H-2", "Thread Rolling T-1", "Nut Tapping N-1", "Washer Press P-2", "Sorting & Packing"],
     operators: ["Jaswinder Singh", "Kuldeep Singh", "Manpreet Singh", "Ravi Kumar", "Amit Kumar", "Naresh Kumar"],
-    stages: ["Wire Drawing", "Heading", "Thread Rolling", "Tapping", "Heat Treatment (Bahar)", "Zinc Plating (Bahar)", "Sorting / QC", "Packing"],
+    stages: ["Wire Drawing", "Heading", "Thread Rolling", "Tapping", "Heat Treatment (Outsourced)", "Zinc Plating (Outsourced)", "Sorting / QC", "Packing"],
     pieceRateBase: 1.8,
   },
 };

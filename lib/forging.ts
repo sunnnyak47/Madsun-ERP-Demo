@@ -66,10 +66,10 @@ export function addGrade(db: DB, code: string, name: string,
   valueRate = 0, saleRate = 0, isRejection = false): { grade: Grade } | { error: string } {
   ensureGrades(db);
   const c = code.trim().toUpperCase();
-  if (!c || !name.trim()) return { error: "Grade code aur naam compulsory hai." };
+  if (!c || !name.trim()) return { error: "Grade code and name are compulsory." };
   if (db.grades.some((g) => !g.deleted && g.code.toUpperCase() === c))
-    return { error: `Grade ${c} pehle se hai.` };
-  if (valueRate < 0 || saleRate < 0) return { error: "Grade rate negative nahi ho sakta." };
+    return { error: `Grade ${c} already exists.` };
+  if (valueRate < 0 || saleRate < 0) return { error: "Grade rate cannot be negative." };
   const grade: Grade = {
     id: "grade-" + uid(), code: c, name: name.trim(),
     valueRate: r2(valueRate), saleRate: r2(saleRate), isRejection,
@@ -168,17 +168,17 @@ export function applyPacking(db: DB, itemId: string, qty: number,
   if (!rule || qty <= 0) return { bags: 0, cost: 0 };
   const bags = bagsForQty(rule, qty);
   const packingItem = db.items.find((i) => i.id === rule.packingItemId);
-  if (!packingItem) return { error: "Packing rule ka bori/box item nahi mila — rule check karo." };
+  if (!packingItem) return { error: "Bag/box item for the packing rule not found — check the rule." };
   const available = itemStockOf(db, packingItem.id);
   if (available < bags)
-    return { error: `Bori stock kam hai: ${bags} bori chahiye (${rule.piecesPerPack} piece = 1 bori), stock mein ${available} ${packingItem.unit} hai. Pehle bori purchase/GRN karo.` };
+    return { error: `Bag stock is insufficient: ${bags} bags required (${rule.piecesPerPack} pieces = 1 bag), ${available} ${packingItem.unit} in stock. Purchase/GRN bags first.` };
   const cost = r2(bags * (rule.ratePerPack || packingItem.rate || 0));
   pushLedger(db, date, packingItem.id, docNumber, "Packing Issue", 0, bags,
-    `${docNumber} packing — ${qty} piece par ${bags} bori (${rule.piecesPerPack}/bori)`);
+    `${docNumber} packing — ${bags} bags for ${qty} pieces (${rule.piecesPerPack}/bag)`);
   if (cost > 0) pushJournalDraft(db, date,
-    `Packing kharcha ${docNumber} — ${bags} bori × ₹${rule.ratePerPack || packingItem.rate}`,
-    [L(accId(db, "5008"), cost, 0, "Bori kharcha"),
-     L(accId(db, "1205"), 0, cost, "Packing stock kam")],
+    `Packing expense ${docNumber} — ${bags} bags × ₹${rule.ratePerPack || packingItem.rate}`,
+    [L(accId(db, "5008"), cost, 0, "Bag expense"),
+     L(accId(db, "1205"), 0, cost, "Packing stock reduced")],
     "Packing", docNumber);
   return { bags, cost, packingItemId: packingItem.id };
 }
@@ -260,44 +260,44 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   const date = input.date ?? todayISO();
   const raw = db.items.find((i) => i.id === input.rawItemId);
   const outputItem = db.items.find((i) => i.id === input.outputItemId);
-  if (!raw) return { error: "Raw material item nahi mila." };
-  if (!outputItem) return { error: "Output item nahi mila." };
-  if (!(input.issueKg > 0)) return { error: "Issue weight (kg) daalo — jaise 700 kg." };
+  if (!raw) return { error: "Raw material item not found." };
+  if (!outputItem) return { error: "Output item not found." };
+  if (!(input.issueKg > 0)) return { error: "Enter the issue weight (kg) — e.g. 700 kg." };
   const outputs = input.outputs.filter((o) => o.qty > 0);
-  if (!outputs.length) return { error: "Kam se kam ek grade mein piece qty daalo (A/B/C)." };
+  if (!outputs.length) return { error: "Enter piece qty in at least one grade (A/B/C)." };
   for (const o of outputs)
-    if (!gradeById(db, o.gradeId)) return { error: "Grade nahi mili — pehle grade category banao." };
+    if (!gradeById(db, o.gradeId)) return { error: "Grade not found — create the grade category first." };
   const rawAvailable = itemStockOf(db, raw.id);
   if (rawAvailable < input.issueKg)
-    return { error: `${raw.name} stock kam hai: ${input.issueKg} kg chahiye, stock ${rawAvailable} ${raw.unit} hai.` };
+    return { error: `${raw.name} stock is insufficient: ${input.issueKg} kg required, stock is ${rawAvailable} ${raw.unit}.` };
 
   const pieceWeight = outputItem.weightPerPieceKg ?? 0;
   const bal = weightBalance(input, pieceWeight);
   if (bal.outputKg <= 0)
-    return { error: "Output weight nahi nikla — item master mein ek piece ka wazan (kg) daalo ya har grade ka weight bharo." };
+    return { error: "Output weight could not be calculated — enter the weight of one piece (kg) in the item master or fill in the weight for each grade." };
   const tolerance = input.tolerancePct ?? 2;
   if (bal.variancePct > tolerance && !input.confirmVariance)
-    return { error: `WARNING — weight balance nahi baith raha: issue ${input.issueKg} kg, piece ${bal.outputKg} + scrap ${bal.scrapKg} + dust ${bal.dustKg} + burning ${bal.burningKg} = ${bal.accounted} kg. Farak ${bal.varianceKg} kg (${bal.variancePct}%). Sahi hai to confirm karke dobara save karo.` };
+    return { error: `WARNING — weight balance does not match: issue ${input.issueKg} kg, pieces ${bal.outputKg} + scrap ${bal.scrapKg} + dust ${bal.dustKg} + burning ${bal.burningKg} = ${bal.accounted} kg. Difference ${bal.varianceKg} kg (${bal.variancePct}%). If this is correct, confirm and save again.` };
   if (bal.varianceKg < -0.001 && !input.confirmVariance)
-    return { error: `Output issue se zyada hai (${bal.accounted} kg > ${input.issueKg} kg) — weight check karo, sahi hai to confirm karo.` };
+    return { error: `Output is more than the issue (${bal.accounted} kg > ${input.issueKg} kg) — check the weights, confirm if correct.` };
 
   const scrapItem = input.scrapItemId
     ? db.items.find((i) => i.id === input.scrapItemId) : undefined;
   const dustItem = input.dustItemId
     ? db.items.find((i) => i.id === input.dustItemId) : undefined;
   if (bal.scrapKg > 0 && !scrapItem)
-    return { error: "Scrap kg daala hai to scrap item bhi chuno — scrap stock mein jayega." };
+    return { error: "Scrap kg is entered, so select a scrap item too — scrap will go into stock." };
   if (bal.dustKg > 0 && !dustItem)
-    return { error: "Iron dust kg daala hai to dust item bhi chuno — dust stock mein jayegi." };
+    return { error: "Iron dust kg is entered, so select a dust item too — dust will go into stock." };
 
   const totalPieces = outputs.reduce((s, o) => s + o.qty, 0);
   // Packing pehle check karo — bori na ho to poori entry rukegi.
   const rule = input.applyPackingRule === false ? undefined : packingRuleFor(db, outputItem.id);
   const bags = rule ? bagsForQty(rule, totalPieces) : 0;
   const packingItem = rule ? db.items.find((i) => i.id === rule.packingItemId) : undefined;
-  if (rule && !packingItem) return { error: "Packing rule ka bori item nahi mila." };
+  if (rule && !packingItem) return { error: "Bag item for the packing rule not found." };
   if (rule && packingItem && itemStockOf(db, packingItem.id) < bags)
-    return { error: `Bori stock kam hai: ${bags} bori chahiye (${rule.piecesPerPack} piece = 1 bori), stock ${itemStockOf(db, packingItem.id)} hai.` };
+    return { error: `Bag stock is insufficient: ${bags} bags required (${rule.piecesPerPack} pieces = 1 bag), stock is ${itemStockOf(db, packingItem.id)}.` };
 
   const rawRate = input.rawRatePerKg ?? raw.rate ?? 0;
   const scrapRate = input.scrapRatePerKg ?? scrapItem?.rate ?? 0;
@@ -350,13 +350,13 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   });
   if (scrapItem && bal.scrapKg > 0)
     pushLedger(db, date, scrapItem.id, number, "Forging Production", bal.scrapKg, 0,
-      `${number} scrap byproduct ${bal.scrapKg} kg stock mein`);
+      `${number} scrap byproduct ${bal.scrapKg} kg into stock`);
   if (dustItem && bal.dustKg > 0)
     pushLedger(db, date, dustItem.id, number, "Forging Production", bal.dustKg, 0,
-      `${number} iron dust byproduct ${bal.dustKg} kg stock mein`);
+      `${number} iron dust byproduct ${bal.dustKg} kg into stock`);
   if (rule && packingItem && bags > 0)
     pushLedger(db, date, packingItem.id, number, "Packing Issue", 0, bags,
-      `${number} packing — ${totalPieces} piece par ${bags} bori (${rule.piecesPerPack}/bori)`);
+      `${number} packing — ${bags} bags for ${totalPieces} pieces (${rule.piecesPerPack}/bag)`);
 
   // Accounting journal draft — sab interconnected, Manager approve kare.
   const journal = pushJournalDraft(db, date,
@@ -366,9 +366,9 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
       L(accId(db, "1203"), finishedPool, 0, "Finished goods grade-wise"),
       L(accId(db, "1204"), r2(scrapValue + dustValue), 0, "Scrap + iron dust stock"),
       L(accId(db, "5007"), burningValue, 0, "Burning loss"),
-      L(accId(db, "5008"), packingCost, 0, "Bori kharcha"),
-      L(accId(db, "1201"), 0, rawCost, "Raw material kam"),
-      L(accId(db, "1205"), 0, packingCost, "Packing stock kam"),
+      L(accId(db, "5008"), packingCost, 0, "Bag expense"),
+      L(accId(db, "1201"), 0, rawCost, "Raw material reduced"),
+      L(accId(db, "1205"), 0, packingCost, "Packing stock reduced"),
     ], "ForgingBatch", number) ?? undefined;
 
   const batch: ForgingBatch = {
@@ -396,7 +396,7 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
       date, dieId: batch.dieId, batchNumber: number,
       heatNumber: batch.heatNumber, qty: totalPieces, qty2: 0, weightKg: 0,
       amount: 0, rate: 0, data: {},
-      note: `Die ${batch.dieId} par ${totalPieces} shots (${number})`,
+      note: `Die ${batch.dieId}: ${totalPieces} shots (${number})`,
       createdBy: input.createdBy,
     });
   }
@@ -423,15 +423,15 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
   const customer = db.customers.find((c) => c.id === input.customerId);
   const item = db.items.find((i) => i.id === input.itemId);
   const grade = gradeById(db, input.gradeId);
-  if (!customer) return { error: "Customer nahi mila." };
-  if (!item) return { error: "Item nahi mila." };
-  if (!grade) return { error: "Grade nahi mili." };
-  if (!(input.qty > 0)) return { error: "Sale qty daalo." };
+  if (!customer) return { error: "Customer not found." };
+  if (!item) return { error: "Item not found." };
+  if (!grade) return { error: "Grade not found." };
+  if (!(input.qty > 0)) return { error: "Enter the sale qty." };
   const gradeStock = gradeStockOf(db, item.id, grade.id);
   if (gradeStock.qty < input.qty)
-    return { error: `${grade.name} stock kam hai: ${input.qty} chahiye, grade stock ${gradeStock.qty} ${item.unit} hai.` };
+    return { error: `${grade.name} stock is insufficient: ${input.qty} required, grade stock is ${gradeStock.qty} ${item.unit}.` };
   if (itemStockOf(db, item.id) < input.qty)
-    return { error: `${item.name} kul stock kam hai.` };
+    return { error: `${item.name} total stock is insufficient.` };
   const rate = input.rate ?? (grade.saleRate > 0 ? grade.saleRate : item.rate * 1.4);
   const gstRate = input.gstRate ?? item.gstRate ?? 18;
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
@@ -447,7 +447,7 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     type: grade.isRejection ? "Rejection Resale" : "Grade Sale",
     qtyIn: 0, qtyOut: input.qty, weightInKg: 0, weightOutKg: weightKg,
     valueRate: grade.valueRate || rate,
-    note: `${number} ${grade.name} ${customer.name} ko bika`,
+    note: `${number} ${grade.name} sold to ${customer.name}`,
     createdBy: input.createdBy,
   });
   const dispatch: Dispatch = {
@@ -508,21 +508,21 @@ export function recordGradeReturn(db: DB, input: {
   const customer = db.customers.find((c) => c.id === input.customerId);
   const item = db.items.find((i) => i.id === input.itemId);
   const grade = gradeById(db, input.gradeId);
-  if (!customer || !item || !grade) return { error: "Customer/item/grade nahi mila." };
-  if (!(input.qty > 0)) return { error: "Return qty daalo." };
-  if (!input.reason?.trim()) return { error: "Return ka reason compulsory hai." };
+  if (!customer || !item || !grade) return { error: "Customer/item/grade not found." };
+  if (!(input.qty > 0)) return { error: "Enter the return qty." };
+  if (!input.reason?.trim()) return { error: "Return reason is compulsory." };
   const rate = input.rate ?? (grade.saleRate > 0 ? grade.saleRate : item.rate * 1.4);
   const gstRate = input.gstRate ?? item.gstRate ?? 18;
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
   const number = nextNum(db, "SRET");
   pushLedger(db, date, item.id, number, "Sales Return", input.qty, 0,
-    `${customer.name} se ${grade.name} wapas — ${input.reason}`, grade.id);
+    `${grade.name} returned from ${customer.name} — ${input.reason}`, grade.id);
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: grade.id, docNumber: number,
     type: "Sales Return", qtyIn: input.qty, qtyOut: 0,
     weightInKg: weightKg, weightOutKg: 0,
     valueRate: grade.valueRate || rate,
-    note: `${number} ${grade.name} wapas aaya — ${input.reason}`,
+    note: `${number} ${grade.name} returned — ${input.reason}`,
     createdBy: input.createdBy,
   });
   const salesReturn: SalesReturn = {
@@ -542,7 +542,7 @@ export function recordGradeReturn(db: DB, input: {
   if (g.cgst) lines.push(L(accId(db, "2101"), g.cgst, 0));
   if (g.sgst) lines.push(L(accId(db, "2102"), g.sgst, 0));
   if (g.igst) lines.push(L(accId(db, "2103"), g.igst, 0));
-  lines.push(L(party.id, 0, Math.round(g.total), "Customer ko credit"));
+  lines.push(L(party.id, 0, Math.round(g.total), "Credit to customer"));
   const roundOff = r2(g.total - Math.round(g.total));
   if (roundOff > 0) lines.push(L(accId(db, "6008"), 0, roundOff, "Round off"));
   if (roundOff < 0) lines.push(L(accId(db, "6008"), -roundOff, 0, "Round off"));
@@ -571,13 +571,13 @@ export function transferGradeQuality(db: DB, input: {
   const item = db.items.find((i) => i.id === input.itemId);
   const from = gradeById(db, input.fromGradeId);
   const to = gradeById(db, input.toGradeId);
-  if (!item || !from || !to) return { error: "Item/grade nahi mila." };
-  if (from.id === to.id) return { error: "Ek hi grade mein transfer nahi hota." };
-  if (!(input.qty > 0)) return { error: "Qty daalo." };
-  if (!input.reason?.trim()) return { error: "Rejection/quality ka reason compulsory hai." };
+  if (!item || !from || !to) return { error: "Item/grade not found." };
+  if (from.id === to.id) return { error: "Transfer within the same grade is not allowed." };
+  if (!(input.qty > 0)) return { error: "Enter the qty." };
+  if (!input.reason?.trim()) return { error: "Rejection/quality reason is compulsory." };
   const stock = gradeStockOf(db, item.id, from.id);
   if (stock.qty < input.qty)
-    return { error: `${from.name} stock kam hai: ${input.qty} chahiye, hai ${stock.qty}.` };
+    return { error: `${from.name} stock is insufficient: ${input.qty} required, ${stock.qty} available.` };
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
   const docNumber = nextNum(db, "QTR");
   pushGradeEntry(db, {
@@ -600,7 +600,7 @@ export function transferGradeQuality(db: DB, input: {
   if (loss > 0) pushJournalDraft(db, date,
     `Grade downgrade ${docNumber}: ${item.name} ${from.code} → ${to.code} × ${input.qty} — ${input.reason}`,
     [L(accId(db, "5009"), loss, 0, "Rejection loss"),
-     L(accId(db, "1203"), 0, loss, "Finished stock value kam")],
+     L(accId(db, "1203"), 0, loss, "Finished stock value reduced")],
     "GradeTransfer", docNumber);
   return { docNumber, loss: Math.max(0, loss) };
 }
@@ -615,23 +615,23 @@ export function transferGradeToScrap(db: DB, input: {
   const item = db.items.find((i) => i.id === input.itemId);
   const grade = gradeById(db, input.gradeId);
   const scrapItem = db.items.find((i) => i.id === input.scrapItemId);
-  if (!item || !grade || !scrapItem) return { error: "Item/grade/scrap item nahi mila." };
-  if (!(input.qty > 0)) return { error: "Qty daalo." };
-  if (!input.reason?.trim()) return { error: "Scrap bhejne ka reason compulsory hai." };
+  if (!item || !grade || !scrapItem) return { error: "Item/grade/scrap item not found." };
+  if (!(input.qty > 0)) return { error: "Enter the qty." };
+  if (!input.reason?.trim()) return { error: "Reason for sending to scrap is compulsory." };
   const stock = gradeStockOf(db, item.id, grade.id);
   if (stock.qty < input.qty)
-    return { error: `${grade.name} stock kam hai: ${input.qty} chahiye, hai ${stock.qty}.` };
+    return { error: `${grade.name} stock is insufficient: ${input.qty} required, ${stock.qty} available.` };
   const scrapKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
   if (scrapKg <= 0)
-    return { error: "Item master mein ek piece ka wazan (kg) daalo — scrap kg se banta hai." };
+    return { error: "Enter the weight of one piece (kg) in the item master — scrap is calculated from kg." };
   const scrapRate = input.scrapRatePerKg ?? scrapItem.rate ?? 0;
   const scrapValue = r2(scrapKg * scrapRate);
   const gradeValue = r2(input.qty * (grade.valueRate || item.rate || 0));
   const docNumber = nextNum(db, "SCR");
   pushLedger(db, date, item.id, docNumber, "Scrap Transfer", 0, input.qty,
-    `${grade.name} scrap mein gaya — ${input.reason}`, grade.id);
+    `${grade.name} moved to scrap — ${input.reason}`, grade.id);
   pushLedger(db, date, scrapItem.id, docNumber, "Scrap Transfer", scrapKg, 0,
-    `${item.name} ${grade.code} grade se scrap ${scrapKg} kg`);
+    `${item.name} ${grade.code} grade to scrap ${scrapKg} kg`);
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: grade.id, docNumber, type: "Scrap Transfer",
     qtyIn: 0, qtyOut: input.qty, weightInKg: 0, weightOutKg: scrapKg,
@@ -644,10 +644,10 @@ export function transferGradeToScrap(db: DB, input: {
     `Scrap transfer ${docNumber}: ${item.name} ${grade.name} × ${input.qty} → ${scrapKg} kg scrap @ ₹${scrapRate}/kg`,
     [
       L(accId(db, "1204"), scrapValue, 0, "Scrap stock"),
-      ...(loss > 0 ? [L(accId(db, "5009"), loss, 0, "Grade value se kam — loss")] : []),
+      ...(loss > 0 ? [L(accId(db, "5009"), loss, 0, "Below grade value — loss")] : []),
       ...(loss < 0 ? [] : []),
-      L(accId(db, "1203"), 0, loss < 0 ? scrapValue : gradeValue, "Finished stock kam"),
-      ...(loss < 0 ? [L(accId(db, "4003"), 0, -loss, "Scrap value zyada")] : []),
+      L(accId(db, "1203"), 0, loss < 0 ? scrapValue : gradeValue, "Finished stock reduced"),
+      ...(loss < 0 ? [L(accId(db, "4003"), 0, -loss, "Scrap value higher")] : []),
     ], "ScrapTransfer", docNumber);
   return { docNumber, scrapKg, scrapValue };
 }
@@ -668,24 +668,24 @@ export function correctBillGrade(db: DB, input: {
 }): { correction: BillCorrection } | { error: string } {
   ensureGrades(db); ensureChart(db);
   const date = input.date ?? todayISO();
-  if (!input.reason?.trim()) return { error: "Bill correction ka reason compulsory hai." };
-  if (!input.correctedBy?.trim()) return { error: "Correction karne wale ka naam chahiye (Manager)." };
+  if (!input.reason?.trim()) return { error: "Bill correction reason is compulsory." };
+  if (!input.correctedBy?.trim()) return { error: "Name of the person making the correction is required (Manager)." };
   const dispatch = db.dispatches.find((d) => d.id === input.dispatchId);
   const item = db.items.find((i) => i.id === input.itemId);
   const from = gradeById(db, input.fromGradeId);
   const to = gradeById(db, input.toGradeId);
-  if (!dispatch || !item || !from || !to) return { error: "Dispatch/item/grade nahi mila." };
-  if (from.id === to.id) return { error: "Purana aur naya grade ek hi hai." };
+  if (!dispatch || !item || !from || !to) return { error: "Dispatch/item/grade not found." };
+  if (from.id === to.id) return { error: "Old and new grades are the same." };
   const line = dispatch.lines.find((l) =>
     l.itemId === item.id && (l.gradeId === from.id || (!l.gradeId && from.code === "A")));
-  if (!line) return { error: `${dispatch.number} par ${item.name} ${from.name} ki line nahi mili.` };
+  if (!line) return { error: `No ${item.name} ${from.name} line found on ${dispatch.number}.` };
   if (!(input.qty > 0) || input.qty > line.qty)
-    return { error: `Correction qty bill qty ${line.qty} se zyada nahi ho sakti.` };
+    return { error: `Correction qty cannot exceed the bill qty ${line.qty}.` };
   // Asli maal `to` grade ka gaya tha — us grade mein utna stock hona
   // chahiye tha; ab correction par wahi katega.
   const toStock = gradeStockOf(db, item.id, to.id);
   if (toStock.qty < input.qty)
-    return { error: `${to.name} stock ${toStock.qty} hai, correction ${input.qty} ka hai — pehle grade stock check karo.` };
+    return { error: `${to.name} stock is ${toStock.qty}, correction is for ${input.qty} — check the grade stock first.` };
 
   const oldRate = line.rate ?? from.saleRate ?? item.rate;
   const newRate = to.saleRate > 0 ? to.saleRate : oldRate;
@@ -708,14 +708,14 @@ export function correctBillGrade(db: DB, input: {
     date, itemId: item.id, gradeId: from.id, docNumber: number,
     type: "Bill Correction", qtyIn: input.qty, qtyOut: 0,
     weightInKg: weightKg, weightOutKg: 0, valueRate: from.valueRate || oldRate,
-    note: `${number} bill correction ${dispatch.number}: ${from.code} galti se kata tha, wapas — ${input.reason}`,
+    note: `${number} bill correction ${dispatch.number}: ${from.code} was deducted by mistake, restored — ${input.reason}`,
     createdBy: input.correctedBy,
   });
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: to.id, docNumber: number,
     type: "Bill Correction", qtyIn: 0, qtyOut: input.qty,
     weightInKg: 0, weightOutKg: weightKg, valueRate: to.valueRate || newRate,
-    note: `${number} bill correction ${dispatch.number}: asli maal ${to.code} grade ka gaya — ${input.reason}`,
+    note: `${number} bill correction ${dispatch.number}: actual goods were ${to.code} grade — ${input.reason}`,
     createdBy: input.correctedBy,
   });
   // Accounting adjustment draft: rate farak + GST farak party par.
@@ -888,7 +888,7 @@ export function importGstr2b(db: DB, lines: Gstr2bLine[]) {
 export interface Gstr2bMatchRow {
   supplierGstin: string; supplierName: string; invoiceNumber: string;
   invoiceDate: string; twoBTotal: number; bookTotal: number; difference: number;
-  status: "Matched" | "Amount Mismatch" | "2B mein hai, book mein nahi" | "Book mein hai, 2B mein nahi";
+  status: "Matched" | "Amount Mismatch" | "In 2B, not in books" | "In books, not in 2B";
   voucherNumber?: string;
 }
 /**
@@ -946,7 +946,7 @@ export function gstr2bMatch(db: DB): {
         supplierGstin: line.supplierGstin, supplierName: line.supplierName,
         invoiceNumber: line.invoiceNumber, invoiceDate: line.invoiceDate,
         twoBTotal: line.totalValue, bookTotal: 0,
-        difference: line.totalValue, status: "2B mein hai, book mein nahi",
+        difference: line.totalValue, status: "In 2B, not in books",
       });
       continue;
     }
@@ -968,15 +968,15 @@ export function gstr2bMatch(db: DB): {
       supplierGstin: b.gstin, supplierName: b.name,
       invoiceNumber: b.invoiceNumber, invoiceDate: b.date,
       twoBTotal: 0, bookTotal: b.total, difference: r2(-b.total),
-      status: "Book mein hai, 2B mein nahi", voucherNumber: b.voucherNumber,
+      status: "In books, not in 2B", voucherNumber: b.voucherNumber,
     });
   });
   return {
     rows,
     matched: rows.filter((r) => r.status === "Matched").length,
     mismatch: rows.filter((r) => r.status === "Amount Mismatch").length,
-    onlyIn2b: rows.filter((r) => r.status === "2B mein hai, book mein nahi").length,
-    onlyInBook: rows.filter((r) => r.status === "Book mein hai, 2B mein nahi").length,
+    onlyIn2b: rows.filter((r) => r.status === "In 2B, not in books").length,
+    onlyInBook: rows.filter((r) => r.status === "In books, not in 2B").length,
     inputCredit2b: r2((db.gstr2bLines ?? [])
       .reduce((s, l) => s + l.cgst + l.sgst + l.igst, 0)),
     inputCreditBook: r2(book.reduce((s, b) => s + b.inputCredit, 0)),

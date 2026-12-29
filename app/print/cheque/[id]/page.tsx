@@ -8,9 +8,9 @@ import { voucherPrintData } from "@/lib/forging";
 import { amountInWords } from "@/lib/amount-words";
 
 /**
- * Cheque print format — Payment voucher se. Bank cheque leaf par
- * print karne se pehle ek plain paper par alignment test kar lo;
- * har bank ka leaf size alag hota hai.
+ * Cheque print format — from the payment voucher. Before printing on a
+ * bank cheque leaf, test the alignment on plain paper;
+ * leaf size differs for every bank.
  */
 export default function PrintCheque({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -20,7 +20,7 @@ export default function PrintCheque({ params }: { params: Promise<{ id: string }
   if (!v || !data) return <><h1>Voucher not found</h1>
     <p><Link href="/accounts">← Accounts</Link></p></>;
   if (role === "store_keeper") return <><h1>Accounts</h1>
-    <div className="alert alert-info">Cheque print Manager aur Purchase ke liye hai.</div></>;
+    <div className="alert alert-info">Cheque printing is for Manager and Purchase roles.</div></>;
   const firm = firmForDoc(db, {});
   const payee = v.payeeName || data.party?.name || "";
   const amount = data.cheque?.amount ?? data.totalCredit;
@@ -31,8 +31,8 @@ export default function PrintCheque({ params }: { params: Promise<{ id: string }
         <Link className="btn btn-sm btn-ghost" href={`/print/voucher/${v.id}`}>
           Voucher Print</Link>
       </p>
-      <p className="no-print muted">Bank cheque leaf par print karne se pehle ek
-        plain paper par test print karke alignment check kar lo.</p>
+      <p className="no-print muted">Before printing on a bank cheque leaf, take a test print on
+        plain paper and check the alignment.</p>
       <div className="print-doc" style={{ maxWidth: 760 }}>
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <div><b>{v.bankName || "Bank"}</b>

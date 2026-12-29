@@ -143,25 +143,25 @@ export default function Challans() {
       <p className="sub">Goods going out without a sale — job work, repair, demo, return to supplier.
         Returnable challan stock is not lost: it shows as lying with the job worker / party until it comes back.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
-      {filter === "returnable-pending" && <FilterBanner title="Returnable Challans Pending (overdue pehle)" count={shownChallans.length} onClear={() => setFilter("")} />}
+      {filter === "returnable-pending" && <FilterBanner title="Returnable Challans Pending (overdue first)" count={shownChallans.length} onClear={() => setFilter("")} />}
       {overdue.length > 0 && <div className="alert alert-error">
         {overdue.length} returnable challan(s) OVERDUE: {overdue.map((c) => `${c.number} (${c.partyName}, expected ${fmtDate(c.expectedReturnDate)})`).join(" · ")}
       </div>}
       {(() => { const bahar = jobWorkerAgeing(db); return bahar.rows.length > 0 && (
         <div className="alert alert-info">
-          🏭 <strong>Bahar kitna paisa phansa:</strong>{" "}
+          <strong>Money stuck outside:</strong>{" "}
           {role !== "store_keeper"
-            ? <>{inr(Math.round(bahar.totalValue))} ka maal job-worker ke paas hai
+            ? <>{inr(Math.round(bahar.totalValue))} of material is lying with job workers
               {bahar.overdueCount > 0 && <> — {inr(Math.round(bahar.overdueValue))} overdue</>}</>
-            : <>{bahar.rows.length} challan bahar, {bahar.overdueCount} overdue</>}
-          {" "}<Link href="/control#bahar">Ageing + WhatsApp reminder dekho →</Link>
+            : <>{bahar.rows.length} challans outside, {bahar.overdueCount} overdue</>}
+          {" "}<Link href="/control#bahar">View ageing + WhatsApp reminder →</Link>
         </div>); })()}
 
       <div className="grid grid-2">
         <section className="card">
           <h2>1. New Delivery Challan (material going out)</h2>
           <div className="form-grid">
-            <FirmSelect value={firmId} onChange={setFirmId} label="Company / Firm (challan is company se jayega)" />
+            <FirmSelect value={firmId} onChange={setFirmId} label="Company / Firm (challan will be issued from this company)" />
             <Field label="Challan Type"><select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
               <option>Returnable</option><option>Non-Returnable</option></select></Field>
             <Field label="Purpose"><select value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })}>
@@ -176,9 +176,9 @@ export default function Challans() {
             {f.kind === "Returnable" && <>
               <Field label="Expected Return Date *"><input type="date" value={f.expectedReturnDate}
                 onChange={(e) => setF({ ...f, expectedReturnDate: e.target.value })} /></Field>
-              <Field label="Party WhatsApp Number (reminder ke liye)"><input value={f.partyPhone}
+              <Field label="Party WhatsApp Number (for reminders)"><input value={f.partyPhone}
                 onChange={(e) => setF({ ...f, partyPhone: e.target.value })} placeholder="98XXXXXXXX" /></Field>
-              <Field label="Allowed Loss % (isse zyada scrap = laal flag)"><input type="number" inputMode="decimal" min="0" step="0.1" value={f.allowedLossPct}
+              <Field label="Allowed Loss % (scrap above this = red flag)"><input type="number" inputMode="decimal" min="0" step="0.1" value={f.allowedLossPct}
                 onChange={(e) => setF({ ...f, allowedLossPct: e.target.value })} /></Field>
               <Field label="Item Received Back (if different — machined item)"><select value={f.returnItemId}
                 onChange={(e) => setF({ ...f, returnItemId: e.target.value })}>
@@ -264,7 +264,7 @@ export default function Challans() {
         </section>
 
         <section className="card" id="challan-list">
-          <h2>{filter === "returnable-pending" ? `Returnable challans pending (${shownChallans.length}) — overdue pehle` : "All challans — pending returnable first"}</h2>
+          <h2>{filter === "returnable-pending" ? `Returnable challans pending (${shownChallans.length}) — overdue first` : "All challans — pending returnable first"}</h2>
           <div className="table-wrap"><table>
             <thead><tr><th>Challan</th><th>Party / Purpose</th><th>Item (sent / back / scrap)</th><th>Expected Return</th><th>Status</th></tr></thead>
             <tbody>{shownChallans.map((c) => (
@@ -278,7 +278,7 @@ export default function Challans() {
                     <div className="stock-low">OVERDUE</div>}</td>
                 <td><Badge tone={statusTone(c.status)}>{c.status}</Badge>
                   {c.kind === "Returnable" && c.status !== "Closed" && role !== "purchase" &&
-                    <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setR({ ...r, challanId: c.id }); scrollToId("challan-return"); setMsg(`${c.number} select ho gaya — upar Material Received Back mein accepted/scrapped qty bharo.`); }}>Receive Back</button></div>}
+                    <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setR({ ...r, challanId: c.id }); scrollToId("challan-return"); setMsg(`${c.number} selected — enter the accepted/scrapped quantity in Material Received Back above.`); }}>Receive Back</button></div>}
                   <div style={{ marginTop: 6 }}><PhotoAttach docType="challan" docId={c.id} label="Challan/return photo" /></div>
                   {c.purpose === "Job Work" && <div className="muted">{c.machiningBillReceived
                     ? `Machining bill ${c.machiningBillNumber} · ${inr(c.machiningBillAmount ?? 0)}`
@@ -294,7 +294,7 @@ export default function Challans() {
                   {c.rejectionId && <div className="muted">Rejection return: {db.rejections.find((r) => r.id === c.rejectionId)?.number}</div>}
                 </td></tr>))}
             </tbody></table></div>
-          {shownChallans.length === 0 && <p className="muted mt">{filter === "returnable-pending" ? "Koi returnable challan pending nahi hai — sab material wapas aa chuka hai." : "No challan yet. Upar se pehla challan banao."}</p>}
+          {shownChallans.length === 0 && <p className="muted mt">{filter === "returnable-pending" ? "No returnable challan is pending — all material has come back." : "No challan yet. Create the first challan above."}</p>}
         </section>
       </div>
     </>

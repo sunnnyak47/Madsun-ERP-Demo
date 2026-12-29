@@ -88,10 +88,10 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   }));
 
   const prs: DB["prs"] = [
-    { id: "pr1", number: "PR-001", date: d(-2), itemId: lowItems[0].id, qty: lowItems[0].reorderQty, requestedBy: "Store", reason: "Stock reorder level se neeche hai", status: "Pending Approval", auto: true },
-    { id: "pr2", number: "PR-002", date: d(-1), itemId: cons[0].id, qty: cons[0].reorderQty, requestedBy: "Production", reason: "Line par khatam hone wala hai", status: "Pending Approval" },
-    { id: "pr3", number: "PR-003", date: d(-3), itemId: raw[0].id, qty: raw[0].reorderQty, requestedBy: "Store", reason: "Agli schedule ke liye raw material", status: "Approved", decidedBy: "Manager" },
-    { id: "pr4", number: "PR-004", date: d(-6), itemId: raw[1].id, qty: raw[1].reorderQty, requestedBy: "Production", reason: "Chalte job ke liye", status: "PO Created" },
+    { id: "pr1", number: "PR-001", date: d(-2), itemId: lowItems[0].id, qty: lowItems[0].reorderQty, requestedBy: "Store", reason: "Stock is below the reorder level", status: "Pending Approval", auto: true },
+    { id: "pr2", number: "PR-002", date: d(-1), itemId: cons[0].id, qty: cons[0].reorderQty, requestedBy: "Production", reason: "About to run out on the line", status: "Pending Approval" },
+    { id: "pr3", number: "PR-003", date: d(-3), itemId: raw[0].id, qty: raw[0].reorderQty, requestedBy: "Store", reason: "Raw material for the next schedule", status: "Approved", decidedBy: "Manager" },
+    { id: "pr4", number: "PR-004", date: d(-6), itemId: raw[1].id, qty: raw[1].reorderQty, requestedBy: "Production", reason: "For the running job", status: "PO Created" },
   ];
   const pos: DB["pos"] = [
     { id: "po1", number: "PO-001", date: d(-5), supplierId: "s1", prId: "pr4", expectedDate: d(-2), approvedBy: "Manager", status: "Partially Received",
@@ -138,7 +138,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   ledger.push(
     L(d(-13), cons[0].id, "GRN-002", "GRN", cons[0].reorderQty, 0, "Against PO-003"),
     L(d(-3), raw[1].id, "GRN-001", "GRN", Math.round(raw[1].reorderQty * 0.6), 0, "Against PO-001 (5 reject, REJ-001)"),
-    L(d(0), bought[2].id, "GRN-003", "GRN", Math.round(bought[2].reorderQty / 2), 0, "Against PO-002 (aaj aaya)"),
+    L(d(0), bought[2].id, "GRN-003", "GRN", Math.round(bought[2].reorderQty / 2), 0, "Against PO-002 (received today)"),
   );
   const rejections: DB["rejections"] = [
     { id: "rej1", number: "REJ-001", date: d(-3), grnId: "grn1", poId: "po1",
@@ -163,8 +163,8 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   }
   iss++;
   movements.push(
-    { id: "m-ret", number: "RET-001", date: d(0), type: "Return to Store", itemId: raw[0].id, qty: 25, jobId: jobs[0].id, reason: "Unused material wapas aaya" },
-    { id: "m-scr", number: "SCR-001", date: d(0), type: "Scrap / Wastage", itemId: (cons[4] ?? cons[0]).id, qty: 4, reason: "Kaam ke dauraan kharab" },
+    { id: "m-ret", number: "RET-001", date: d(0), type: "Return to Store", itemId: raw[0].id, qty: 25, jobId: jobs[0].id, reason: "Unused material returned" },
+    { id: "m-scr", number: "SCR-001", date: d(0), type: "Scrap / Wastage", itemId: (cons[4] ?? cons[0]).id, qty: 4, reason: "Damaged during work" },
     { id: "m-cons", number: "ISS-" + String(iss).padStart(3, "0"), date: d(0), type: "Consumable Issue", itemId: cons[0].id, qty: 2, receiver: p.operators[0], department: "Production" },
   );
   ledger.push(
@@ -174,11 +174,11 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   );
 
   const boms: DB["boms"] = [
-    ...(semi[0] ? [{ id: "bom1", itemId: semi[0].id, note: "Ek piece ke liye material (demo BOM)",
+    ...(semi[0] ? [{ id: "bom1", itemId: semi[0].id, note: "Material for one piece (demo BOM)",
       lines: [{ itemId: raw[0].id, qtyPerUnit: 6 }, { itemId: bought[4].id, qtyPerUnit: 1 }] }] : []),
-    ...(semi[1] ? [{ id: "bom2", itemId: semi[1].id, note: "Ek piece ke liye material (demo BOM)",
+    ...(semi[1] ? [{ id: "bom2", itemId: semi[1].id, note: "Material for one piece (demo BOM)",
       lines: [{ itemId: raw[1].id, qtyPerUnit: 1.5 }] }] : []),
-    ...(semi[2] ? [{ id: "bom3", itemId: semi[2].id, note: "Ek piece ke liye material (demo BOM)",
+    ...(semi[2] ? [{ id: "bom3", itemId: semi[2].id, note: "Material for one piece (demo BOM)",
       lines: [{ itemId: raw[2].id, qtyPerUnit: 1 }, { itemId: bought[3].id, qtyPerUnit: 2 }] }] : []),
   ];
   const assemblyJobs: DB["assemblyJobs"] = [
@@ -218,7 +218,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
     for (const l of r.lines)
       if (l.qtyUsed > l.bomQty)
         ledger.push(L(d(r.dateOff), l.item.id, r.number, "Production Receipt", 0,
-          l.qtyUsed - l.bomQty, `${r.number} extra consumption (BOM se zyada)`));
+          l.qtyUsed - l.bomQty, `${r.number} extra consumption (above BOM)`));
     ledger.push(L(d(r.dateOff), r.item.id, r.number, "Production Receipt", r.qty, 0,
       `${r.number} sub-assembly produced`));
   }
@@ -260,11 +260,11 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   const challanReturns: DB["challanReturns"] = challans[2] ? [{
     id: "dcr1", number: "DCR-001", date: d(-1), challanId: challans[2].id,
     lines: [{ itemId: challans[2].lines[0].itemId, acceptedQty: challans[2].lines[0].returnedQty, scrappedQty: 0 }],
-    note: "Aadha maal wapas aaya",
+    note: "Half the goods returned",
   }] : [];
   if (challanReturns.length) {
     const it = challans[2].lines[0];
-    ledger.push(L(d(-1), it.itemId, "DCR-001", "Challan Return", it.returnedQty, 0, "Job work se wapas"));
+    ledger.push(L(d(-1), it.itemId, "DCR-001", "Challan Return", it.returnedQty, 0, "Returned from job work"));
   }
 
   const dispatches: DB["dispatches"] = fin[0] ? [
@@ -285,11 +285,11 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   // reason ke saath) + pichle 6 din ka operator data piece-rate hisaab ke liye.
   const todayFloor: [number, number, number, number, number, string][] = [
     // machineIdx, target, good, reject, downtimeMins, reason
-    [0, 500, 385, 18, 95, "Material nahi tha"],
+    [0, 500, 385, 18, 95, "Material not available"],
     [1, 450, 438, 6, 20, "Setting change"],
-    [2, 300, 210, 22, 150, "Breakdown — motor garam"],
+    [2, 300, 210, 22, 150, "Breakdown — motor overheating"],
     [3, 600, 590, 4, 0, ""],
-    [4, 350, 260, 31, 70, "Operator relief nahi aaya"],
+    [4, 350, 260, 31, 70, "Operator relief did not arrive"],
   ];
   const rateFactor = [1, 0.85, 1.2, 0.7, 1.1, 0.9];
   const floorEntries: DB["floorEntries"] = todayFloor.map(
@@ -337,7 +337,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
       customerOrderNumber: "ORD-470", deliveryDate: d(-5),
       lines: [{ itemId: fin[1].id, qty: 3, rate: soRate(fin[1]), gstRate: 18, dispatchedQty: 0 }],
       status: "Rejected", advanceReceived: 0, advanceAdjusted: 0, invoicedTaxable: 0,
-      closeReason: "Customer ne rate par order reject kar diya (demo)" },
+      closeReason: "Customer rejected the order on rate (demo)" },
   ] : [];
   if (dispatches[0] && salesOrders[0]) {
     dispatches[0].salesOrderId = "so1";
@@ -357,7 +357,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
       address: p.firmAddress, billingAddress: p.firmAddress, deliveryAddress: p.firmAddress,
       gstin: "03DEMOA0000A1Z5", state: "Punjab", stateCode: "03",
       pan: "", phone: "98140 00000", email: "demo@example.com", pincode: "141010",
-      bankDetails: "", terms: "Demo data — asli factory nahi hai.", isDefault: true,
+      bankDetails: "", terms: "Demo data — not a real factory.", isDefault: true,
     }],
     counters: { PR: 4, PO: 105, GE: 4, GRN: 3, REJ: 1, ISS: iss, RET: 1, SCR: 1,
       ASM: 4, PRD: 5, DSP: 2, DC: 3, DCR: 1, SRET: 0, PRET: 0, SO: 4 },

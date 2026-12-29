@@ -54,7 +54,7 @@ export default function Purchase() {
   const decidePR = (id: string, ok: boolean) => done(act((d) => {
     if (role !== "manager") return "Only the Manager can approve a Purchase Requisition.";
     const r = d.prs.find((x) => x.id === id); if (r) r.status = ok ? "Approved" : "Rejected";
-  }), ok ? "PR approved. Purchase / Store Keeper ab isse PO bana sakte hain." : "PR rejected.", "pr-section");
+  }), ok ? "PR approved. Purchase / Store Keeper can now create a PO against it." : "PR rejected.", "pr-section");
 
   /* PO form */
   const approvedPRs = db.prs.filter((p) => p.status === "Approved");
@@ -76,12 +76,12 @@ export default function Purchase() {
   };
   const createPO = () => done(act((d) => {
     if (!po.prId && role !== "manager")
-      return "PO bina approved PR ke nahi ban sakta. Pehle PR Manager se approve karwao — direct PO sirf Manager reason ke saath bana sakta hai.";
+      return "A PO cannot be created without an approved PR. Get the PR approved by the Manager first — only the Manager can create a direct PO, with a reason.";
     if (!po.prId && !po.directReason.trim())
-      return "Manager direct PO ke liye reason compulsory hai (PR kyun nahi hai).";
+      return "A reason is compulsory for a Manager direct PO (why there is no PR).";
     if (po.prId) {
       const r0 = d.prs.find((x) => x.id === po.prId);
-      if (!r0 || r0.status !== "Approved") return "Selected PR Manager-approved nahi hai. PO blocked.";
+      if (!r0 || r0.status !== "Approved") return "The selected PR is not Manager-approved. PO blocked.";
     }
     const supplierId = po.supplierId || d.suppliers[0]?.id;
     const lines = poLines.filter((l) => +l.qty > 0).map((l) => ({
@@ -90,11 +90,11 @@ export default function Purchase() {
     if (po.prId) {
       const r = d.prs.find((x) => x.id === po.prId)!;
       const extra = lines.find((l) => l.itemId !== r.itemId);
-      if (extra) return `PO mein sirf approved PR wala item (${item(r.itemId)?.name}) ja sakta hai. Doosra item chahiye to uska alag PR approve karwao.`;
+      if (extra) return `Only the approved PR item (${item(r.itemId)?.name}) can go on this PO. For another item, get a separate PR approved.`;
       const poQty = lines.reduce((s, l) => s + l.qty, 0);
       const already = prCommitted(r.id);
       if (already + poQty > r.qty)
-        return `PO qty ${poQty} approved PR ${r.number} ki qty ${r.qty} se zyada hai (pehle se PO par ${already}). Approved se zyada PO nahi banega — zyada chahiye to naya PR Manager se approve karwao.`;
+        return `PO quantity ${poQty} exceeds the approved PR ${r.number} quantity ${r.qty} (already on PO: ${already}). A PO above the approved quantity cannot be created — get a new PR approved by the Manager for the extra quantity.`;
     }
     const number = nextNumber(d, "PO");
     const newPo = { id: uid(), number, date: todayISO(), supplierId, prId: po.prId || undefined,
@@ -105,7 +105,7 @@ export default function Purchase() {
     d.pos.unshift(newPo);
     const r = d.prs.find((x) => x.id === po.prId); if (r) r.status = "PO Created";
     return undefined;
-  }), "Purchase Order created and released to supplier. Maal aaye to Step 3 mein Gate Entry karo.", "po-section");
+  }), "Purchase Order created and released to supplier. When the material arrives, record the Gate Entry in Step 3.", "po-section");
 
 
   /* PO cancel / short-close / amend — sirf Manager, reason compulsory */
@@ -123,17 +123,17 @@ export default function Purchase() {
   };
   const closePO = (mode: "Cancelled" | "Short Closed") => {
     const e = act((d) => {
-      if (role !== "manager") return "PO cancel/short-close sirf Manager kar sakta hai.";
+      if (role !== "manager") return "Only the Manager can cancel / short-close a PO.";
       const target = d.pos.find((x) => x.id === managePoId);
-      if (!target) return "Pehle PO select karo.";
-      if (!manageReason.trim()) return `${target.number}: ${mode === "Cancelled" ? "cancel" : "short-close"} ka reason compulsory hai.`;
+      if (!target) return "Select a PO first.";
+      if (!manageReason.trim()) return `${target.number}: a reason is compulsory to ${mode === "Cancelled" ? "cancel" : "short-close"} this PO.`;
       const awaiting = d.gateEntries.some((g) => g.poId === target.id && g.status === "Awaiting QC" && g.kind !== "Replacement");
-      if (awaiting) return `${target.number}: gate par maal QC pending hai — pehle QC/GRN karo, phir PO band karo.`;
+      if (awaiting) return `${target.number}: material at the gate is pending QC — complete QC/GRN first, then close the PO.`;
       const received = target.lines.reduce((s, l) => s + l.receivedQty, 0);
       if (mode === "Cancelled" && received > 0)
-        return `${target.number}: kuch maal receive ho chuka hai — Cancel nahi, Short Close karo.`;
+        return `${target.number}: some material has already been received — use Short Close, not Cancel.`;
       if (mode === "Short Closed" && received <= 0)
-        return `${target.number}: kuch receive hi nahi hua — Short Close nahi, Cancel karo.`;
+        return `${target.number}: nothing has been received yet — use Cancel, not Short Close.`;
       target.status = mode;
       target.closureReason = manageReason.trim();
       target.closedBy = user?.username;
@@ -145,16 +145,16 @@ export default function Purchase() {
       }
     });
     done(e, mode === "Cancelled"
-      ? `${managePO?.number} cancel ho gaya. Stock par koi asar nahi (maal aaya hi nahi tha) — PR balance ke liye wapas Approved ho gaya, audit log mein darj hai.`
-      : `${managePO?.number} short-close ho gaya. Jo receive hua woh stock mein hai, baaki qty band — PR balance ke liye wapas Approved, audit log mein darj hai.`, "po-section");
+      ? `${managePO?.number} has been cancelled. Stock is unaffected (no material had arrived) — the PR is back to Approved for the balance quantity, and this is recorded in the audit log.`
+      : `${managePO?.number} has been short-closed. What was received is in stock and the balance quantity is closed — the PR is back to Approved for the balance, and this is recorded in the audit log.`, "po-section");
     if (!e) { setManagePoId(""); setManageReason(""); }
   };
   const amendPO = () => {
     const e = act((d) => {
-      if (role !== "manager") return "PO amend sirf Manager kar sakta hai.";
+      if (role !== "manager") return "Only the Manager can amend a PO.";
       const target = d.pos.find((x) => x.id === managePoId);
-      if (!target) return "Pehle PO select karo.";
-      if (!manageReason.trim()) return `${target.number}: amend ka reason compulsory hai.`;
+      if (!target) return "Select a PO first.";
+      if (!manageReason.trim()) return `${target.number}: a reason is compulsory to amend this PO.`;
       const changes: string[] = [];
       target.lines.forEach((l, i) => {
         const nextQty = +amendLines[i]?.qty || 0;
@@ -164,7 +164,7 @@ export default function Purchase() {
           .flatMap((g) => g.lines).filter((x) => x.itemId === l.itemId)
           .reduce((s, x) => s + x.qty, 0);
         if (nextQty < l.receivedQty + awaitingQty)
-          changes.push(`__BLOCK__${item(l.itemId)?.name}: qty ${nextQty} received + gate par aaye ${l.receivedQty + awaitingQty} se kam nahi ho sakti.`);
+          changes.push(`__BLOCK__${item(l.itemId)?.name}: quantity ${nextQty} cannot be less than received + arrived at gate (${l.receivedQty + awaitingQty}).`);
         if (nextQty !== l.qty) changes.push(`${item(l.itemId)?.name} qty ${l.qty} → ${nextQty}`);
         if (nextRate !== l.rate) changes.push(`${item(l.itemId)?.name} rate ${l.rate} → ${nextRate}`);
         l.qty = nextQty; l.rate = nextRate;
@@ -175,13 +175,13 @@ export default function Purchase() {
         changes.push(`Expected date ${target.expectedDate} → ${amendDate}`);
         target.expectedDate = amendDate;
       }
-      if (!changes.length) return "Kuch badla hi nahi — qty, rate ya expected date badlo, phir amend karo.";
+      if (!changes.length) return "Nothing has changed — change the quantity, rate or expected date, then amend.";
       if (target.prId) {
         const r = d.prs.find((x) => x.id === target.prId);
         if (r) {
           const mine = target.lines.filter((l) => l.itemId === r.itemId).reduce((s, l) => s + l.qty, 0);
           if (prCommitted(r.id, target.id) + mine > r.qty)
-            return `${target.number}: amend qty approved PR ${r.number} ki qty ${r.qty} se zyada hai. Zyada chahiye to naya PR approve karwao.`;
+            return `${target.number}: amended quantity exceeds the approved PR ${r.number} quantity ${r.qty}. Get a new PR approved for the extra quantity.`;
         }
       }
       target.amendments = [...(target.amendments ?? []), {
@@ -191,7 +191,7 @@ export default function Purchase() {
       if (target.lines.every((l) => l.receivedQty >= l.qty)) target.status = "Closed";
       else if (target.lines.some((l) => l.receivedQty > 0)) target.status = "Partially Received";
     });
-    done(e, `${managePO?.number} amend ho gaya — kya badla aur kyun, audit log mein darj hai. Supplier ko naya PO print/WhatsApp bhej do.`, "po-section");
+    done(e, `${managePO?.number} has been amended — what changed and why is recorded in the audit log. Send the supplier the revised PO print / WhatsApp.`, "po-section");
     if (!e) { setManagePoId(""); setManageReason(""); }
   };
 
@@ -233,21 +233,21 @@ export default function Purchase() {
     let newGateId = ""; let newGateNumber = "";
     const e = act((d) => {
     const p = d.pos.find((x) => x.id === gatePO?.id);
-    if (!p) return "Pehle Against PO select karo (upar dropdown), phir received qty bharo.";
+    if (!p) return "Select the PO first (dropdown above), then enter the received quantity.";
     const lines = p.lines.map((l) => ({ itemId: l.itemId, qty: +(gateQty[l.itemId] ?? "") || 0 })).filter((l) => l.qty > 0);
-    if (lines.length === 0) return "Received quantity bharo — jitna maal gate par aaya hai, item ke saamne qty likho.";
+    if (lines.length === 0) return "Enter the received quantity — write the quantity that arrived at the gate against each item.";
     if (gate.kind === "Replacement") {
       if (!gate.replacementFor) return "Select the rejection note / purchase return this replacement is for.";
       const src = replacementSources.find((x) => x.value === gate.replacementFor);
       for (const l of lines) {
         const pending = src?.pending.find((x) => x.itemId === l.itemId)?.pending ?? 0;
         if (l.qty > pending)
-          return `${item(l.itemId)?.name}: replacement qty ${l.qty} is more than replacement pending ${pending}. Gate par jitna maal aaya hai utna hi likho.`;
+          return `${item(l.itemId)?.name}: replacement quantity ${l.qty} is more than the replacement pending ${pending}. Enter only the quantity that arrived at the gate.`;
       }
     } else {
       for (const l of lines) {
         const pending = (p.lines.find((x) => x.itemId === l.itemId)?.qty ?? 0) - (p.lines.find((x) => x.itemId === l.itemId)?.receivedQty ?? 0);
-        if (l.qty > pending) return `${item(l.itemId)?.name}: received ${l.qty} is more than pending ${pending} on this PO. Replacement hai to Gate Type = Replacement chuno.`;
+        if (l.qty > pending) return `${item(l.itemId)?.name}: received ${l.qty} is more than pending ${pending} on this PO. If this is a replacement, select Gate Type = Replacement.`;
       }
     }
     const newGate = { id: uid(), number: nextNumber(d, "GE"), date: todayISO(), poId: p.id,
@@ -260,13 +260,13 @@ export default function Purchase() {
       firmId: p.firmId, firmSnapshot: p.firmSnapshot };
     d.gateEntries.unshift(newGate);
     newGateId = newGate.id; newGateNumber = newGate.number;
-    }, "Please wait… gate entry save ho rahi hai");
+    }, "Please wait… saving gate entry");
     if (!e && newGateId) {
       // Seedha agla step kholo: Step 4 QC, yahi gate entry select karke.
       setQcGateId(newGateId); setQc({}); setFault("");
       setGateQty({}); setGateTouched(false);
       setBillReceived(!!gate.invoice.trim()); setBillNumber(gate.invoice.trim());
-      done(null, `${newGateNumber} recorded — Material Arrived, QC Pending. Stock abhi nahi badha. Ab Step 4 mein Quality Check karo: accepted / rejected qty aur reason bharo, phir GRN banao.`, "qc-section");
+      done(null, `${newGateNumber} recorded — Material Arrived, QC Pending. Stock has not increased yet. Now complete the Quality Check in Step 4: enter accepted / rejected quantity and reason, then create the GRN.`, "qc-section");
     } else {
       done(e, "", "gate-section");
     }
@@ -290,7 +290,7 @@ export default function Purchase() {
     setQcGateId(gateId); setQc({}); setFault(""); setQcTouched(false);
     setBillReceived(!!(g?.supplierInvoice && g.supplierInvoice !== "-"));
     setBillNumber(g?.supplierInvoice && g.supplierInvoice !== "-" ? g.supplierInvoice : "");
-    setNote({ section: "qc-section", err: null, msg: g ? `${g.number} select ho gaya — total ${g.lines.reduce((a, l) => a + l.qty, 0)} qty aayi hai. Accepted / Rejected bharo, phir GRN banao.` : null });
+    setNote({ section: "qc-section", err: null, msg: g ? `${g.number} selected — total ${g.lines.reduce((a, l) => a + l.qty, 0)} quantity received. Enter Accepted / Rejected, then create the GRN.` : null });
     scrollToId("qc-section");
   };
   const doQC = () => {
@@ -308,9 +308,9 @@ export default function Purchase() {
       if (l.acceptedQty + l.rejectedQty !== g.lines[idx].qty)
         return `${item(l.itemId)?.name}: accepted + rejected must equal gate quantity ${g.lines[idx].qty}.`;
     if (lines.some((l) => l.rejectedQty > 0) && !fault.trim())
-      return "Rejected qty hai to rejection ka reason (Fault / Reason) likhna compulsory hai — neeche wala box bharo.";
+      return "A rejection reason (Fault / Reason) is compulsory when there is rejected quantity — fill in the box below.";
     if (billReceived && !billNumber.trim())
-      return "Bill Received tick kiya hai to supplier bill number bharo (gate entry wala invoice number chalega).";
+      return "Supplier Bill Received is ticked, so enter the supplier bill number (the gate-entry invoice number is acceptable).";
     const grnNumber = nextNumber(d, "GRN");
     const grnId = uid();
     const poForFirm = d.pos.find((x) => x.id === g.poId);
@@ -340,11 +340,11 @@ export default function Purchase() {
     grnMade = grnNumber;
     accTotal = lines.reduce((s, l) => s + l.acceptedQty, 0);
     rejTotal = lines.reduce((s, l) => s + l.rejectedQty, 0);
-    }, "Please wait… GRN ban raha hai");
+    }, "Please wait… creating GRN");
     if (!qcErr) { setQc({}); setQcGateId(""); setFault(""); setQcRemarks(""); }
     done(qcErr, rejTotal > 0
-      ? `${grnMade} created — upar ${accTotal} accepted (quality check passed) stock mein gaya${billReceived ? ", bill received mark ho gaya" : ""}. Neeche ${rejTotal} rejected ka ${rejMade} rejection note ban gaya hai — replacement pending rahega, copy Accounts ko debit note ke liye.`
-      : `${grnMade} created — ${accTotal} accepted (quality check passed) stock mein gaya${billReceived ? ", bill received mark ho gaya" : ""}, kuch reject nahi hua.`, "qc-section");
+      ? `${grnMade} created — ${accTotal} accepted (quality check passed) added to stock${billReceived ? ", bill marked received" : ""}. A rejection note ${rejMade} has been created for the ${rejTotal} rejected — replacement will remain pending; send a copy to Accounts for the debit note.`
+      : `${grnMade} created — ${accTotal} accepted (quality check passed) added to stock${billReceived ? ", bill marked received" : ""}, nothing was rejected.`, "qc-section");
   };
 
   const shownPRs = filter === "pending-pr" ? db.prs.filter((r) => r.status === "Pending Approval") : db.prs;
@@ -357,9 +357,9 @@ export default function Purchase() {
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
       {filter === "pending-pr" && <FilterBanner title="PRs Waiting Approval" count={shownPRs.length} onClear={() => setFilter("")} />}
       {filter === "open-pos" && <FilterBanner title="Open Purchase Orders" count={shownPOs.length} onClear={() => setFilter("")} />}
-      {filter === "qc-pending" && <FilterBanner title="QC Pending — Gate Entry ho gayi, Quality Check baaki hai" count={awaiting.length} onClear={() => setFilter("")} />}
-      <div className="alert alert-info">Workflow: <strong>1 PR → 2 PO → 3 Gate Entry (material arrived) → 4 Quality Check → GRN</strong>. Gate entry ke baad stock nahi badhta — Step 4 mein accepted/rejected bharne par GRN banta hai aur accepted qty stock mein jaati hai.
-      {awaiting.length > 0 && <> Abhi <strong>{awaiting.length} gate entry QC ke liye pending</strong> hai — <button type="button" className="btn btn-sm" onClick={() => openQC(awaiting[0].id)}>Step 4 QC kholo →</button></>}</div>
+      {filter === "qc-pending" && <FilterBanner title="QC Pending — Gate Entry done, Quality Check pending" count={awaiting.length} onClear={() => setFilter("")} />}
+      <div className="alert alert-info">Workflow: <strong>1 PR → 2 PO → 3 Gate Entry (material arrived) → 4 Quality Check → GRN</strong>. Stock does not increase after gate entry — the GRN is created when accepted/rejected quantities are entered in Step 4, and the accepted quantity goes into stock.
+      {awaiting.length > 0 && <> <strong>{awaiting.length} gate entry(ies) pending QC</strong> — <button type="button" className="btn btn-sm" onClick={() => openQC(awaiting[0].id)}>Open Step 4 QC →</button></>}</div>
 
       <div className="grid grid-2">
         <section className="card" id="pr-section">
@@ -381,15 +381,15 @@ export default function Purchase() {
             const daysCover = it.avgDailyUse > 0 ? Math.round((stock / it.avgDailyUse) * 10) / 10 : null;
             return (<>
               {dead && <div className="alert alert-error" role="alert">
-                ⚠ <strong>Ruko!</strong> {it.name} pehle se <strong>{dead.idleDays} din se pada hai</strong> —
-                stock {dead.stock} {it.unit}{role !== "store_keeper" ? ` (${inr(Math.round(dead.value))} ka soya hua paisa)` : ""}.
-                Phir bhi order karna hai to reason mein wajah likho.</div>}
+                <Badge tone="red">Warning</Badge> <strong>Stop!</strong> {it.name} has already been lying idle for <strong>{dead.idleDays} days</strong> —
+                stock {dead.stock} {it.unit}{role !== "store_keeper" ? ` (${inr(Math.round(dead.value))} of idle money)` : ""}.
+                If you still want to order, state the reason in the Reason field.</div>}
               {cover.qty > 0 && <div className="alert alert-error" role="alert">
-                ⚠ <strong>Duplicate purchase check:</strong> isi item ka {cover.qty} {it.unit} open PO
-                {" "}{cover.numbers.join(", ")} par pehle se raaste mein hai.</div>}
+                <Badge tone="red">Warning</Badge> <strong>Duplicate purchase check:</strong> {cover.qty} {it.unit} of this item is already on its way against open PO
+                {" "}{cover.numbers.join(", ")}.</div>}
               {daysCover !== null && daysCover <= 3 && !dead && <div className="alert alert-info" role="status">
-                🛡️ Stockout Shield: {it.name} ka sirf <strong>{daysCover} din ka stock</strong> bacha hai
-                ({stock} {it.unit}) — PR abhi banao, production rukegi nahi.</div>}
+                Stockout Shield: only <strong>{daysCover} days of stock</strong> of {it.name} remain
+                ({stock} {it.unit}) — create the PR now so production does not stop.</div>}
             </>);
           })()}
           <button className="btn" disabled={saving} onClick={createPR}>{saving ? "Please wait…" : "Create PR"}</button>
@@ -404,8 +404,8 @@ export default function Purchase() {
                   <button className="btn btn-sm btn-danger" disabled={role !== "manager"} onClick={() => decidePR(r.id, false)}>Reject</button></span>}
                 </td></tr>))}
             </tbody></table></div>
-          {shownPRs.length === 0 && <p className="muted mt">{filter === "pending-pr" ? "Koi PR approval ke liye pending nahi hai — sab decide ho chuke hain." : "Abhi koi PR nahi hai. Upar se pehla PR banao."}</p>}
-          {role !== "manager" && <p className="muted">Approve/Reject sirf Manager kar sakta hai — aapko status dikh raha hai.</p>}
+          {shownPRs.length === 0 && <p className="muted mt">{filter === "pending-pr" ? "No PR is pending approval — all have been decided." : "No PR yet. Create the first PR above."}</p>}
+          {role !== "manager" && <p className="muted">Only the Manager can Approve/Reject — you can see the status.</p>}
         </section>
 
         <section className="card" id="po-section">
@@ -418,11 +418,11 @@ export default function Purchase() {
             <Field label="Supplier"><select value={po.supplierId} onChange={(e) => setPo({ ...po, supplierId: e.target.value })}>
               <option value="">Select supplier…</option>
               {db.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
-            <FirmSelect value={po.firmId} onChange={(firmId) => setPo({ ...po, firmId })} label="Company / Firm (PO is company se jayega)" />
+            <FirmSelect value={po.firmId} onChange={(firmId) => setPo({ ...po, firmId })} label="Company / Firm (PO will be issued from this company)" />
             <Field label="Expected Delivery"><input type="date" value={po.expectedDate} onChange={(e) => setPo({ ...po, expectedDate: e.target.value })} /></Field>
             {role === "manager" && !po.prId && <Field label="Direct PO Reason * (Manager only, no PR)"><input value={po.directReason} onChange={(e) => setPo({ ...po, directReason: e.target.value })} placeholder="e.g. Emergency breakdown purchase" /></Field>}
           </div>
-          <p className="muted">Manager-approved PR: <strong>{approvedPRs.length}</strong> — upar dropdown se select karke PO banao. Purchase aur Store Keeper dono approved PR se PO bana sakte hain (ek hi banda store mein sab kaam karta hai). Bina PR direct PO sirf Manager, reason ke saath.</p>
+          <p className="muted">Manager-approved PRs: <strong>{approvedPRs.length}</strong> — select one from the dropdown above to create a PO. Both Purchase and Store Keeper can create a PO from an approved PR (one person handles all store work). A direct PO without a PR is Manager-only, with a reason.</p>
           {po.prId && (() => {
             const r = db.prs.find((x) => x.id === po.prId);
             if (!r) return null;
@@ -431,13 +431,13 @@ export default function Purchase() {
             const entered = poLines.filter((l) => l.itemId === r.itemId)
               .reduce((s, l) => s + (+l.qty || 0), 0);
             return entered > balance
-              ? <div className="alert alert-error" role="alert">⛔ PO qty {entered} approved balance {balance} se zyada hai
-                  ({r.number}: approved {r.qty}, pehle se PO par {already}). Approved se zyada PO nahi banega —
-                  qty {balance} ya kam karo, ya naya PR approve karwao.</div>
-              : <p className="muted">✅ {r.number}: approved {r.qty} {item(r.itemId)?.unit}
-                  {already > 0 ? `, pehle se PO par ${already}` : ""} — ab zyada se zyada <strong>{balance} {item(r.itemId)?.unit}</strong> ka PO ban sakta hai.</p>;
+              ? <div className="alert alert-error" role="alert"><Badge tone="red">Blocked</Badge> PO quantity {entered} exceeds the approved balance {balance}
+                  ({r.number}: approved {r.qty}, already on PO {already}). A PO above the approved quantity cannot be created —
+                  reduce the quantity to {balance} or less, or get a new PR approved.</div>
+              : <p className="muted"><Badge tone="green">OK</Badge> {r.number}: approved {r.qty} {item(r.itemId)?.unit}
+                  {already > 0 ? `, already on PO ${already}` : ""} — a PO of at most <strong>{balance} {item(r.itemId)?.unit}</strong> can now be created.</p>;
           })()}
-          {role === "store_keeper" && <p className="muted">Rate aapko nahi dikhega — PO mein item master wala sahi rate server khud laga dega.</p>}
+          {role === "store_keeper" && <p className="muted">The rate is not shown to you — the server will apply the correct item-master rate on the PO automatically.</p>}
           {poLines.map((l, idx) => (
             <div className="form-grid" key={idx}>
               <Field label={`Item ${idx + 1}`}><select value={l.itemId} onChange={(e) => { const c = [...poLines]; c[idx].itemId = e.target.value; c[idx].rate = String(item(e.target.value)?.rate ?? ""); setPoLines(c); }}>
@@ -455,11 +455,11 @@ export default function Purchase() {
             const annual = Math.round((+l.rate - last.rate) * (it?.avgDailyUse || 0) * 300);
             return (
               <div className="alert alert-error" role="alert" key={"hike" + idx}>
-                📈 <strong>Rate Badha!</strong> {it?.name} ka pichla rate {inr(last.rate)}/{it?.unit} tha
-                ({last.poNumber}, {fmtDate(last.date)}), ab {inr(+l.rate)}/{it?.unit} — <strong>+{hikePct}%</strong>.
-                {orderExtra > 0 && <> Is order par {inr(Math.round(orderExtra))} extra.</>}
-                {annual > 0 && <> Saal bhar aise chala to ~{inr(annual)} extra (estimate).</>}
-                {" "}Supplier se baat karke hi PO release karo.
+                <Badge tone="red">Rate Increase</Badge> <strong>Rate has increased!</strong> The previous rate for {it?.name} was {inr(last.rate)}/{it?.unit}
+                ({last.poNumber}, {fmtDate(last.date)}), now {inr(+l.rate)}/{it?.unit} — <strong>+{hikePct}%</strong>.
+                {orderExtra > 0 && <> {inr(Math.round(orderExtra))} extra on this order.</>}
+                {annual > 0 && <> At this rate for a full year, ~{inr(annual)} extra (estimate).</>}
+                {" "}Discuss with the supplier before releasing the PO.
               </div>);
           })}
           <div className="flex">
@@ -477,13 +477,13 @@ export default function Purchase() {
                     return `${item(l.itemId)?.name}: ordered ${l.qty} · gate arrived ${gateArrived} · accepted/GRN ${l.receivedQty} · rejected ${rejected} · replacement pending ${replPending} · balance ${Math.max(0, l.qty - l.receivedQty)}${role !== "store_keeper" ? ` @ ${inr(l.rate)}` : ""}`;
                   }).join(" | ")}</div></td>
                 <td>{fmtDate(p.expectedDate)}</td><td><Badge tone={statusTone(p.status)}>{p.status}</Badge>
-                  {isOpenPO(p) && <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setGate({ ...gate, kind: "Normal", poId: p.id }); setGateQty({}); scrollToId("gate-section"); setMsg(`${p.number} select ho gaya — neeche Gate Entry mein received qty bharo.`); }}>Gate Entry</button></div>}
+                  {isOpenPO(p) && <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setGate({ ...gate, kind: "Normal", poId: p.id }); setGateQty({}); scrollToId("gate-section"); setMsg(`${p.number} selected — enter the received quantity in Gate Entry below.`); }}>Gate Entry</button></div>}
                   {p.closureReason && <div className="muted" style={{ marginTop: 4 }}>{p.status}: {p.closureReason}{p.closedBy ? ` — @${p.closedBy}` : ""}{p.closedDate ? `, ${fmtDate(p.closedDate)}` : ""}</div>}
                   {(p.amendments ?? []).map((a, i) => (
-                    <div className="muted" key={i} style={{ marginTop: 4 }}>✏️ Amended {fmtDate(a.date)} @{a.by}: {a.changes.join("; ")} — {a.reason}</div>))}
+                    <div className="muted" key={i} style={{ marginTop: 4 }}>Amended {fmtDate(a.date)} @{a.by}: {a.changes.join("; ")} — {a.reason}</div>))}
                   {role === "manager" && isOpenPO(p) && <div style={{ marginTop: 6 }}>
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => openManage(p.id)}>
-                      ✏️ Amend / Cancel PO</button></div>}
+                      Amend / Cancel PO</button></div>}
                   {role !== "store_keeper" && <div style={{ marginTop: 6 }}><PoSend poId={p.id} poNumber={p.number}
                     supplierEmail={db.suppliers.find((s) => s.id === p.supplierId)?.email ?? ""}
                     supplierWhatsapp={db.suppliers.find((s) => s.id === p.supplierId)?.whatsapp || db.suppliers.find((s) => s.id === p.supplierId)?.phone || ""} /></div>}</td></tr>))}
@@ -494,45 +494,45 @@ export default function Purchase() {
           {role === "manager" && managePO && isOpenPO(managePO) && (
             <div className="card mt" id="po-manage" style={{ border: "2px solid #b45309" }}>
               <h3>{managePO.number} — Amend / Cancel / Short-Close (Manager)</h3>
-              <p className="muted">Supplier ne qty/rate/date badla? <strong>Amend</strong> karo.
-                Maal bilkul nahi aayega? <strong>Cancel</strong> (kuch receive na hua ho).
-                Kuch aaya, baaki nahi aayega? <strong>Short-Close</strong>.
-                Har action ka reason compulsory hai aur audit log mein jata hai.
-                Cancel/short-close par PR balance ke liye wapas Approved ho jata hai —
-                stock par koi ulta asar nahi padta.</p>
+              <p className="muted">Has the supplier changed the quantity/rate/date? <strong>Amend</strong> it.
+                Will no material arrive at all? <strong>Cancel</strong> (only if nothing has been received).
+                Has some arrived and the rest will not? <strong>Short-Close</strong>.
+                A reason is compulsory for every action and goes into the audit log.
+                On cancel/short-close, the PR returns to Approved for the balance quantity —
+                stock is not adversely affected.</p>
               {managePO.lines.map((l, i) => (
                 <div className="form-grid" key={l.itemId}>
                   <Field label={`${item(l.itemId)?.name} — received ${l.receivedQty}/${l.qty}`}>
                     <input type="number" inputMode="decimal" min="0" aria-label="Amend qty"
-                      value={amendLines[i]?.qty ?? ""} placeholder="Nayi qty"
+                      value={amendLines[i]?.qty ?? ""} placeholder="New quantity"
                       onChange={(e) => { const c = [...amendLines]; c[i] = { ...c[i], qty: e.target.value }; setAmendLines(c); }} /></Field>
-                  <Field label="Naya Rate (₹)"><input type="number" inputMode="decimal" min="0"
+                  <Field label="New Rate (₹)"><input type="number" inputMode="decimal" min="0"
                     value={amendLines[i]?.rate ?? ""}
                     onChange={(e) => { const c = [...amendLines]; c[i] = { ...c[i], rate: e.target.value }; setAmendLines(c); }} /></Field>
                 </div>))}
               <div className="form-grid">
-                <Field label="Expected Delivery (nayi)"><input type="date" value={amendDate}
+                <Field label="Expected Delivery (new)"><input type="date" value={amendDate}
                   onChange={(e) => setAmendDate(e.target.value)} /></Field>
                 <Field label="Reason * (compulsory)"><input value={manageReason}
                   onChange={(e) => setManageReason(e.target.value)}
-                  placeholder="e.g. Supplier ne rate badhaya / maal nahi bhejega" /></Field>
+                  placeholder="e.g. Supplier increased the rate / will not send the material" /></Field>
               </div>
               <div className="flex" style={{ flexWrap: "wrap", gap: 8 }}>
                 <button type="button" className="btn" disabled={saving} onClick={amendPO}>
-                  {saving ? "Please wait…" : "✏️ Amend Save Karo"}</button>
+                  {saving ? "Please wait…" : "Save Amendment"}</button>
                 {managePO.lines.every((l) => l.receivedQty === 0)
                   ? <button type="button" className="btn btn-danger" disabled={saving} onClick={() => closePO("Cancelled")}>
-                      🚫 PO Cancel Karo</button>
+                      Cancel PO</button>
                   : <button type="button" className="btn btn-danger" disabled={saving} onClick={() => closePO("Short Closed")}>
-                      ⏹ Short-Close Karo (baaki qty band)</button>}
-                <button type="button" className="btn btn-ghost" onClick={() => setManagePoId("")}>Band Karo</button>
+                      Short-Close (close balance quantity)</button>}
+                <button type="button" className="btn btn-ghost" onClick={() => setManagePoId("")}>Close</button>
               </div>
             </div>)}
 
         <section className="card" id="gate-section">
           <h2>3. Gate Entry (material arrived)</h2>
           <SectionNote id="gate-section" />
-          <p className="muted">PO select karo, supplier invoice number aur jitni qty aayi hai woh bharo. Save hote hi <strong>Step 4 Quality Check</strong> khul jayega — wahan accepted/rejected bhar kar GRN banega.</p>
+          <p className="muted">Select the PO, enter the supplier invoice number and the quantity received. On saving, <strong>Step 4 Quality Check</strong> will open — enter accepted/rejected there to create the GRN.</p>
           <div className="form-grid">
             <Field label="Gate Entry Type"><select value={gate.kind} onChange={(e) => setGate({ ...gate, kind: e.target.value, poId: "", replacementFor: "" })}>
               <option>Normal</option><option>Replacement</option></select></Field>
@@ -542,16 +542,16 @@ export default function Purchase() {
               {replacementSources.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>}
             <div className={gateTouched && !gate.poId ? "field-invalid" : ""}>
             <Field label="Against PO *"><select aria-invalid={gateTouched && !gate.poId} value={gate.poId} onChange={(e) => { setGate({ ...gate, poId: e.target.value }); setGateQty({}); }}>
-              <option value="">Select {gate.kind === "Replacement" ? "PO (closed bhi chalega)" : "open PO"}…</option>
+              <option value="">Select {gate.kind === "Replacement" ? "PO (closed PO also allowed)" : "open PO"}…</option>
               {gatePOOptions.map((p) => <option key={p.id} value={p.id}>{p.number} — {supplier(p.supplierId)} ({p.status}){p.firmSnapshot?.name ? ` · ${p.firmSnapshot.name}` : ""}</option>)}</select></Field>
-            {gateTouched && !gate.poId && <div className="field-error">← Pehle PO select karo, tabhi qty bhar sakoge.</div>}
+            {gateTouched && !gate.poId && <div className="field-error">← Select a PO first; only then can you enter quantities.</div>}
             </div>
             <Field label="Supplier Invoice / Challan No."><input value={gate.invoice} onChange={(e) => setGate({ ...gate, invoice: e.target.value })} placeholder="e.g. INV-1234" /></Field>
             <Field label="Invoice Date"><input type="date" value={gate.invoiceDate} onChange={(e) => setGate({ ...gate, invoiceDate: e.target.value })} /></Field>
             <Field label="Transporter (optional)"><input value={gate.transporter} onChange={(e) => setGate({ ...gate, transporter: e.target.value })} /></Field>
             <Field label="Vehicle No. (optional)"><input value={gate.vehicle} onChange={(e) => setGate({ ...gate, vehicle: e.target.value })} /></Field>
           </div>
-          {!gatePO && <p className="muted">Upar PO select karte hi uske item aur pending qty yahan dikhenge.</p>}
+          {!gatePO && <p className="muted">Select a PO above and its items and pending quantities will appear here.</p>}
           {gatePO?.lines.map((l) => (
             <div className="form-grid" key={l.itemId}>
               <Field label={`${item(l.itemId)?.name} — ${gate.kind === "Replacement"
@@ -560,7 +560,7 @@ export default function Purchase() {
                 <input type="number" inputMode="decimal" min="0" placeholder="Qty received at gate" value={gateQty[l.itemId] ?? ""}
                   onChange={(e) => setGateQty({ ...gateQty, [l.itemId]: e.target.value })} /></Field>
             </div>))}
-          <button className="btn" disabled={saving} onClick={createGate}>{saving ? "Please wait… gate entry save ho rahi hai" : "Record Gate Entry → Step 4 QC"}</button>
+          <button className="btn" disabled={saving} onClick={createGate}>{saving ? "Please wait… saving gate entry" : "Record Gate Entry → Step 4 QC"}</button>
           <div className="flex mt" role="group" aria-label="Gate entry filter">
             <button type="button" className={`tab ${gateFilter === "all" ? "tab-active" : ""}`} onClick={() => setGateFilter("all")}>All Gate Entries ({db.gateEntries.length})</button>
             <button type="button" className={`tab ${gateFilter === "qc" ? "tab-active" : ""}`} onClick={() => setGateFilter("qc")}>QC Pending ({awaiting.length})</button>
@@ -574,22 +574,22 @@ export default function Purchase() {
                 <td>{g.lines.map((l) => `${item(l.itemId)?.name} × ${l.qty}`).join(", ")}</td>
                 <td><Badge tone={statusTone(g.status)}>{g.status === "Awaiting QC" ? "Material Arrived — QC Pending" : "GRN Done"}</Badge>
                   {g.status === "Awaiting QC"
-                    ? <div style={{ marginTop: 6 }}><button type="button" className="btn btn-sm" onClick={() => openQC(g.id)}>Step 4: QC Karo → GRN Banao</button></div>
-                    : <div className="muted" style={{ marginTop: 6 }}>GRN {db.grns.find((x) => x.gateEntryId === g.id)?.number ?? ""} ban gaya</div>}
+                    ? <div style={{ marginTop: 6 }}><button type="button" className="btn btn-sm" onClick={() => openQC(g.id)}>Step 4: Do QC → Create GRN</button></div>
+                    : <div className="muted" style={{ marginTop: 6 }}>GRN {db.grns.find((x) => x.gateEntryId === g.id)?.number ?? ""} created</div>}
                   <div style={{ marginTop: 6 }}><PhotoAttach docType="gate" docId={g.id} label="Gate photo" /></div></td></tr>))}
             </tbody></table></div>
-          <p className="muted">Tip: maal aate hi gate par photo laga dein — baad mein quantity/condition ka saboot rahega. Photo optional hai, kaam nahi rukega.</p>
+          <p className="muted">Tip: attach a photo at the gate as soon as material arrives — it serves as proof of quantity/condition later. The photo is optional and will not block work.</p>
         </section>
 
         <section className={`card ${awaiting.length > 0 ? "step-next" : ""}`} id="qc-section">
           <h2>4. Quality Check (QC) → Create GRN {awaiting.length > 0 && <Badge tone="amber">{awaiting.length} QC Pending</Badge>}</h2>
           <SectionNote id="qc-section" />
-          <p className="muted">Gate par aaya maal yahan check hota hai: <strong>total arrived = accepted + rejected</strong>. Accepted upar GRN mein jayega (quality check passed, stock badhega), rejected neeche rejection note mein jayega.</p>
-          {awaiting.length === 0 ? <p className="muted">Abhi koi gate entry QC ke liye pending nahi hai. Pehle Step 3 mein Gate Entry record karo — save hote hi ye step khul jayega.</p> : (<>
+          <p className="muted">Material received at the gate is checked here: <strong>total arrived = accepted + rejected</strong>. Accepted quantity goes into the GRN above (quality check passed, stock increases); rejected quantity goes into the rejection note below.</p>
+          {awaiting.length === 0 ? <p className="muted">No gate entry is pending QC right now. Record a Gate Entry in Step 3 first — this step will open as soon as it is saved.</p> : (<>
             <div className="form-grid">
               <Field label="Gate Entry (QC Pending)"><select value={qcGate?.id ?? ""} onChange={(e) => openQC(e.target.value)}>
                 {awaiting.map((g) => <option key={g.id} value={g.id}>{g.number} — {db.pos.find((p) => p.id === g.poId)?.number} · Invoice {g.supplierInvoice} · Total {g.lines.reduce((a, l) => a + l.qty, 0)} qty{g.kind === "Replacement" ? " · Replacement" : ""}</option>)}</select></Field>
-              <Field label="QC Inspector (optional)"><input value={qcInspector} onChange={(e) => setQcInspector(e.target.value)} placeholder="Check karne wale ka naam" /></Field>
+              <Field label="QC Inspector (optional)"><input value={qcInspector} onChange={(e) => setQcInspector(e.target.value)} placeholder="Name of the person who checked" /></Field>
             </div>
             {qcGate && <div className="qc-summary">
               <strong>{qcGate.number}</strong> · PO {db.pos.find((x) => x.id === qcGate.poId)?.number} · Supplier {supplier(db.pos.find((x) => x.id === qcGate.poId)?.supplierId ?? "")}
@@ -622,7 +622,7 @@ export default function Purchase() {
               </div>
               <p className="muted" style={{ marginTop: -6 }}>
                 Gate {l.qty} = <strong>{+acc || 0} accepted</strong> + <strong>{+rej || 0} rejected</strong>
-                {(+rej || 0) > 0 ? ` — rejected ${+rej} ka rejection note banega aur replacement pending rahega.` : ""}
+                {(+rej || 0) > 0 ? ` — a rejection note will be created for the rejected ${+rej} and replacement will remain pending.` : ""}
               </p>
               </div>); })}
             {(() => {
@@ -635,37 +635,37 @@ export default function Purchase() {
               return (<>
               <div className="form-grid">
                 <div className={qcTouched && rejTotalNow > 0 && !fault.trim() ? "field-invalid" : ""}>
-                <Field label={`Rejection Reason / Fault${rejTotalNow > 0 ? " * (compulsory)" : " (rejection ho to compulsory)"}`}>
+                <Field label={`Rejection Reason / Fault${rejTotalNow > 0 ? " * (compulsory)" : " (compulsory if rejected)"}`}>
                   <input aria-invalid={qcTouched && rejTotalNow > 0 && !fault.trim()} value={fault} onChange={(e) => setFault(e.target.value)} placeholder="e.g. wrong size, damaged, faulty piece" /></Field>
-                {qcTouched && rejTotalNow > 0 && !fault.trim() && <div className="field-error">← Rejected qty hai, reason likho tabhi GRN banega.</div>}
+                {qcTouched && rejTotalNow > 0 && !fault.trim() && <div className="field-error">← There is rejected quantity; enter a reason to create the GRN.</div>}
                 </div>
                 <Field label="QC Remarks (optional)"><input value={qcRemarks} onChange={(e) => setQcRemarks(e.target.value)} /></Field>
               </div>
               <div className="qc-summary">
                 <strong>GRN calculation:</strong> Accepted (quality check passed) <strong>{accTotalNow} qty</strong>
                 {role !== "store_keeper" && <> · Amount <strong>{inr(accAmount)}</strong></>}
-                {" "}· Rejected <strong>{rejTotalNow} qty</strong>{rejTotalNow > 0 ? " — neeche rejection note banega, replacement pending rahega" : ""}
+                {" "}· Rejected <strong>{rejTotalNow} qty</strong>{rejTotalNow > 0 ? " — a rejection note will be created below, replacement will remain pending" : ""}
                 <div className="flex" style={{ marginTop: 10 }}>
                   <label className="flex" style={{ cursor: "pointer" }}>
                     <input type="checkbox" checked={billReceived} onChange={(e) => setBillReceived(e.target.checked)} />
-                    <span><strong>Supplier Bill Received</strong> — bill mil gaya hai</span>
+                    <span><strong>Supplier Bill Received</strong> — bill has been received</span>
                   </label>
                 </div>
                 {billReceived && <div className="form-grid" style={{ marginTop: 10 }}>
                   <div className={qcTouched && !billNumber.trim() ? "field-invalid" : ""}>
                   <Field label="Bill Number *"><input aria-invalid={qcTouched && !billNumber.trim()} value={billNumber} onChange={(e) => setBillNumber(e.target.value)} placeholder="Supplier bill / invoice number" /></Field>
-                  {qcTouched && !billNumber.trim() && <div className="field-error">← Bill number bharo.</div>}
+                  {qcTouched && !billNumber.trim() && <div className="field-error">← Enter the bill number.</div>}
                   </div>
                   <Field label="Bill Received Date"><input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>
                 </div>}
-                {!billReceived && <p className="muted" style={{ marginBottom: 0 }}>Bill nahi mila to tick mat karo — GRN &quot;Bill not received&quot; report mein rahega, baad mein mark kar sakte ho.</p>}
+                {!billReceived && <p className="muted" style={{ marginBottom: 0 }}>If the bill has not been received, do not tick this — the GRN will stay in the &quot;Bill not received&quot; report and can be marked later.</p>}
               </div>
               </>);
             })()}
-            <button className="btn" disabled={saving} onClick={doQC}>{saving ? "Please wait… GRN ban raha hai" : "Complete QC & Create GRN"}</button>
+            <button className="btn" disabled={saving} onClick={doQC}>{saving ? "Please wait… creating GRN" : "Complete QC & Create GRN"}</button>
           </>)}
-          <h3 className="mt">GRN List — Accepted upar, Rejection neeche</h3>
-          {db.grns.length === 0 && <p className="muted">Abhi koi GRN nahi bana. Gate Entry → QC ke baad GRN yahan dikhega.</p>}
+          <h3 className="mt">GRN List — Accepted above, Rejection below</h3>
+          {db.grns.length === 0 && <p className="muted">No GRN has been created yet. The GRN will appear here after Gate Entry → QC.</p>}
           {db.grns.map((g) => {
             const gate = db.gateEntries.find((x) => x.id === g.gateEntryId);
             const po = db.pos.find((x) => x.id === g.poId);
@@ -697,19 +697,19 @@ export default function Purchase() {
               {rej ? (
                 <div className="grn-rejection">
                   <strong>Rejection Note <Link href={`/print/rejection/${rej.id}`}>{rej.number}</Link></strong>
-                  <span className="muted"> — neeche rejected qty, stock mein nahi gaya</span>
+                  <span className="muted"> — rejected quantity below, not added to stock</span>
                   <div>{rej.lines.map((l) => `${item(l.itemId)?.name} × ${l.qty} — ${l.fault}`).join(" · ")}</div>
                   <div className="muted">{rej.lines.map((l) => {
                     const pending = replacementPending(rej.id, l.itemId, l.qty);
-                    return pending > 0 ? `Replacement pending: ${pending} ${item(l.itemId)?.unit ?? ""}` : "Replacement aa gaya";
+                    return pending > 0 ? `Replacement pending: ${pending} ${item(l.itemId)?.unit ?? ""}` : "Replacement received";
                   }).join(" · ")}</div>
                 </div>
-              ) : <p className="muted">Rejection: kuch reject nahi hua.</p>}
+              ) : <p className="muted">Rejection: nothing was rejected.</p>}
               <div className="flex" style={{ marginTop: 8 }}>
                 <PhotoAttach docType="grn" docId={g.id} label="QC/GRN photo" />
                 {!g.billReceived && <button className="btn btn-sm" disabled={saving} onClick={() => {
                   const bill = window.prompt("Supplier bill number:", gate?.supplierInvoice && gate.supplierInvoice !== "-" ? gate.supplierInvoice : "");
-                  if (!bill) { done("Bill number bharna hoga — bina number ke Bill Received mark nahi hoga.", "", "qc-section"); return; }
+                  if (!bill) { done("A bill number is required — Bill Received cannot be marked without a number.", "", "qc-section"); return; }
                   done(act((d) => {
                     const grn = d.grns.find((x) => x.id === g.id); if (!grn) return "GRN not found.";
                     grn.billReceived = true; grn.billNumber = bill; grn.billReceivedDate = todayISO();
@@ -730,7 +730,7 @@ export default function Purchase() {
                       const pending = replacementPending(r.id, l.itemId, l.qty);
                       return pending > 0
                         ? `Replacement pending: ${pending} ${item(l.itemId)?.unit ?? ""}`
-                        : "Replacement aa gaya";
+                        : "Replacement received";
                     }).join(" · ")}</div></td>
                   <td>{r.lines.map((l) => l.fault).join("; ")}
                   <div style={{ marginTop: 6 }}><PhotoAttach docType="rejection" docId={r.id} label="Fault photo" /></div></td>
