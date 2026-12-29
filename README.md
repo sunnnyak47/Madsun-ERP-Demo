@@ -105,6 +105,55 @@ live project/database se kabhi mat jodo.** Steps:
 Email alerts demo mein band rakho (SMTP env mat set karo) — in-app alerts
 kaafi hain, kisi ko galti se mail nahi jayega.
 
+## Full Accounting (29 Dec 2026)
+
+Sidebar **🧾 Accounts** — professional double-entry hisaab:
+
+- **Chart of Accounts:** Assets/Liabilities/Capital/Income/Expense groups,
+  40 factory account seed (Cash, Bank, Debtors/Creditors, Raw/WIP/Finished
+  stock, GST Input/Output CGST/SGST/IGST, Sales, Purchase, Job-work, Wages,
+  Power, Rent, Transport, Discount, Round-off, Opening Balance Equity),
+  supplier/customer/job-worker party account khud bante hain, opening balance.
+- **Voucher:** Journal, Payment, Receipt, Contra, Sales/Purchase Invoice,
+  Debit/Credit Note — auto number, GST rate per bill (CGST/SGST ya IGST
+  auto split), TDS %, round-off auto. Debit ≠ Credit ho to server save rokta hai.
+  Posted voucher edit nahi hota — reversal voucher se sudhaar.
+- **Reports:** Ledger (running balance), Trial Balance, Profit & Loss,
+  Balance Sheet (tally check), Cash Flow, Day Book, GST summary
+  (output − input = net payable), Outstanding ageing 0-30/31-60/61-90/90+
+  (FIFO allocation), ratio cards (gross/net margin, current ratio,
+  debtor/creditor days). Excel export + print.
+- **Autonomous drafts (Manager approve kare tab post):** GRN → Purchase
+  draft, Dispatch invoiced → Sales + COGS draft, Challan return → job-work
+  accrual, Recurring (rent/salary) monthly draft, Fixed asset depreciation
+  (WDV/SLM) saal ka draft. Supplier payment-due Owner Control tower mein.
+- **Bank Rec:** statement CSV import, amount+date match suggestion.
+- **Month-end checklist:** unposted draft, negative cash/bank, GST mismatch,
+  tally, overdue payment, unmatched bank lines — khud flags.
+- **Roles:** Manager full; Purchase sirf purchase/payment/debit-note dekhta
+  hai; Store Keeper ko accounting bilkul nahi (server masking).
+- Demo seed mein teeno niche ka jeevant dummy hisaab hai; Reset demo par fresh.
+- **Abhi nahi hai (alag custom):** e-invoice IRN, GSTR filing upload, payroll.
+
+## Sales Order + E-way Bill Export (29 Dec 2026)
+
+- **📋 Sales Orders (Manager-only):** customer order multi-line (item, qty,
+  rate, GST %), delivery date, advance received. Status: Pending /
+  Partially Dispatched / Completed / Cancelled / Rejected (reason
+  compulsory). Dispatch order se link — kitna gaya, kitna bacha, order qty
+  se zyada dispatch server rokta hai. Delivery overdue Owner Control mein
+  laal row. Order se Sales Invoice draft (Accounts link) advance adjust
+  ke saath. Customer-wise pending order report + dashboard order-book card.
+- **E-way bill export (tarika 1):** dispatch se NIC portal bulk-upload
+  **JSON** + **Excel** taiyaar — supply/doc, from/to GSTIN-name-address-
+  pincode, item HSN/qty/unit/taxable/GST split, total, transporter,
+  vehicle, distance. **Generation portal (ewaybillgst.gov.in) par hota
+  hai** — software bill number + validity save karta hai, validity khatam
+  hone se pehle Owner Control alert. 50,000 se upar ke dispatch par
+  "e-way bill zaroori hai" warning. HSN + GST rate item master mein.
+  Ek-click full-auto e-way bill (GSP API) alag custom hai.
+- Demo seed: pending / partial / overdue / rejected order teeno niche mein.
+
 ## Must-fix 6 (29 Dec 2026)
 
 1. Factory Board: Manager nayi machine/operator add kar sakta hai
@@ -117,11 +166,98 @@ kaafi hain, kisi ko galti se mail nahi jayega.
 5. PO qty approved PR se zyada nahi banti (form par live warning + server check).
 6. Import page se Master Data Template (.xlsx, 5 sheet) download hota hai.
 
+## Forging Pack (29 Dec 2026, client confirmed points)
+
+Sidebar: **Forging — Batch & Grade** (`/forging`). Sab accounting se
+interconnected — har entry par journal/invoice draft banta hai, Manager
+Accounts mein approve karta hai.
+
+1. **Production ek entry:** raw kg issue (jaise 700 kg), A/B/C/D/E grade
+   piece, scrap + iron dust byproduct apne aap stock mein. Weight balance
+   check (issue = piece + scrap + dust + burning loss), farak zyada ho to
+   warning + confirm. Journal draft: finished/scrap/dust stock, burning
+   loss, packing expense.
+2. **Grade category configurable:** A first quality, B rejected, C/D/E
+   client apne end se banaye, har grade alag stock + alag rate. B bika to
+   B se, A bika to A se — stock, dispatch, sale, accounting sab grade-wise.
+3. **BOM auto:** BOM line type — Consumption (raw kam), Byproduct
+   (scrap/dust plus), Packing (bori kam). Production page par set hota hai.
+4. **Packing/bori rule:** client rule daale (jaise 100 piece = 1 bori),
+   production/dispatch par bori apne aap kam, kharcha accounting expense,
+   counting dispatch note + print par.
+5. **Rejection quality-wise:** A→B/C transfer, resale (invoice draft,
+   alag Rejection Sales account), sales return (stock plus + credit note
+   draft), scrap transfer alag rate par. Repair module nahi hai.
+6. **Bill correction:** A ki jagah B ka bill kat gaya to Manager reason ke
+   saath record adjust kare — grade stock + accounting theek, audit mein
+   purana + naya dono. Manager-only, server bhi check karta hai.
+7. **Cheque + voucher print:** Accounts → Vouchers → Voucher Print /
+   Cheque Print (cheque number/date/bank/payee wahi se bharein). Har line
+   par account code, dispatch print par item code + grade + bori + weight.
+8. **GSTR-2B:** portal se download ki Excel/CSV/JSON import, purchase
+   bills se GSTIN + invoice number + amount auto match, mismatch list
+   (sirf 2B / sirf book / amount farak). Portal se auto-download GST
+   API/GSP se hoga — custom, UI mein saaf likha hai.
+
+Demo seed teeno niche mein: 700 kg batch (A 180 / B 35 / C 15), scrap/dust
+item, packing rule, GSTR-2B demo lines. Reset demo par fresh.
+
+## Forging 21 Modules (29 Dec 2026, poori list)
+
+Forging screen ke neeche 7 sub-tab: Asal Cost + Burning, Heat + Die,
+Cutting + Dual Unit, Fuel + Power, Wages + Scrap, Quality + PPAP,
+Operations. Har module calculation + accounting/stock interconnection ke
+saath; Store Keeper ko rate/cost nahi dikhta (server masking).
+
+1. **Heat/lot traceability:** GRN heat number + mill certificate, cutting,
+   production batch, dispatch tak; yield/rejection %, lot recall report.
+2. **Die life:** production se shots auto, 80%/100% re-sinking alert,
+   die cost per piece, re-sinking kharcha accounting draft.
+3. **Kg+piece dual unit:** har item dono unit, weight per piece,
+   theoretical vs asal wazan farak, rate dono mein.
+4. **Burning loss %:** batch/machine/operator/shift-wise, target se upar
+   laal, nuksan ₹ mein, Owner Control alert.
+5. **Billet cutting:** bar length, cut length, kerf, kitne piece, tukda
+   (remnant) scrap stock, cutting loss %.
+6. **Furnace fuel per kg:** litre + rate entry, fuel/kg, cost/kg,
+   accounting draft, batch costing mein.
+7. **Piece-rate mahine ka:** operator-wise, sirf QC pass par paisa,
+   advance adjust, wages journal draft (mahine mein ek baar).
+8. **Scrap sale:** scrap stock se sale, GST invoice draft, bana vs bika
+   farak par chori flag.
+9. **Asal piece cost:** loha + fuel + power + die + mazdoori + packing
+   − scrap value = lagat/piece, sale rate se margin laal/hara.
+10. **Downtime:** machine-wise target vs actual, downtime ghante + reason.
+11. **Power per batch:** meter reading, unit/kg, cost/piece, draft.
+12. **Heat treatment + ITC-04:** bahar bheja/wapas/pending, overdue,
+    charges accrual, job-work challan bhi ITC-04 mein.
+13. **Hardness certificate:** HRC/BHN test, pass/fail, certificate print,
+    fail lot dispatch block + Owner Control alert.
+14. **Customer grade rate:** customer-wise A/B/C rate, purana rate record,
+    Manager-only (Store Keeper/Purchase ko nahi dikhta).
+15. **Maintenance schedule:** machine/die due alert, complete par kharcha
+    draft + agli date schedule.
+16. **Weighbridge slip:** gross − tare = net, bill wazan se farak flag.
+17. **Freight:** transporter-wise, TDS kat kar payable, per kg hisaab,
+    accounting draft.
+18. **Tool room:** tool issue/return, use count, calibration due flag.
+19. **Energy audit:** fuel+power ₹/kg mahina trend, sabse mehenga batch.
+20. **Export packing:** carton/pallet hisaab, net/tare/gross, packing list.
+21. **PPAP documents:** 9 document checklist, status, expiry, complete %.
+
+Demo seed: heat H-2481/H-2482, DIE-01 (82% life use — alert dikhega),
+cutting, fuel/power, scrap sale, heat treatment, hardness pass+fail,
+maintenance due, weighbridge, freight, tool, export packing, PPAP.
+
 ## Test
 
 ```bash
 npm run test:seed    # teeno niche presets ka seed data check
 npm run test:mustfix # must-fix 6 ke server-side test case (34)
+npm run test:accounts # accounting engine test case (51)
+npm run test:sales    # sales order + e-way export test case (37)
+npm run test:forging  # forging pack test case (65)
+npm run test:forging-modules # 21 modules test case (81)
 npx tsc --noEmit     # type check
 npm run build        # production build
 ```

@@ -1,5 +1,8 @@
 import type { DB, Item, LedgerEntry } from "./types";
 import { NICHE_PRESETS, defaultNiche, type NicheId } from "./niche-presets.ts";
+import { seedAccounting, runAccountingAuto } from "./accounting.ts";
+import { seedForging } from "./forging.ts";
+import { seedForgingModules } from "./forging-modules.ts";
 
 /**
  * Madsun Factory ERP — dummy demo data.
@@ -31,6 +34,9 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
     safetyStock: Math.round(reorder * 0.3),
     avgDailyUse: reorder > 0 ? Math.round((reorder / 14) * 100) / 100 : 0,
     issueType: category === "Consumable" ? "Bulk" : "Job-wise",
+    hsn: category === "Raw Material" ? "7214" : category === "Consumable" ? "3403"
+      : category === "Finished Good" ? "8708" : "7326",
+    gstRate: 18,
   }));
   const byCat = (c: string) => items.filter((i) => i.category === c);
   const raw = byCat("Raw Material"), bought = byCat("Bought-Out"),
@@ -62,7 +68,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   const customers = p.customers.map(([name, area], i) => ({
     id: "c" + (i + 1), name,
     gst: `03CUSTM${String(2000 + i)}B1Z5`,
-    address: area, phone: `98720 0000${i + 1}`,
+    address: area, phone: `98720 0000${i + 1}`, pincode: "141003",
     email: `customer${i + 1}@example.com`,
   }));
   const jobStageSince = [-4, -3, -1, 0, -6, -2, -1, -5];
@@ -264,10 +270,12 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
   const dispatches: DB["dispatches"] = fin[0] ? [
     { id: "dsp1", number: "DSP-001", date: d(-2), customerId: customers[0].id, orderNumber: "ORD-501",
       lines: [{ itemId: fin[0].id, qty: 6, serials: [] }], transporter: "Demo Transport Co.",
-      lrNumber: "LR-8841", vehicle: "PB-10-GH-3456", invoiced: false },
+      lrNumber: "LR-8841", vehicle: "PB-10-GH-3456", invoiced: false,
+      ewayDistanceKm: 320, transporterId: "03DEMOA0000A1Z5" },
     { id: "dsp2", number: "DSP-002", date: d(-8), customerId: customers[1].id, orderNumber: "ORD-487",
       lines: [{ itemId: fin[1].id, qty: 4, serials: [] }], transporter: "Demo Transport Co.",
-      lrNumber: "LR-8790", vehicle: "PB-10-JK-7890", invoiced: true, invoiceNumber: "INV-2026-114", invoicedDate: d(-7) },
+      lrNumber: "LR-8790", vehicle: "PB-10-JK-7890", invoiced: true, invoiceNumber: "INV-2026-114", invoicedDate: d(-7),
+      ewayBillNumber: "391000123456", ewayValidTill: d(1), ewayDistanceKm: 180 },
   ] : [];
   for (const dsp of dispatches)
     for (const line of dsp.lines)
@@ -308,20 +316,62 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
       });
     }
 
-  return {
+  // Sales orders: ek pending, ek partial (dispatch se linked), ek overdue,
+  // ek rejected (client ka "order reject" point demo mein dikhe).
+  const soRate = (it: Item) => Math.round(it.rate * 1.4);
+  const salesOrders: DB["salesOrders"] = fin[0] && fin[1] ? [
+    { id: "so1", number: "SO-001", date: d(-3), customerId: customers[0].id,
+      customerOrderNumber: "ORD-501", deliveryDate: d(4),
+      lines: [{ itemId: fin[0].id, qty: 10, rate: soRate(fin[0]), gstRate: 18, dispatchedQty: 6 }],
+      status: "Partially Dispatched", advanceReceived: 50000, advanceAdjusted: 0, invoicedTaxable: 0 },
+    { id: "so2", number: "SO-002", date: d(-6), customerId: customers[1].id,
+      customerOrderNumber: "ORD-512", deliveryDate: d(-2),
+      lines: [{ itemId: fin[1].id, qty: 8, rate: soRate(fin[1]), gstRate: 18, dispatchedQty: 0 },
+              ...(semi[0] ? [{ itemId: semi[0].id, qty: 100, rate: soRate(semi[0]), gstRate: 18, dispatchedQty: 40 }] : [])],
+      status: "Partially Dispatched", advanceReceived: 25000, advanceAdjusted: 0, invoicedTaxable: 0 },
+    { id: "so3", number: "SO-003", date: d(-1), customerId: customers[2 % customers.length].id,
+      customerOrderNumber: "ORD-520", deliveryDate: d(9),
+      lines: [{ itemId: fin[0].id, qty: 5, rate: soRate(fin[0]), gstRate: 18, dispatchedQty: 0 }],
+      status: "Pending", advanceReceived: 0, advanceAdjusted: 0, invoicedTaxable: 0 },
+    { id: "so4", number: "SO-004", date: d(-12), customerId: customers[1].id,
+      customerOrderNumber: "ORD-470", deliveryDate: d(-5),
+      lines: [{ itemId: fin[1].id, qty: 3, rate: soRate(fin[1]), gstRate: 18, dispatchedQty: 0 }],
+      status: "Rejected", advanceReceived: 0, advanceAdjusted: 0, invoicedTaxable: 0,
+      closeReason: "Customer ne rate par order reject kar diya (demo)" },
+  ] : [];
+  if (dispatches[0] && salesOrders[0]) {
+    dispatches[0].salesOrderId = "so1";
+    dispatches[0].lines = dispatches[0].lines.map((l) => ({ ...l, rate: soRate(fin[0]), gstRate: 18 }));
+  }
+  if (dispatches[1] && fin[1])
+    dispatches[1].lines = dispatches[1].lines.map((l) => ({ ...l, rate: soRate(fin[1]), gstRate: 18 }));
+
+  const db: DB = {
     items, suppliers, customers, jobs, prs, pos, gateEntries, grns, rejections,
     movements, ledger, boms, assemblyJobs, productionReceipts,
-    finishedUnits, dispatches, salesReturns: [], challans, challanReturns,
+    finishedUnits, dispatches, salesReturns: [], salesOrders, challans, challanReturns,
     purchaseReturns: [], floorEntries,
     machines: [...p.machines], operators: [...p.operators],
     firms: [{
       id: "firm-demo", name: p.firmName,
       address: p.firmAddress, billingAddress: p.firmAddress, deliveryAddress: p.firmAddress,
       gstin: "03DEMOA0000A1Z5", state: "Punjab", stateCode: "03",
-      pan: "", phone: "98140 00000", email: "demo@example.com",
+      pan: "", phone: "98140 00000", email: "demo@example.com", pincode: "141010",
       bankDetails: "", terms: "Demo data — asli factory nahi hai.", isDefault: true,
     }],
     counters: { PR: 4, PO: 105, GE: 4, GRN: 3, REJ: 1, ISS: iss, RET: 1, SCR: 1,
-      ASM: 4, PRD: 5, DSP: 2, DC: 3, DCR: 1, SRET: 0, PRET: 0 },
+      ASM: 4, PRD: 5, DSP: 2, DC: 3, DCR: 1, SRET: 0, PRET: 0, SO: 4 },
+    accounts: [], vouchers: [], fixedAssets: [], recurringVouchers: [],
+    bankStatementLines: [],
+    grades: [], gradeStock: [], forgingBatches: [], packingRules: [],
+    billCorrections: [], gstr2bLines: [], forgingOps: [],
   };
+  // Full accounting dummy hisaab + autonomous drafts (GRN/dispatch/challan).
+  seedAccounting(db);
+  // Forging pack demo: 700 kg batch, A/B/C grades, packing, GSTR-2B.
+  seedForging(db);
+  // Forging 21 modules demo: heat, die, cutting, fuel/power, QC, PPAP...
+  seedForgingModules(db);
+  runAccountingAuto(db);
+  return db;
 }

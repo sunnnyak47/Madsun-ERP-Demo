@@ -1,5 +1,10 @@
 import type { DB, Item } from "./types.ts";
 import { fmtDate, inr, isOpenPO, todayISO } from "./types.ts";
+import { paymentDue } from "./accounting.ts";
+import { dispatchValue, ewayAlerts, orderBook, orderOverdueDays, orderPendingTaxable } from "./sales.ts";
+import {
+  burningLossReport, dieSummary, hardnessReport, maintenanceAlerts,
+} from "./forging-modules.ts";
 
 /**
  * Owner Control — "factory jeb mein" wale hisaab, ek jagah.
@@ -434,6 +439,85 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     value: null,
     days: Math.max(...atke.map((x) => x.stuckDays)),
     href: "/control#factory", action: "Factory Board", tone: "red",
+  });
+
+  const payDue = paymentDue(db, today);
+  if (payDue.overdue > 0 || payDue.dueSoon > 0) rows.push({
+    key: "paydue", icon: "💸",
+    title: `Supplier payment due — ${payDue.overdueCount} overdue`,
+    detail: payDue.rows.filter((r) => r.overdue > 0 || r.dueSoon > 0)
+      .map((r) => `${r.account.name}: ${inr(r.overdue || r.dueSoon)}${r.overdue ? " overdue" : " 7 din mein due"}`)
+      .join(" · "),
+    value: payDue.overdue || payDue.dueSoon,
+    days: Math.max(0, ...payDue.rows.map((r) => r.oldestDays)),
+    href: "/accounts", action: "Payment dekho",
+    tone: payDue.overdue > 0 ? "red" : "amber",
+  });
+
+  const eway = ewayAlerts(db, today);
+  if (eway.missing.length) rows.push({
+    key: "eway-missing", icon: "🚛",
+    title: `E-way bill zaroori hai — ${eway.missing.length} dispatch 50,000 se upar, bill number nahi`,
+    detail: eway.missing.map((d) => `${d.number} (${inr(Math.round(dispatchValue(db, d)))})`).join(" · "),
+    value: eway.missing.reduce((s, d) => s + dispatchValue(db, d), 0),
+    days: Math.max(...eway.missing.map((d) => daysAgo(d.date, today))),
+    href: "/dispatch", action: "E-way data export karo", tone: "red",
+  });
+  if (eway.expiring.length) rows.push({
+    key: "eway-expiry", icon: "⏰",
+    title: `E-way bill validity khatam hone wali — ${eway.expiring.length}`,
+    detail: eway.expiring.map((d) =>
+      `${d.number} bill ${d.ewayBillNumber} valid till ${d.ewayValidTill}`).join(" · "),
+    value: eway.expiring.reduce((s, d) => s + dispatchValue(db, d), 0),
+    days: 0, href: "/dispatch", action: "Validity dekho", tone: "red",
+  });
+
+  const book = orderBook(db, today);
+  if (book.overdue.length) rows.push({
+    key: "order-overdue", icon: "📋",
+    title: `Sales order delivery overdue — ${book.overdue.length} order`,
+    detail: book.overdue.map((o) =>
+      `${o.number} ${db.customers.find((c) => c.id === o.customerId)?.name ?? ""} (${orderOverdueDays(o, today)} din overdue)`).join(" · "),
+    value: book.overdue.reduce((s, o) => s + orderPendingTaxable(o), 0),
+    days: Math.max(...book.overdue.map((o) => orderOverdueDays(o, today))),
+    href: "/sales", action: "Order book dekho", tone: "red",
+  });
+
+  // Forging 21 modules alerts: die life, maintenance, hardness fail, burning.
+  const dieAlerts = dieSummary(db).filter((d) => d.usedPct >= 80);
+  if (dieAlerts.length) rows.push({
+    key: "die-life", icon: "🎯",
+    title: `Die life khatam hone wali — ${dieAlerts.length} die 80%+ use`,
+    detail: dieAlerts.map((d) => `${d.die.dieId} ${d.usedPct}% (${d.remainingShots} shots bache)`).join(" · "),
+    value: null, days: 0, href: "/forging", action: "Re-sinking plan karo",
+    tone: dieAlerts.some((d) => d.usedPct >= 100) ? "red" : "amber",
+  });
+  const maintDue = maintenanceAlerts(db, today).filter((m) => m.daysLeft <= 3);
+  if (maintDue.length) rows.push({
+    key: "maintenance", icon: "🛠",
+    title: `Maintenance due — ${maintDue.length} kaam`,
+    detail: maintDue.map((m) => `${m.op.machine} ${String(m.op.data.task ?? "")} (${m.daysLeft <= 0 ? "due ho gaya" : m.daysLeft + " din"})`).join(" · "),
+    value: maintDue.reduce((sum, m) => sum + m.op.amount, 0),
+    days: Math.max(0, ...maintDue.map((m) => -m.daysLeft)),
+    href: "/forging", action: "Maintenance dekho",
+    tone: maintDue.some((m) => m.daysLeft <= 0) ? "red" : "amber",
+  });
+  const hardness = hardnessReport(db);
+  if (hardness.fail > 0) rows.push({
+    key: "hardness-fail", icon: "🧪",
+    title: `Hardness FAIL — ${hardness.fail} lot dispatch block`,
+    detail: hardness.tests.filter((t) => t.status === "Fail")
+      .map((t) => `${t.number} ${t.note}`).join(" · "),
+    value: null, days: 0, href: "/forging", action: "Quality dekho", tone: "red",
+  });
+  const burning = burningLossReport(db);
+  if (burning.overTargetCount > 0) rows.push({
+    key: "burning", icon: "🔥",
+    title: `Burning loss target se upar — ${burning.overTargetCount} batch (${burning.overallPct}%)`,
+    detail: burning.rows.filter((r) => r.overTarget)
+      .map((r) => `${r.batchNumber} ${r.burningPct}%`).join(" · "),
+    value: burning.totalLossValue, days: 0,
+    href: "/forging", action: "Burning report", tone: "amber",
   });
 
   const toneRank = { red: 0, amber: 1, green: 2 } as const;

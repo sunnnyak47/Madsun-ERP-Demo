@@ -39,7 +39,7 @@ export default function PrintDispatch({ params }: { params: Promise<{ id: string
         ]}
         lines={d.lines.map((l) => ({
           description: item(l.itemId)?.name ?? l.itemId,
-          sub: `${item(l.itemId)?.code ?? ""}${l.serials.length ? ` · Serial: ${l.serials.join(", ")}` : ""}`,
+          sub: `${item(l.itemId)?.code ?? ""}${l.gradeId ? ` · Grade: ${(db.grades ?? []).find((g) => g.id === l.gradeId)?.name ?? l.gradeId}` : ""}${l.packingQty ? ` · Packing: ${l.packingQty} bori` : ""}${l.weightKg ? ` · Weight: ${l.weightKg} kg` : ""}${l.serials.length ? ` · Serial: ${l.serials.join(", ")}` : ""}`,
           qty: l.qty, unit: item(l.itemId)?.unit ?? "",
         }))}
         showRate={false}

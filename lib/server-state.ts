@@ -6,6 +6,7 @@ import { planImport, type ImportPlan, type SheetRows } from "./import";
 import { seedDB } from "./seed";
 import { getPool } from "./db";
 import { normalizeDB, runAutoPR } from "./phase2";
+import { runAccountingAuto, validateVoucher } from "./accounting";
 import {
   audit, diffSummary, ensureRelationalSchema,
   relationalCounts, stateCounts, syncRelational,
@@ -49,7 +50,9 @@ export interface ServerState { db: DB; version: number; }
 export function fixCounters(db: DB) {
   const docs: { number: string }[][] = [db.prs, db.pos, db.gateEntries, db.grns,
     db.rejections, db.movements, db.assemblyJobs, db.productionReceipts,
-    db.dispatches, db.salesReturns, db.challans, db.challanReturns, db.purchaseReturns];
+    db.dispatches, db.salesReturns, db.challans, db.challanReturns, db.purchaseReturns,
+    db.vouchers ?? [], db.forgingBatches ?? [], db.billCorrections ?? [],
+    db.forgingOps ?? []];
   for (const list of docs) for (const d of list) {
     const m = /^([A-Z]+)-(\d+)$/.exec(d.number || "");
     if (m) db.counters[m[1]] = Math.max(db.counters[m[1]] || 0, parseInt(m[2], 10));
@@ -121,7 +124,7 @@ export async function loadState(): Promise<ServerState> {
     await client.query("BEGIN");
     const { db, version } = await currentState(client);
     const beforeAutoPR: DB = JSON.parse(JSON.stringify(db));
-    const created = runAutoPR(db);
+    const created = [...runAutoPR(db), ...runAccountingAuto(db)];
     let v = version;
     if (created.length) {
       fixCounters(db);
@@ -131,7 +134,7 @@ export async function loadState(): Promise<ServerState> {
          WHERE id = 1 RETURNING version`, [JSON.stringify(db)]);
       v = upd.rows[0].version as number;
       await audit(client, "system", "auto_pr", "purchase_requisitions", "",
-        `Auto-PR created: ${created.join(", ")}`);
+        `Auto entries created: ${created.join(", ")}`);
     }
     await client.query("COMMIT");
     return { db, version: v };
@@ -182,6 +185,42 @@ export function maskForRole(db: DB, role: Role): DB {
     if (m.reason) m.reason = scrub(m.reason);
     if (m.receiver) m.receiver = scrub(m.receiver);
   }
+  // Accounting role rule: Store Keeper ko hisaab bilkul nahi (rate masking
+  // wala hi niyam); Purchase ko sirf purchase/payment voucher + creditor
+  // accounts dikhte hain — sales, P&L, bank balance nahi.
+  // Sales order mein customer + rate + advance hai — Manager-only.
+  copy.salesOrders = [];
+  // Forging: bill correction + GSTR-2B Manager-only. Store Keeper ko
+  // grade rate / batch cost nahi dikhta (rate masking wala niyam).
+  copy.billCorrections = [];
+  copy.gstr2bLines = [];
+  if (role === "store_keeper") {
+    for (const g of copy.grades ?? []) { g.valueRate = 0; g.saleRate = 0; }
+    for (const e of copy.gradeStock ?? []) e.valueRate = 0;
+    for (const b of copy.forgingBatches ?? []) {
+      b.rawRatePerKg = 0; b.scrapRatePerKg = 0; b.dustRatePerKg = 0;
+      b.packingCost = 0;
+      for (const o of b.outputs) { o.valueRate = 0; o.value = 0; }
+    }
+    for (const r of copy.packingRules ?? []) r.ratePerPack = 0;
+    // Forging 21 modules: rate/cost/amount Store Keeper ko nahi.
+    for (const o of copy.forgingOps ?? []) { o.amount = 0; o.rate = 0; }
+  }
+  {
+    // Customer grade rate Manager-only (customer data wala niyam).
+    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate");
+  }
+  if (role === "store_keeper") {
+    copy.accounts = []; copy.vouchers = []; copy.fixedAssets = [];
+    copy.recurringVouchers = []; copy.bankStatementLines = [];
+  } else if (role === "purchase") {
+    copy.vouchers = (copy.vouchers ?? []).filter(
+      (v) => v.type === "Purchase Invoice" || v.type === "Payment" || v.type === "Debit Note");
+    const visible = new Set(copy.vouchers.flatMap((v) => v.lines.map((l) => l.accountId)));
+    copy.accounts = (copy.accounts ?? []).filter(
+      (a) => a.partyType === "Supplier" || visible.has(a.id));
+    copy.fixedAssets = []; copy.recurringVouchers = []; copy.bankStatementLines = [];
+  }
   return copy;
 }
 
@@ -215,10 +254,78 @@ function customerTamperCheck(prev: DB, next: DB, role: Role): string | null {
   const prevDispatch = new Set(prev.dispatches.map((d) => d.id));
   if (next.dispatches.some((d) => !prevDispatch.has(d.id)))
     return "New dispatch note Manager hi banata hai (customer select Manager karta hai).";
+  if (Array.isArray(next.salesOrders) && next.salesOrders.length > 0)
+    return "Sales order Manager-only hai. Please reload the page and try again.";
+  if (Array.isArray(next.billCorrections) && next.billCorrections.length > 0)
+    return "Bill correction sirf Manager kar sakta hai.";
+  if (Array.isArray(next.gstr2bLines) && next.gstr2bLines.length > 0)
+    return "GSTR-2B import sirf Manager kar sakta hai.";
   const prevReturn = new Set(prev.salesReturns.map((r) => r.id));
   if (next.salesReturns.some((r) => !prevReturn.has(r.id)))
     return "Sales return Manager hi record karta hai (customer select Manager karta hai).";
   return null;
+}
+/** Non-manager save par accounting server se restore — browser se hisaab nahi badlega. */
+function restoreSalesOrders(prev: DB, next: DB) {
+  next.salesOrders = JSON.parse(JSON.stringify(prev.salesOrders ?? []));
+}
+const FORGING_DRAFT_SOURCES = new Set([
+  "ForgingBatch", "Packing", "GradeSale", "GradeSaleCOGS",
+  "RejectionResale", "GradeReturn", "GradeReturnCOGS",
+  "GradeTransfer", "ScrapTransfer", "DieResinking",
+  "FuelEntry", "PowerEntry", "PieceRateWages", "ScrapSale",
+  "HeatTreatment", "Maintenance", "Freight",
+]);
+function restoreAccounting(prev: DB, next: DB) {
+  next.accounts = JSON.parse(JSON.stringify(prev.accounts ?? []));
+  // Forging production store keeper bhi daal sakta hai — uske auto
+  // journal draft (Manager approve karega) restore mein udne nahi chahiye.
+  const prevIds = new Set((prev.vouchers ?? []).map((v) => v.id));
+  const forgingDrafts = (next.vouchers ?? []).filter((v) =>
+    !prevIds.has(v.id) && v.status === "Draft" &&
+    FORGING_DRAFT_SOURCES.has(v.source ?? ""));
+  next.vouchers = [
+    ...JSON.parse(JSON.stringify(forgingDrafts)),
+    ...JSON.parse(JSON.stringify(prev.vouchers ?? [])),
+  ];
+  next.fixedAssets = JSON.parse(JSON.stringify(prev.fixedAssets ?? []));
+  next.recurringVouchers = JSON.parse(JSON.stringify(prev.recurringVouchers ?? []));
+  next.bankStatementLines = JSON.parse(JSON.stringify(prev.bankStatementLines ?? []));
+}
+/** Grade/packing config Manager set karta hai; correction/2B Manager-only.
+ *  Grade stock + forging batch production entry sab role daal sakte hain. */
+function restoreForgingConfig(prev: DB, next: DB) {
+  next.grades = JSON.parse(JSON.stringify(prev.grades ?? []));
+  next.packingRules = JSON.parse(JSON.stringify(prev.packingRules ?? []));
+  next.billCorrections = JSON.parse(JSON.stringify(prev.billCorrections ?? []));
+  next.gstr2bLines = JSON.parse(JSON.stringify(prev.gstr2bLines ?? []));
+  // Store keeper ko rate masked mila tha — purane batch/grade entry ke
+  // rate server wapas laga deta hai, warna immutable check phansega.
+  const prevBatch = new Map((prev.forgingBatches ?? []).map((b) => [b.id, b]));
+  for (const b of next.forgingBatches ?? []) {
+    const old = prevBatch.get(b.id);
+    if (old) {
+      b.rawRatePerKg = old.rawRatePerKg; b.scrapRatePerKg = old.scrapRatePerKg;
+      b.dustRatePerKg = old.dustRatePerKg; b.packingCost = old.packingCost;
+      b.outputs = JSON.parse(JSON.stringify(old.outputs));
+    }
+  }
+  // Customer grade rate Manager-only — non-manager save par restore.
+  const prevRateOps = (prev.forgingOps ?? []).filter((o) => o.kind === "CustomerGradeRate");
+  next.forgingOps = [
+    ...JSON.parse(JSON.stringify(prevRateOps)),
+    ...(next.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate"),
+  ];
+  const prevOp = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
+  for (const o of next.forgingOps ?? []) {
+    const old = prevOp.get(o.id);
+    if (old && o.amount === 0 && old.amount !== 0) { o.amount = old.amount; o.rate = old.rate; }
+  }
+  const prevGradeEntry = new Map((prev.gradeStock ?? []).map((e) => [e.id, e]));
+  for (const e of next.gradeStock ?? []) {
+    const old = prevGradeEntry.get(e.id);
+    if (old) e.valueRate = old.valueRate;
+  }
 }
 function restoreRates(prev: DB, next: DB) {
   const rate = new Map(prev.items.map((i) => [i.id, i.rate]));
@@ -261,7 +368,7 @@ export async function saveState(
         await client.query("ROLLBACK");
         return { ok: false, status: 403, error: tamper };
       }
-      if (role !== "manager") restoreCustomers(prev, next);
+      if (role !== "manager") { restoreCustomers(prev, next); restoreAccounting(prev, next); restoreSalesOrders(prev, next); restoreForgingConfig(prev, next); }
     }
     if (role === "store_keeper" && !reset) restoreRates(prev, next);
     if (!reset && actor) stampActor(prev, next, actor);
@@ -272,6 +379,7 @@ export async function saveState(
         return { ok: false, status: 422, error: problem };
       }
       runAutoPR(next);
+      runAccountingAuto(next);
     } else {
       const problem = validateTransition(next, next, role);
       if (problem) {
@@ -531,8 +639,11 @@ export function emptyDB(): DB {
     items: [], suppliers: [], customers: [], jobs: [], prs: [], pos: [],
     gateEntries: [], grns: [], rejections: [], movements: [], ledger: [],
     boms: [], assemblyJobs: [], productionReceipts: [], finishedUnits: [],
-    dispatches: [], salesReturns: [], challans: [], challanReturns: [],
+    dispatches: [], salesReturns: [], salesOrders: [], challans: [], challanReturns: [],
     purchaseReturns: [], floorEntries: [], machines: [], operators: [], firms: [], counters: {},
+    accounts: [], vouchers: [], fixedAssets: [], recurringVouchers: [], bankStatementLines: [],
+    grades: [], gradeStock: [], forgingBatches: [], packingRules: [],
+    billCorrections: [], gstr2bLines: [], forgingOps: [],
   } as DB);
 }
 
@@ -553,6 +664,11 @@ export async function cleanStart(actor: string): Promise<{ version: number; clea
     next.firms = JSON.parse(JSON.stringify(prev.firms ?? [])); // company profiles survive clean-start
     next.machines = [...(prev.machines ?? [])]; // factory setup hai, business data nahi
     next.operators = [...(prev.operators ?? [])];
+    // Chart of accounts setup hai — clean-start par bhi rehta hai, voucher saaf.
+    next.accounts = JSON.parse(JSON.stringify(prev.accounts ?? []));
+    // Grade category setup hai — clean-start par rehti hai. Packing rule
+    // item se juda hai, item saaf hone par rule bhi saaf (FK).
+    next.grades = JSON.parse(JSON.stringify(prev.grades ?? []));
     normalizeDB(next);
     await syncRelational(client, next, { forceLedgerRewrite: true });
     await client.query("DELETE FROM boss_document_sequences");
@@ -829,6 +945,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     "boms", "assemblyJobs", "productionReceipts", "finishedUnits",
     "dispatches", "salesReturns", "challans", "challanReturns", "purchaseReturns",
     "floorEntries", "firms", "machines", "operators",
+    "accounts", "vouchers", "fixedAssets", "recurringVouchers", "bankStatementLines",
+    "salesOrders", "grades", "gradeStock", "forgingBatches", "packingRules",
+    "billCorrections", "gstr2bLines", "forgingOps",
   ];
   for (const key of arrays) {
     if (!Array.isArray(next[key])) return `Invalid data: ${key} is missing.`;
@@ -867,6 +986,19 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     ["challan return", prev.challanReturns, next.challanReturns],
     ["purchase return", prev.purchaseReturns, next.purchaseReturns],
     ["floor entry", prev.floorEntries, next.floorEntries],
+    ["account", prev.accounts ?? [], next.accounts ?? []],
+    ["voucher", prev.vouchers ?? [], next.vouchers ?? []],
+    ["fixed asset", prev.fixedAssets ?? [], next.fixedAssets ?? []],
+    ["recurring voucher", prev.recurringVouchers ?? [], next.recurringVouchers ?? []],
+    ["bank statement line", prev.bankStatementLines ?? [], next.bankStatementLines ?? []],
+    ["sales order", prev.salesOrders ?? [], next.salesOrders ?? []],
+    ["grade", prev.grades ?? [], next.grades ?? []],
+    ["grade stock entry", prev.gradeStock ?? [], next.gradeStock ?? []],
+    ["forging batch", prev.forgingBatches ?? [], next.forgingBatches ?? []],
+    ["packing rule", prev.packingRules ?? [], next.packingRules ?? []],
+    ["bill correction", prev.billCorrections ?? [], next.billCorrections ?? []],
+    ["GSTR-2B line", prev.gstr2bLines ?? [], next.gstr2bLines ?? []],
+    ["forging module record", prev.forgingOps ?? [], next.forgingOps ?? []],
   ];
   for (const [label, before, after] of collections) {
     const afterIds = new Set(after.map((x) => x.id));
@@ -886,6 +1018,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     ["ledger entry", prev.ledger as never, next.ledger as never],
     ["production receipt", prev.productionReceipts as never, next.productionReceipts as never],
     ["challan return", prev.challanReturns as never, next.challanReturns as never],
+    ["grade stock entry", (prev.gradeStock ?? []) as never, (next.gradeStock ?? []) as never],
+    ["forging batch", (prev.forgingBatches ?? []) as never, (next.forgingBatches ?? []) as never],
+    ["bill correction", (prev.billCorrections ?? []) as never, (next.billCorrections ?? []) as never],
   ];
   for (const [label, before, after] of immutable) {
     const map = new Map(after.map((x) => [x.id as string, x]));
@@ -901,8 +1036,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     ["assembly job", prev.assemblyJobs as never, next.assemblyJobs as never, ["status"]],
     ["finished unit", prev.finishedUnits as never, next.finishedUnits as never,
       ["status", "customerId", "dispatchId", "dispatchDate"]],
-    ["dispatch note", prev.dispatches as never, next.dispatches as never,
-      ["invoiced", "invoiceNumber", "invoicedDate"]],
+    // Dispatch alag se check hota hai — bill correction (Manager, reason
+    // ke saath) par grade line badal sakti hai.
+    ["dispatch note", [] as never, [] as never, []],
     ["sales return", prev.salesReturns as never, next.salesReturns as never, ["status"]],
     ["rejection note", prev.rejections as never, next.rejections as never,
       ["challanId", "debitNoteNumber", "debitNoteDate", "debitNoteAmount"]],
@@ -915,6 +1051,35 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       const cur = map.get(old.id as string)!;
       if (!same(strip(old, allowed), strip(cur, allowed)))
         return `A posted ${label} cannot be edited except its workflow status.`;
+    }
+  }
+  // Dispatch: workflow fields badal sakte hain. Line grade/rate sirf tab
+  // badlega jab usi save mein Manager ka bill correction record aaya ho
+  // (reason compulsory) aur item-wise kul qty wahi rahe.
+  {
+    const map = new Map(next.dispatches.map((x) => [x.id, x]));
+    const prevCorr = new Set((prev.billCorrections ?? []).map((c) => c.id));
+    const newCorr = (next.billCorrections ?? []).filter((c) => !prevCorr.has(c.id));
+    for (const old of prev.dispatches) {
+      const cur = map.get(old.id)!;
+      const allowed = ["invoiced", "invoiceNumber", "invoicedDate",
+        "ewayBillNumber", "ewayValidTill", "ewayDistanceKm", "transporterId"];
+      if (same(strip(old as never, allowed), strip(cur as never, allowed))) continue;
+      const corr = newCorr.find((c) => c.dispatchId === old.id);
+      if (!corr || role !== "manager" || !corr.reason?.trim())
+        return `A posted dispatch note cannot be edited except its workflow status. Grade galti ho to Manager bill correction kare (reason ke saath).`;
+      if (!same(strip(old as never, [...allowed, "lines"]),
+                strip(cur as never, [...allowed, "lines"])))
+        return `${old.number}: bill correction mein sirf grade line badal sakti hai, baaki dispatch wahi rahega.`;
+      const qtyByItem = (lines: typeof old.lines) => {
+        const m = new Map<string, number>();
+        for (const l of lines) m.set(l.itemId, (m.get(l.itemId) ?? 0) + l.qty);
+        return m;
+      };
+      const before = qtyByItem(old.lines), after = qtyByItem(cur.lines);
+      for (const [itemId, qty] of before)
+        if (Math.abs((after.get(itemId) ?? 0) - qty) > 1e-9)
+          return `${old.number}: bill correction mein kul qty nahi badal sakti, sirf grade.`;
     }
   }
   // PO: status/received aage badhta hai. Manager reason ke saath cancel,
@@ -1560,6 +1725,15 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (!isNew(prev.dispatches, dsp)) continue;
     if (!dsp.orderNumber?.trim() || dsp.orderNumber.trim() === "-")
       return `${dsp.number}: customer order number is compulsory on dispatch note.`;
+    // Hardness FAIL wala heat lot dispatch nahi hoga (forging module 13).
+    for (const l of dsp.lines) {
+      if (!l.heatNumber) continue;
+      const fail = (next.forgingOps ?? []).find((o) =>
+        o.kind === "HardnessTest" && o.status === "Fail" &&
+        o.heatNumber === l.heatNumber);
+      if (fail)
+        return `${dsp.number}: heat ${l.heatNumber} hardness FAIL hai (${fail.number}) — ye lot dispatch nahi ho sakta.`;
+    }
   }
 
   // 6) Sales return validated against actual dispatch.
@@ -1621,6 +1795,191 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     }
   }
 
+  /* ---- Sales Order rules ---- */
+  {
+    const numbers = new Set<string>();
+    for (const o of next.salesOrders ?? []) {
+      if (numbers.has(o.number)) return `Duplicate sales order number: ${o.number}`;
+      numbers.add(o.number);
+      if (!next.customers.some((c) => c.id === o.customerId))
+        return `${o.number}: customer nahi mila.`;
+      if (!o.lines?.length) return `${o.number}: kam se kam ek item line chahiye.`;
+      if (!["Pending", "Partially Dispatched", "Completed", "Cancelled", "Rejected"].includes(o.status))
+        return `${o.number}: status galat hai.`;
+      if ((o.advanceReceived || 0) < 0 || (o.advanceAdjusted || 0) < 0 ||
+          (o.advanceAdjusted || 0) > (o.advanceReceived || 0) + 1e-9)
+        return `${o.number}: advance hisaab galat hai (adjust received se zyada nahi).`;
+      if ((o.status === "Cancelled" || o.status === "Rejected") && !o.closeReason?.trim())
+        return `${o.number}: ${o.status} karne par reason compulsory hai.`;
+      for (const l of o.lines) {
+        if (!itemById.has(l.itemId)) return `${o.number}: unknown item.`;
+        if (!(l.qty > 0) || l.rate < 0 || l.gstRate < 0 || l.gstRate > 40)
+          return `${o.number}: qty/rate/GST sahi bharo.`;
+        if (l.dispatchedQty < 0 || l.dispatchedQty > l.qty + 1e-9)
+          return `${o.number}: dispatched qty order qty se zyada nahi ho sakti.`;
+      }
+    }
+    for (const dsp of next.dispatches) {
+      if (dsp.ewayDistanceKm !== undefined && dsp.ewayDistanceKm < 0)
+        return `${dsp.number}: e-way distance negative nahi ho sakta.`;
+      if (dsp.salesOrderId && !(next.salesOrders ?? []).some((o) => o.id === dsp.salesOrderId))
+        return `${dsp.number}: linked sales order nahi mila.`;
+    }
+    if (role !== "manager" && prev !== next &&
+        JSON.stringify(prev.salesOrders ?? []) !== JSON.stringify(next.salesOrders ?? []))
+      return "Sales order sirf Manager badal sakta hai.";
+  }
+
+  /* ---- Accounting: double-entry professional rules ---- */
+  {
+    const codes = new Set<string>();
+    for (const a of next.accounts ?? []) {
+      if (!a.name.trim() || !a.code.trim()) return "Account ka naam aur code compulsory hai.";
+      const key = a.code.trim().toUpperCase();
+      if (codes.has(key)) return `Duplicate account code: ${a.code}`;
+      codes.add(key);
+      if (!["Assets", "Liabilities", "Capital", "Income", "Expense"].includes(a.group))
+        return `Account ${a.code}: group galat hai.`;
+      if ((a.openingDebit || 0) < 0 || (a.openingCredit || 0) < 0)
+        return `Account ${a.code}: opening balance negative nahi ho sakta.`;
+    }
+    const numbers = new Set<string>();
+    const prevVoucher = new Map((prev.vouchers ?? []).map((v) => [v.id, v]));
+    for (const v of next.vouchers ?? []) {
+      if (numbers.has(v.number)) return `Duplicate voucher number: ${v.number}`;
+      numbers.add(v.number);
+      const problem = validateVoucher(next, v);
+      if (problem) return problem;
+      const before = prevVoucher.get(v.id);
+      if (before && before.status === "Posted") {
+        // Posted voucher edit nahi — sirf Reversed mark ho sakta hai jab
+        // usi save mein reversal voucher aaya ho.
+        // Cheque detail (number/date/bank/payee) print ki jaankari hai —
+        // posted voucher par bhi bhari ja sakti hai, hisaab nahi badalta.
+        const { status: _bs, reversedBy: _br, chequeNumber: _bcn, chequeDate: _bcd,
+          bankName: _bbn, payeeName: _bpn, ...beforeRest } = before;
+        const { status: _ns, reversedBy: _nr, chequeNumber: _ncn, chequeDate: _ncd,
+          bankName: _nbn, payeeName: _npn, ...nextRest } = v;
+        if (!same(beforeRest, nextRest))
+          return `${v.number}: posted voucher edit nahi hota. Reversal voucher se sudhaar karo.`;
+        if (v.status === "Reversed") {
+          const reversal = (next.vouchers ?? []).find(
+            (x) => x.reversalOf === v.id && !prevVoucher.has(x.id));
+          if (!reversal)
+            return `${v.number}: Reversed mark karne ke liye reversal voucher compulsory hai.`;
+        }
+        if (v.status === "Draft")
+          return `${v.number}: posted voucher wapas draft nahi ho sakta.`;
+      }
+      if (before && before.status === "Reversed" && !same(before, v))
+        return `${v.number}: reversed voucher band hai, edit nahi hoga.`;
+    }
+    // Accounting badlav sirf Manager (non-manager save par server restore
+    // kar deta hai; ye doosri suraksha hai seedha API call ke liye).
+    if (role !== "manager") {
+      const prevIds = new Set((prev.vouchers ?? []).map((v) => v.id));
+      const voucherChanged = (next.vouchers ?? []).some((v) => {
+        const before = (prev.vouchers ?? []).find((x) => x.id === v.id);
+        if (!before)
+          // Forging auto journal draft chalega — Manager approve karega.
+          return !(v.status === "Draft" && FORGING_DRAFT_SOURCES.has(v.source ?? ""));
+        return JSON.stringify(before) !== JSON.stringify(v);
+      }) || (prev.vouchers ?? []).some((v) =>
+        !(next.vouchers ?? []).some((x) => x.id === v.id));
+      const acctChanged =
+        JSON.stringify(prev.accounts ?? []) !== JSON.stringify(next.accounts ?? []) ||
+        voucherChanged;
+      // Reset/clean-start prev===next hota hai, wahan ye nahi lagega.
+      if (acctChanged && prev !== next)
+        return "Accounting sirf Manager badal sakta hai.";
+    }
+  }
+
+  /* ---- Forging Pack rules ---- */
+  {
+    const gradeIds = new Set((next.grades ?? []).map((g) => g.id));
+    const codes = new Set<string>();
+    for (const g of next.grades ?? []) {
+      if (!g.code?.trim() || !g.name?.trim()) return "Grade code aur naam compulsory hai.";
+      const key = g.code.trim().toUpperCase();
+      if (!g.deleted && codes.has(key)) return `Duplicate grade code: ${g.code}`;
+      codes.add(key);
+      if ((g.valueRate || 0) < 0 || (g.saleRate || 0) < 0)
+        return `Grade ${g.code}: rate negative nahi ho sakta.`;
+    }
+    // Grade stock kabhi negative nahi — B ka maal A se nahi katega.
+    const gradeBal = new Map<string, number>();
+    for (const e of next.gradeStock ?? []) {
+      if (!gradeIds.has(e.gradeId)) return `${e.docNumber}: grade nahi mili.`;
+      if (!itemById.has(e.itemId)) return `${e.docNumber}: grade stock item nahi mila.`;
+      if (e.qtyIn < 0 || e.qtyOut < 0 || e.weightInKg < 0 || e.weightOutKg < 0)
+        return `${e.docNumber}: grade qty/weight negative nahi ho sakta.`;
+      const key = e.itemId + "|" + e.gradeId;
+      gradeBal.set(key, (gradeBal.get(key) ?? 0) + e.qtyIn - e.qtyOut);
+    }
+    for (const [key, bal] of gradeBal)
+      if (bal < -1e-9) {
+        const [itemId, gradeId] = key.split("|");
+        const grade = (next.grades ?? []).find((g) => g.id === gradeId);
+        return `${itemById.get(itemId)?.name} ${grade?.name ?? gradeId} grade stock negative ho raha hai (${Math.round(bal * 1000) / 1000}). Pehle us grade ka production/return daalo.`;
+      }
+    const batchNumbers = new Set<string>();
+    for (const b of next.forgingBatches ?? []) {
+      if (batchNumbers.has(b.number)) return `Duplicate forging batch number: ${b.number}`;
+      batchNumbers.add(b.number);
+      if (!(b.issueKg > 0)) return `${b.number}: issue kg compulsory hai.`;
+      if (!itemById.has(b.rawItemId) || !itemById.has(b.outputItemId))
+        return `${b.number}: raw/output item nahi mila.`;
+      if (!b.outputs?.length || b.outputs.some((o) => !(o.qty > 0) || !gradeIds.has(o.gradeId)))
+        return `${b.number}: grade output sahi bharo.`;
+      const accounted = b.outputs.reduce((s, o) => s + o.weightKg, 0) +
+        b.scrapKg + b.dustKg + b.burningLossKg;
+      if (Math.abs(b.issueKg - accounted - b.varianceKg) > 0.01)
+        return `${b.number}: weight balance hisaab nahi baith raha.`;
+    }
+    for (const r of next.packingRules ?? []) {
+      if (!itemById.has(r.itemId) || !itemById.has(r.packingItemId))
+        return "Packing rule ka item nahi mila.";
+      if (!(r.piecesPerPack > 0)) return "Packing rule: kitne piece par 1 bori, ye daalo.";
+      if ((r.ratePerPack || 0) < 0) return "Packing rule rate negative nahi ho sakta.";
+    }
+    const prevCorr = new Set((prev.billCorrections ?? []).map((c) => c.id));
+    for (const c of next.billCorrections ?? []) {
+      if (!c.reason?.trim()) return `${c.number}: bill correction reason compulsory hai.`;
+      if (!gradeIds.has(c.fromGradeId) || !gradeIds.has(c.toGradeId) ||
+          c.fromGradeId === c.toGradeId)
+        return `${c.number}: purana/naya grade sahi chuno.`;
+      if (!(c.qty > 0)) return `${c.number}: correction qty daalo.`;
+      if (!prevCorr.has(c.id) && role !== "manager" && prev !== next)
+        return "Bill correction sirf Manager kar sakta hai.";
+    }
+    if (role !== "manager" && prev !== next) {
+      if (JSON.stringify(prev.grades ?? []) !== JSON.stringify(next.grades ?? []) ||
+          JSON.stringify(prev.packingRules ?? []) !== JSON.stringify(next.packingRules ?? []))
+        return "Grade category aur packing rule sirf Manager set kar sakta hai.";
+      if (JSON.stringify(prev.gstr2bLines ?? []) !== JSON.stringify(next.gstr2bLines ?? []))
+        return "GSTR-2B sirf Manager import kar sakta hai.";
+    }
+    for (const l of next.gstr2bLines ?? [])
+      if (!l.supplierGstin?.trim() || !l.invoiceNumber?.trim())
+        return "GSTR-2B line mein GSTIN aur invoice number compulsory hai.";
+    // Forging 21 modules: number unique, qty/amount negative nahi,
+    // customer grade rate sirf Manager.
+    const opNumbers = new Set<string>();
+    const prevOps = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
+    for (const o of next.forgingOps ?? []) {
+      if (!o.kind || !o.number) return "Forging module record adhoora hai.";
+      if (opNumbers.has(o.number)) return `Duplicate forging record number: ${o.number}`;
+      opNumbers.add(o.number);
+      if ((o.qty || 0) < 0 || (o.amount || 0) < 0 || (o.rate || 0) < 0)
+        return `${o.number}: qty/amount/rate negative nahi ho sakta.`;
+      const before = prevOps.get(o.id);
+      if (o.kind === "CustomerGradeRate" && role !== "manager" && prev !== next &&
+          (!before || JSON.stringify(before) !== JSON.stringify(o)))
+        return "Customer grade rate sirf Manager set kar sakta hai.";
+    }
+  }
+
   return null;
 }
 
@@ -1654,6 +2013,18 @@ function stampActor(prev: DB, next: DB, actor: string) {
   stamp(prev.challans, next.challans);
   stamp(prev.challanReturns, next.challanReturns);
   stamp(prev.purchaseReturns, next.purchaseReturns);
+  stamp(prev.vouchers ?? [], next.vouchers ?? []);
+  stamp(prev.salesOrders ?? [], next.salesOrders ?? []);
+  stamp(prev.grades ?? [], next.grades ?? []);
+  stamp(prev.gradeStock ?? [], next.gradeStock ?? []);
+  stamp(prev.forgingBatches ?? [], next.forgingBatches ?? []);
+  stamp(prev.packingRules ?? [], next.packingRules ?? []);
+  stamp(prev.billCorrections ?? [], next.billCorrections ?? []);
+  stamp(prev.forgingOps ?? [], next.forgingOps ?? []);
+  for (const v of next.vouchers ?? []) {
+    const before = (prev.vouchers ?? []).find((x) => x.id === v.id);
+    if (v.status === "Posted" && (!before || before.status === "Draft")) v.postedBy = actor;
+  }
   const prevPr = new Map(prev.prs.map((x) => [x.id, x]));
   for (const pr of next.prs) {
     const before = prevPr.get(pr.id);

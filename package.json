@@ -22,7 +22,11 @@
     "dev": "next dev",
     "start": "next start",
     "test:seed": "node --experimental-strip-types scripts/seed-check.mjs",
-    "test:mustfix": "node scripts/mustfix-check.mjs"
+    "test:mustfix": "node scripts/mustfix-check.mjs",
+    "test:accounts": "node scripts/accounts-check.mjs",
+    "test:sales": "node scripts/sales-check.mjs",
+    "test:forging": "node scripts/forging-check.mjs",
+    "test:forging-modules": "node scripts/forging-modules-check.mjs"
   },
   "version": "0.1.0"
 }

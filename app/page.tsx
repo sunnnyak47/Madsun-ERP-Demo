@@ -4,6 +4,8 @@ import { useStore, stockOf, poPendingQty } from "@/lib/store";
 import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { Badge, StockCell, statusTone } from "@/components/ui";
 import { ControlTower, DailySummary } from "@/components/ControlTower";
+import { ratioCards } from "@/lib/accounting";
+import { orderBook } from "@/lib/sales";
 
 export default function Dashboard() {
   const { db, role } = useStore();
@@ -75,6 +77,33 @@ export default function Dashboard() {
           <div className="stat-open">Jobs dekho, receipt / issue karo →</div></Link>
       </div>
 
+      {role !== "store_keeper" && (() => { const r = ratioCards(db); return (
+      <div className="grid grid-4 mt">
+        <Link className="card stat-card stat-green" href="/accounts" aria-label="Cash and bank — accounts kholo">
+          <div className="stat-label">Cash + Bank</div><div className="stat-num">{inr(r.cash + r.bank)}</div>
+          <div className="muted">Cash {inr(r.cash)} · Bank {inr(r.bank)}</div>
+          <div className="stat-open">Accounts kholo →</div></Link>
+        <Link className="card stat-card" href="/accounts" aria-label="Receivable — lena hai">
+          <div className="stat-label">Receivable (lena hai)</div><div className="stat-num">{inr(r.receivable)}</div>
+          <div className="muted">Customer outstanding ageing</div>
+          <div className="stat-open">Outstanding dekho →</div></Link>
+        <Link className="card stat-card stat-red" href="/accounts" aria-label="Payable — dena hai">
+          <div className="stat-label">Payable (dena hai)</div><div className="stat-num">{inr(r.payable)}</div>
+          <div className="muted">Supplier payment due</div>
+          <div className="stat-open">Payment due dekho →</div></Link>
+        <Link className="card stat-card stat-amber" href="/accounts" aria-label="Draft vouchers approve karo">
+          <div className="stat-label">Draft Vouchers</div>
+          <div className="stat-num">{(db.vouchers ?? []).filter((v) => v.status === "Draft").length}</div>
+          <div className="muted">Auto bane — approve karna baaki</div>
+          <div className="stat-open">Approve karo →</div></Link>
+      </div>); })()}
+      {role === "manager" && (() => { const book = orderBook(db); return (
+      <div className="grid grid-4 mt">
+        <Link className="card stat-card" href="/sales" aria-label="Order book — sales orders kholo">
+          <div className="stat-label">Order Book (Sales Orders)</div><div className="stat-num">{book.openCount}</div>
+          <div className="muted">Pending value {inr(book.pendingValue)} · {book.overdue.length} delivery overdue</div>
+          <div className="stat-open">Order book dekho →</div></Link>
+      </div>); })()}
       <div className="grid grid-4 mt">
         <Link className="card stat-card stat-amber" href="/purchase?filter=qc-pending" aria-label={`QC Pending ${qcPending.length} — gate entry ho gayi, quality check baaki hai`}>
           <div className="stat-label">QC Pending (Gate → GRN)</div><div className="stat-num">{qcPending.length}</div>

@@ -41,7 +41,9 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
     title: "Production & Dispatch",
     links: [
       ["/production", "Production (BOM)", "🏭"],
+      ["/forging", "Forging — Batch & Grade", "🔥"],
       ["/finished", "Finished Goods", "✅"],
+      ["/sales", "Sales Orders", "📋"],
       ["/dispatch", "Dispatch", "🚚"],
       ["/challans", "Challans & Job Work", "📋"],
     ],
@@ -94,14 +96,19 @@ export default function Sidebar() {
   // Customer master is Manager-only: other roles see "Suppliers & Jobs".
   const baseGroups = GROUPS.map((g) => ({
     ...g,
-    links: g.links.map(([href, label, icon]) =>
+    // Sales order customer+rate data hai — sirf Manager ko dikhega.
+    links: g.links.filter(([href]) => href !== "/sales" || user.role === "manager")
+      .map(([href, label, icon]) =>
       href === "/masters" && user.role !== "manager"
         ? [href, "Suppliers & Jobs", icon] as [string, string, string]
         : [href, label, icon] as [string, string, string]),
   }));
+  const accountsGroup = { title: "Accounts", links: [["/accounts", "Accounts — Hisaab", "🧾"]] as [string, string, string][] };
   const groups = user.role === "manager"
-    ? [...baseGroups.slice(0, 4), { title: "Manager", links: MANAGER_LINKS }, baseGroups[4]]
-    : baseGroups;
+    ? [...baseGroups.slice(0, 4), accountsGroup, { title: "Manager", links: MANAGER_LINKS }, baseGroups[4]]
+    : user.role === "purchase"
+      ? [...baseGroups.slice(0, 4), accountsGroup, baseGroups[4]]
+      : baseGroups;
 
   return (
     <>

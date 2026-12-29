@@ -22,17 +22,17 @@ export default function Production() {
 
   /* BOM */
   const [bomItem, setBomItem] = useState("");
-  const [bomLines, setBomLines] = useState([{ itemId: "", qty: "" }]);
+  const [bomLines, setBomLines] = useState([{ itemId: "", qty: "", kind: "Consumption" }]);
   const existingBom = db.boms.find((b) => b.itemId === bomItem);
   const loadBom = (itemId: string) => {
     setBomItem(itemId);
     const b = db.boms.find((x) => x.itemId === itemId);
-    setBomLines(b ? b.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qtyPerUnit) })) : [{ itemId: "", qty: "" }]);
+    setBomLines(b ? b.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qtyPerUnit), kind: l.kind ?? "Consumption" })) : [{ itemId: "", qty: "", kind: "Consumption" }]);
   };
   const saveBom = () => done(act((d) => {
     if (!bomItem) return "Select the semi-finished / finished item first.";
     const lines = bomLines.filter((l) => l.itemId && +l.qty > 0)
-      .map((l) => ({ itemId: l.itemId, qtyPerUnit: +l.qty }));
+      .map((l) => ({ itemId: l.itemId, qtyPerUnit: +l.qty, kind: l.kind as "Consumption" | "Byproduct" | "Packing" }));
     if (!lines.length) return "Add at least one component with quantity per unit.";
     if (lines.some((l) => l.itemId === bomItem)) return "An item cannot be its own component.";
     const b = d.boms.find((x) => x.itemId === bomItem);
@@ -81,7 +81,7 @@ export default function Production() {
       return "Is item ka BOM nahi hai. Pehle BOM save karo — ya Manager override reason ke saath receipt kare.";
     if (!bom && (!overrideComp.itemId || +overrideComp.qty <= 0))
       return "Override receipt mein bhi component consumption compulsory hai — component aur qty used bharo.";
-    const lines = bom ? bom.lines.map((l) => {
+    const lines = bom ? bom.lines.filter((l) => (l.kind ?? "Consumption") === "Consumption").map((l) => {
       const bomQty = l.qtyPerUnit * qty;
       const used = rcQty[l.itemId] === undefined ? bomQty : +rcQty[l.itemId] || 0;
       return { itemId: l.itemId, qtyUsed: used, bomQty, issuedQty: issuedToAssembly(d, job.id, l.itemId) };
@@ -147,16 +147,22 @@ export default function Production() {
                 {db.items.filter((i) => i.id !== bomItem).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></Field>
               <Field label={`Qty per 1 unit${l.itemId ? ` (${item(l.itemId)?.unit})` : ""}`}>
                 <input type="number" inputMode="decimal" min="0" step="any" value={l.qty} onChange={(e) => { const c = [...bomLines]; c[idx].qty = e.target.value; setBomLines(c); }} /></Field>
+              <Field label="Type — raw kam / scrap plus / bori kam">
+                <select value={l.kind} onChange={(e) => { const c = [...bomLines]; c[idx].kind = e.target.value; setBomLines(c); }}>
+                  <option value="Consumption">Consumption — raw apne aap kam</option>
+                  <option value="Byproduct">Byproduct — scrap/dust apne aap plus</option>
+                  <option value="Packing">Packing — bori apne aap kam</option>
+                </select></Field>
             </div>))}
           <div className="flex">
-            <button className="btn btn-ghost" onClick={() => setBomLines([...bomLines, { itemId: "", qty: "" }])}>+ Add component</button>
+            <button className="btn btn-ghost" onClick={() => setBomLines([...bomLines, { itemId: "", qty: "", kind: "Consumption" }])}>+ Add component</button>
             <button className="btn" disabled={saving} onClick={saveBom}>{saving ? "Please wait…" : "Save BOM"}</button>
           </div>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Item</th><th>BOM — components per unit</th></tr></thead>
             <tbody>{db.boms.map((b) => (
               <tr key={b.id}><td><strong>{item(b.itemId)?.name}</strong></td>
-                <td>{b.lines.map((l) => `${item(l.itemId)?.name} × ${l.qtyPerUnit} ${item(l.itemId)?.unit}`).join(" · ")}</td></tr>))}
+                <td>{b.lines.map((l) => `${item(l.itemId)?.name} × ${l.qtyPerUnit} ${item(l.itemId)?.unit}${l.kind === "Byproduct" ? " (byproduct plus)" : l.kind === "Packing" ? " (packing kam)" : ""}`).join(" · ")}</td></tr>))}
             </tbody></table></div>
           {db.boms.length === 0 && <p className="muted">No BOM yet.</p>}
         </section>
@@ -205,7 +211,7 @@ export default function Production() {
                   {db.items.filter((i) => !i.deleted && i.id !== rcJob.itemId).map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}</select></Field>
                 <Field label="Component Qty Used *"><input type="number" inputMode="decimal" min="0" step="any" value={overrideComp.qty} onChange={(e) => setOverrideComp({ ...overrideComp, qty: e.target.value })} /></Field>
               </div>}</>}
-            {rcJob && rcBom && (+rc.qty > 0) && rcBom.lines.map((l) => {
+            {rcJob && rcBom && (+rc.qty > 0) && rcBom.lines.filter((l) => (l.kind ?? "Consumption") === "Consumption").map((l) => {
               const bomQty = l.qtyPerUnit * +rc.qty;
               const issued = issuedToAssembly(db, rcJob.id, l.itemId);
               return (

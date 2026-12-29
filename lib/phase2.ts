@@ -1,6 +1,8 @@
 import type { DB, Item } from "./types";
 import { isOpenPO, todayISO } from "./types";
 import { normalizeFirms } from "./firms";
+import { ensureChart } from "./accounting.ts";
+import { ensureGrades } from "./forging.ts";
 
 /**
  * Phase 2 shared logic (pure functions — used by browser UI and by the
@@ -15,7 +17,10 @@ export function normalizeDB(db: DB): DB {
   ["items", "suppliers", "customers", "jobs", "prs", "pos", "gateEntries",
    "grns", "rejections", "movements", "ledger", "boms", "assemblyJobs",
    "productionReceipts", "finishedUnits", "dispatches", "salesReturns",
-   "challans", "challanReturns", "purchaseReturns", "floorEntries", "firms"].forEach(arr);
+   "challans", "challanReturns", "purchaseReturns", "floorEntries", "firms",
+   "accounts", "vouchers", "fixedAssets", "recurringVouchers", "bankStatementLines",
+   "salesOrders", "grades", "gradeStock", "forgingBatches", "packingRules",
+   "billCorrections", "gstr2bLines", "forgingOps"].forEach(arr);
   if (!d.counters || typeof d.counters !== "object") d.counters = {};
   // Machine/operator masters: purane data mein list nahi thi — floor
   // entries aur jobs se naam utha kar master bana do, taaki dropdown
@@ -44,6 +49,11 @@ export function normalizeDB(db: DB): DB {
   for (const grn of db.grns) if (grn.billReceived === undefined) grn.billReceived = false;
   for (const pr of db.prs) pr.auto = !!pr.auto;
   normalizeFirms(db);
+  // Accounting chart: purane data mein accounts nahi the — default chart +
+  // party accounts bana do (voucher khaali rahenge, hisaab Manager shuru karega).
+  ensureChart(db);
+  // Forging grades: purane data mein A/B/C default bana do.
+  ensureGrades(db);
   return db;
 }
 
