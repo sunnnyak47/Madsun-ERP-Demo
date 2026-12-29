@@ -105,10 +105,23 @@ live project/database se kabhi mat jodo.** Steps:
 Email alerts demo mein band rakho (SMTP env mat set karo) — in-app alerts
 kaafi hain, kisi ko galti se mail nahi jayega.
 
+## Must-fix 6 (29 Dec 2026)
+
+1. Factory Board: Manager nayi machine/operator add kar sakta hai
+   (`/control#factory` — Machine / Operator Master), floor entry turant chalti hai.
+2. Alert email/backup mein sirf Madsun branding — purana doosri factory ka
+   naam/URL kahin nahi (internal table naam screen par nahi aate).
+3. Return-to-Store: bina issue ya issued se zyada return server rokta hai.
+4. PO cancel / short-close / amend: sirf Manager, reason compulsory,
+   audit log mein darj, PR balance ke liye wapas Approved.
+5. PO qty approved PR se zyada nahi banti (form par live warning + server check).
+6. Import page se Master Data Template (.xlsx, 5 sheet) download hota hai.
+
 ## Test
 
 ```bash
-npm run test:seed   # teeno niche presets ka seed data check
-npx tsc --noEmit    # type check
-npm run build       # production build
+npm run test:seed    # teeno niche presets ka seed data check
+npm run test:mustfix # must-fix 6 ke server-side test case (34)
+npx tsc --noEmit     # type check
+npm run build        # production build
 ```

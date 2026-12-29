@@ -60,13 +60,26 @@ export interface PurchaseRequisition {
   createdBy?: string; decidedBy?: string;
 }
 export interface POLine { itemId: string; qty: number; rate: number; receivedQty: number; }
+export type POStatus = "Open" | "Partially Received" | "Closed" | "Cancelled" | "Short Closed";
+export interface POAmendment {
+  date: string; by: string; reason: string;
+  changes: string[];
+}
 export interface PurchaseOrder extends FirmRef {
   id: string; number: string; date: string; supplierId: string; prId?: string;
-  expectedDate: string; lines: POLine[]; status: "Open" | "Partially Received" | "Closed";
+  expectedDate: string; lines: POLine[]; status: POStatus;
   approvedBy: string; createdBy?: string;
   /** Manager direct PO (no PR) — reason is compulsory and audit-visible. */
   directReason?: string;
+  /** Manager cancel / short-close — reason compulsory, audit-visible.
+   *  Cancelled = kuch receive nahi hua, poora PO band.
+   *  Short Closed = kuch receive hua, baaki qty supplier nahi bhejega. */
+  closureReason?: string; closedBy?: string; closedDate?: string;
+  amendments?: POAmendment[];
 }
+/** PO abhi zinda hai (gate entry / pending delivery ho sakti hai)? */
+export const isOpenPO = (p: PurchaseOrder) =>
+  p.status === "Open" || p.status === "Partially Received";
 export interface GateEntry extends FirmRef {
   id: string; number: string; date: string; poId: string; supplierInvoice: string;
   vehicle: string; lines: { itemId: string; qty: number }[]; status: "Awaiting QC" | "QC Done"; createdBy?: string;
@@ -182,6 +195,10 @@ export interface DB {
   finishedUnits: FinishedUnit[]; dispatches: Dispatch[]; salesReturns: SalesReturn[];
   challans: Challan[]; challanReturns: ChallanReturn[]; purchaseReturns: PurchaseReturn[];
   floorEntries: FloorEntry[];
+  /** Factory Board masters — Manager nayi machine/operator yahan add karta
+   *  hai, tabhi floor entry dropdown mein aata hai (go-live blocker fix). */
+  machines: string[];
+  operators: string[];
   firms: Firm[];
   counters: Record<string, number>;
 }

@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { Badge } from "@/components/ui";
+import { downloadWorkbookXLSX } from "@/lib/xlsx";
+import { IMPORT_TEMPLATE_FILENAME, importTemplateSheets } from "@/lib/import-template";
 
 interface PlanRow {
   sheet: string; row: number; kind: string;
@@ -77,6 +79,17 @@ export default function ImportPage() {
       {msg && <div className="alert alert-ok">{msg}</div>}
 
       <section className="card">
+        <h2>Step 1 — Template download karo</h2>
+        <p className="muted">Ek hi Excel file mein 5 sheet milengi — Item Master, Supplier Master,
+          Customer Master, Job Master, Opening Stock. Apna data bharo, EXAMPLE wali row
+          import mein khud skip ho jayegi. Phir Step 2 mein wahi file upload karo.</p>
+        <button type="button" className="btn"
+          onClick={() => downloadWorkbookXLSX(IMPORT_TEMPLATE_FILENAME, importTemplateSheets())}>
+          ⬇ Master Data Template (.xlsx) Download Karo</button>
+      </section>
+
+      <section className="card mt">
+        <h2>Step 2 — Bhari hui file upload karo</h2>
         <div className="form-grid">
           <label className="field"><span>Excel / CSV file</span>
             <input type="file" accept=".xlsx,.csv" disabled={busy}

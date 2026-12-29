@@ -54,6 +54,8 @@ for (const niche of NICHE_IDS) {
     factoryToday: board.todayEntries.length >= 4 && board.todayTarget > board.todayGood &&
       board.downtimeToday > 0 && board.machines.length >= 4,
     factoryStuckJob: board.stuckJobs.some((x) => x.stuckDays >= 2),
+    machineOperatorMaster: db.machines.length >= 4 && db.operators.length >= 4 &&
+      db.floorEntries.every((e) => db.machines.includes(e.machine) && db.operators.includes(e.operator)),
     pieceRateQcOnly: board.operators.length >= 4 &&
       board.operators.some((o) => o.advance > 0 && o.net === o.earned - o.advance),
     // 6. Soya hua paisa

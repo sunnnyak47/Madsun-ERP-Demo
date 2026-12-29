@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useStore, stockOf, poPendingQty } from "@/lib/store";
-import { fmtDate, inr, todayISO } from "@/lib/types";
+import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { Badge, StockCell, statusTone } from "@/components/ui";
 
 import { downloadCSV, downloadXLSX } from "@/lib/xlsx";
@@ -18,7 +18,7 @@ export default function Reports() {
   const isManager = role === "manager";
   const today = todayISO();
   const low = db.items.filter((i) => stockOf(db, i.id) <= i.reorderLevel);
-  const openPOs = db.pos.filter((p) => p.status !== "Closed");
+  const openPOs = db.pos.filter((p) => isOpenPO(p));
   const item = (id: string) => db.items.find((i) => i.id === id);
   const supplier = (id: string) => db.suppliers.find((s) => s.id === id)?.name ?? "-";
   const totalValue = db.items.reduce((s, i) => s + stockOf(db, i.id) * i.rate, 0);

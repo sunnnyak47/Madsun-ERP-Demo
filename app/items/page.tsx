@@ -6,7 +6,7 @@ import { todayISO } from "@/lib/types";
 import { useFilterParam } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
 import type { Category, IssueType } from "@/lib/types";
-import { inr } from "@/lib/types";
+import { inr, isOpenPO } from "@/lib/types";
 import { Badge, Field, StockCell } from "@/components/ui";
 
 const CATS: Category[] = ["Raw Material", "Bought-Out", "Consumable", "Semi-Finished", "Finished Good"];
@@ -34,7 +34,7 @@ export default function Items() {
       if (!it) return "Item not found.";
       if (d.prs.some((r) => r.itemId === it.id && (r.status === "Pending Approval" || r.status === "Approved")))
         return `${it.name} ka PR pehle se approval/PO ke liye pending hai — duplicate PR nahi banaya. Purchase page par dekho.`;
-      const pendingOnPO = d.pos.filter((x) => x.status !== "Closed")
+      const pendingOnPO = d.pos.filter((x) => isOpenPO(x))
         .flatMap((x) => x.lines).filter((l) => l.itemId === it.id)
         .reduce((sum, l) => sum + Math.max(0, l.qty - l.receivedQty), 0);
       const qty = Math.max(it.reorderQty || 0, it.moq || 0, 1);

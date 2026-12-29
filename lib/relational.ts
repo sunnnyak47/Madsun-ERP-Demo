@@ -328,6 +328,15 @@ async function ensureRelationalSchemaOnce(client: Q) {
   ALTER TABLE boss_challan_lines ADD COLUMN IF NOT EXISTS allowed_loss_pct NUMERIC;
   ALTER TABLE boss_production_receipts ADD COLUMN IF NOT EXISTS machine TEXT;
   ALTER TABLE boss_production_receipts ADD COLUMN IF NOT EXISTS operator TEXT;
+  -- Must-fix 29 Dec 2026: machine/operator masters + PO cancel/short-close/amend.
+  CREATE TABLE IF NOT EXISTS boss_factory_masters (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    machines JSONB NOT NULL DEFAULT '[]'::jsonb,
+    operators JSONB NOT NULL DEFAULT '[]'::jsonb);
+  ALTER TABLE boss_purchase_orders ADD COLUMN IF NOT EXISTS closure_reason TEXT;
+  ALTER TABLE boss_purchase_orders ADD COLUMN IF NOT EXISTS closed_by TEXT;
+  ALTER TABLE boss_purchase_orders ADD COLUMN IF NOT EXISTS closed_date TEXT;
+  ALTER TABLE boss_purchase_orders ADD COLUMN IF NOT EXISTS amendments JSONB NOT NULL DEFAULT '[]'::jsonb;
   `);
 }
 
@@ -422,7 +431,7 @@ export async function syncRelational(
       boss_production_receipts, boss_assembly_jobs, boss_boms,
       boss_rejection_notes, boss_grns, boss_gate_entries, boss_purchase_orders,
       boss_floor_entries, boss_purchase_requisitions, boss_jobs, boss_customers,
-      boss_suppliers, boss_items, boss_firms, boss_document_sequences
+      boss_suppliers, boss_items, boss_firms, boss_factory_masters, boss_document_sequences
       RESTART IDENTITY CASCADE`);
   }
 
@@ -455,10 +464,10 @@ export async function syncRelational(
      ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,decided_by=EXCLUDED.decided_by`,
     ch("prs", db.prs).map((p) => [p.id, p.number, p.date, p.itemId, p.qty, p.requestedBy, p.reason, p.status, !!p.auto, p.createdBy ?? null, p.decidedBy ?? null]));
   await upsert(client,
-    `INSERT INTO boss_purchase_orders (id,number,date,supplier_id,pr_id,expected_date,status,approved_by,created_by,direct_reason,firm_id,firm_snapshot)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
-     ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,expected_date=EXCLUDED.expected_date,approved_by=EXCLUDED.approved_by,direct_reason=EXCLUDED.direct_reason`,
-    ch("pos", db.pos).map((p) => [p.id, p.number, p.date, p.supplierId, p.prId ?? null, p.expectedDate, p.status, p.approvedBy, p.createdBy ?? null, p.directReason ?? null, p.firmId ?? null, p.firmSnapshot ? JSON.stringify(p.firmSnapshot) : null]));
+    `INSERT INTO boss_purchase_orders (id,number,date,supplier_id,pr_id,expected_date,status,approved_by,created_by,direct_reason,firm_id,firm_snapshot,closure_reason,closed_by,closed_date,amendments)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16::jsonb)
+     ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,expected_date=EXCLUDED.expected_date,approved_by=EXCLUDED.approved_by,direct_reason=EXCLUDED.direct_reason,closure_reason=EXCLUDED.closure_reason,closed_by=EXCLUDED.closed_by,closed_date=EXCLUDED.closed_date,amendments=EXCLUDED.amendments`,
+    ch("pos", db.pos).map((p) => [p.id, p.number, p.date, p.supplierId, p.prId ?? null, p.expectedDate, p.status, p.approvedBy, p.createdBy ?? null, p.directReason ?? null, p.firmId ?? null, p.firmSnapshot ? JSON.stringify(p.firmSnapshot) : null, p.closureReason ?? null, p.closedBy ?? null, p.closedDate ?? null, JSON.stringify(p.amendments ?? [])]));
   await upsert(client,
     `INSERT INTO boss_gate_entries (id,number,date,po_id,supplier_invoice,vehicle,status,created_by,kind,replacement_for_rejection_id,replacement_for_purchase_return_id,firm_id,firm_snapshot,invoice_date,transporter,qc_inspector,qc_remarks)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,qc_inspector=EXCLUDED.qc_inspector,qc_remarks=EXCLUDED.qc_remarks`,
@@ -528,6 +537,11 @@ export async function syncRelational(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (id) DO UPDATE SET date=EXCLUDED.date,job_id=EXCLUDED.job_id,machine=EXCLUDED.machine,operator=EXCLUDED.operator,stage=EXCLUDED.stage,target_qty=EXCLUDED.target_qty,good_qty=EXCLUDED.good_qty,reject_qty=EXCLUDED.reject_qty,downtime_mins=EXCLUDED.downtime_mins,downtime_reason=EXCLUDED.downtime_reason,piece_rate=EXCLUDED.piece_rate,advance=EXCLUDED.advance`,
     ch("floorEntries", db.floorEntries ?? []).map((e) => [e.id, e.date, e.jobId ?? null, e.machine, e.operator, e.stage ?? null, e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.downtimeReason ?? null, e.pieceRate, e.advance ?? 0, e.createdBy ?? null]));
+
+  await client.query(
+    `INSERT INTO boss_factory_masters (id, machines, operators) VALUES (1, $1::jsonb, $2::jsonb)
+     ON CONFLICT (id) DO UPDATE SET machines=EXCLUDED.machines, operators=EXCLUDED.operators`,
+    [JSON.stringify(db.machines ?? []), JSON.stringify(db.operators ?? [])]);
 
   // Lines: replace per parent (received/returned quantities legitimately change).
   const lines = async (table: string, parentCol: string, parentId: string, sql: string, rows: unknown[][]) => {
@@ -643,6 +657,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     sequences,
     firms,
     floorEntries,
+    factoryMasters,
   ] = await Promise.all([
     q("SELECT * FROM boss_items ORDER BY code"),
     q("SELECT * FROM boss_suppliers ORDER BY name"),
@@ -677,6 +692,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     q("SELECT * FROM boss_document_sequences"),
     q("SELECT * FROM boss_firms ORDER BY is_default DESC, name").catch(() => []),
     q("SELECT * FROM boss_floor_entries ORDER BY date DESC").catch(() => []),
+    q("SELECT machines, operators FROM boss_factory_masters WHERE id = 1").catch(() => []),
   ]);
   const by = <T,>(rows: Record<string, unknown>[], key: string, map: (r: Record<string, unknown>) => T) => {
     const m = new Map<string, T[]>();
@@ -700,7 +716,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     customers: customers.map((r) => ({ id: s(r.id), name: s(r.name), gst: s(r.gst), address: s(r.address), phone: s(r.phone), email: s(r.email), deleted: r.deleted === true })),
     jobs: jobs.map((r) => ({ id: s(r.id), code: s(r.code), name: s(r.name), customer: s(r.customer), status: s(r.status) as DB["jobs"][0]["status"], deleted: r.deleted === true, firmId: opt(r.firm_id), stage: opt(r.stage), stageSince: opt(r.stage_since), machine: opt(r.machine), operator: opt(r.operator), targetQty: r.target_qty == null ? undefined : n(r.target_qty), doneQty: r.done_qty == null ? undefined : n(r.done_qty) })),
     prs: prs.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), itemId: s(r.item_id), qty: n(r.qty), requestedBy: s(r.requested_by), reason: s(r.reason), status: s(r.status) as DB["prs"][0]["status"], auto: r.auto === true, createdBy: opt(r.created_by), decidedBy: opt(r.decided_by) })),
-    pos: pos.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), supplierId: s(r.supplier_id), prId: opt(r.pr_id), expectedDate: s(r.expected_date), status: s(r.status) as DB["pos"][0]["status"], approvedBy: s(r.approved_by), createdBy: opt(r.created_by), directReason: opt(r.direct_reason), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["pos"][0]["firmSnapshot"]) ?? undefined, lines: poL.get(s(r.id)) ?? [] })),
+    pos: pos.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), supplierId: s(r.supplier_id), prId: opt(r.pr_id), expectedDate: s(r.expected_date), status: s(r.status) as DB["pos"][0]["status"], approvedBy: s(r.approved_by), createdBy: opt(r.created_by), directReason: opt(r.direct_reason), closureReason: opt(r.closure_reason), closedBy: opt(r.closed_by), closedDate: opt(r.closed_date), amendments: (r.amendments as DB["pos"][0]["amendments"]) ?? [], firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["pos"][0]["firmSnapshot"]) ?? undefined, lines: poL.get(s(r.id)) ?? [] })),
     gateEntries: gates.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), supplierInvoice: s(r.supplier_invoice), vehicle: s(r.vehicle), status: s(r.status) as DB["gateEntries"][0]["status"], createdBy: opt(r.created_by), kind: (s(r.kind) || "Normal") as DB["gateEntries"][0]["kind"], replacementForRejectionId: opt(r.replacement_for_rejection_id), replacementForPurchaseReturnId: opt(r.replacement_for_purchase_return_id), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["gateEntries"][0]["firmSnapshot"]) ?? undefined, invoiceDate: opt(r.invoice_date), transporter: opt(r.transporter), qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: gateL.get(s(r.id)) ?? [] })),
     grns: grns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), gateEntryId: s(r.gate_entry_id), billReceived: r.bill_received === true, billNumber: opt(r.bill_number), billReceivedDate: opt(r.bill_received_date), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["grns"][0]["firmSnapshot"]) ?? undefined, qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: grnL.get(s(r.id)) ?? [] })),
     rejections: rejections.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), grnId: s(r.grn_id), poId: s(r.po_id), createdBy: opt(r.created_by), gateEntryId: opt(r.gate_entry_id), challanId: opt(r.challan_id), debitNoteNumber: opt(r.debit_note_number), debitNoteDate: opt(r.debit_note_date), debitNoteAmount: r.debit_note_amount == null ? undefined : n(r.debit_note_amount), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["rejections"][0]["firmSnapshot"]) ?? undefined, lines: rejL.get(s(r.id)) ?? [] })),
@@ -717,6 +733,10 @@ export async function loadRelational(client: Q): Promise<DB> {
     purchaseReturns: purchaseReturns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), grnId: s(r.grn_id), supplierId: s(r.supplier_id), reason: s(r.reason), createdBy: opt(r.created_by), challanId: opt(r.challan_id), debitNoteNumber: opt(r.debit_note_number), debitNoteDate: opt(r.debit_note_date), debitNoteAmount: r.debit_note_amount == null ? undefined : n(r.debit_note_amount), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["purchaseReturns"][0]["firmSnapshot"]) ?? undefined, lines: prrL.get(s(r.id)) ?? [] })),
     firms: firms.map((r) => ({ id: s(r.id), name: s(r.name), address: s(r.billing_address) || s(r.address), billingAddress: s(r.billing_address) || s(r.address), deliveryAddress: s(r.delivery_address), gstin: s(r.gstin), state: s(r.state), stateCode: s(r.state_code), pan: s(r.pan), phone: s(r.phone), email: s(r.email), bankDetails: s(r.bank_details), terms: s(r.terms), isDefault: r.is_default === true, deleted: r.deleted === true })),
     floorEntries: floorEntries.map((r) => ({ id: s(r.id), date: s(r.date), jobId: opt(r.job_id), machine: s(r.machine), operator: s(r.operator), stage: opt(r.stage), targetQty: n(r.target_qty), goodQty: n(r.good_qty), rejectQty: n(r.reject_qty), downtimeMins: n(r.downtime_mins), downtimeReason: opt(r.downtime_reason), pieceRate: n(r.piece_rate), advance: n(r.advance), createdBy: opt(r.created_by) })),
+    // Row hi nahi hai (purana DB) to undefined — normalizeDB floor/job
+    // se master bana lega. Row hai to list hi sach hai, khaali bhi.
+    machines: factoryMasters[0] ? ((factoryMasters[0].machines as string[]) ?? []) : undefined,
+    operators: factoryMasters[0] ? ((factoryMasters[0].operators as string[]) ?? []) : undefined,
     counters: Object.fromEntries(sequences.map((r) => [s(r.prefix), n(r.last_value)])),
   } as DB);
 }
@@ -733,11 +753,27 @@ export async function audit(
      after === undefined ? null : JSON.stringify(after)]);
 }
 
-/** Human-readable diff summary for the audit log (counts only, no rates). */
+/** Human-readable diff summary for the audit log (counts only, no rates).
+ *  PO cancel/short-close/amend aur machine/operator add naam ke saath
+ *  aata hai — owner ko audit mein saaf dikhna chahiye kya hua. */
 export function diffSummary(prev: DB, next: DB): string {
   const parts: string[] = [];
   const keys = Object.keys(stateCounts(next)) as (keyof ReturnType<typeof stateCounts>)[];
   const a = stateCounts(prev), b = stateCounts(next);
   for (const k of keys) if (a[k] !== b[k]) parts.push(`${k} ${a[k]}→${b[k]}`);
+  const prevPo = new Map(prev.pos.map((p) => [p.id, p]));
+  for (const po of next.pos) {
+    const before = prevPo.get(po.id);
+    if (!before) continue;
+    if (before.status !== po.status && (po.status === "Cancelled" || po.status === "Short Closed"))
+      parts.push(`${po.number} ${po.status}${po.closureReason ? `: ${po.closureReason}` : ""}`);
+    const newAmendments = (po.amendments ?? []).slice((before.amendments ?? []).length);
+    for (const am of newAmendments)
+      parts.push(`${po.number} amended (${am.changes.join("; ")}): ${am.reason}`);
+  }
+  for (const m of next.machines ?? [])
+    if (!(prev.machines ?? []).includes(m)) parts.push(`Machine added: ${m}`);
+  for (const o of next.operators ?? [])
+    if (!(prev.operators ?? []).includes(o)) parts.push(`Operator added: ${o}`);
   return parts.length ? parts.join(", ") : "record update";
 }

@@ -4,7 +4,7 @@ import { getPool } from "./db";
 import { appEnv, emailSuppressed } from "./env";
 import { loadState, writeAudit } from "./server-state";
 import type { AuthUser, DB, Role } from "./types";
-import { COMPANY, ROLE_LABEL, inr } from "./types";
+import { COMPANY, ROLE_LABEL, inr, isOpenPO } from "./types";
 import { rateHikes, deadStock } from "./owner-control";
 
 /**
@@ -145,7 +145,7 @@ export function emailConfig(): EmailConfig {
   const environment = appEnv();
   const from = process.env.EMAIL_FROM || process.env.RESEND_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || "";
   if (process.env.ALERT_EMAIL_MOCK)
-    return { configured: true, provider: "mock (test only)", from: from || "alerts@bossengineers.local", suppressed, environment };
+    return { configured: true, provider: "mock (test only)", from: from || "alerts@madsun-factory-erp.local", suppressed, environment };
   if (process.env.RESEND_API_KEY && from)
     return { configured: true, provider: "Resend", from, suppressed, environment };
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && from)
@@ -157,8 +157,11 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 export function siteUrl(): string {
+  // Client ka apna deployment URL env se aata hai. Purana doosri factory ka
+  // URL fallback hata diya — bina env ke link Madsun site par jata hai,
+  // kisi aur factory ke software par kabhi nahi.
   return (process.env.NEXT_PUBLIC_SITE_URL || process.env.SITE_URL ||
-    "https://boss-engineers-store-management.vercel.app").replace(/\/$/, "");
+    "https://madsunmedia.com").replace(/\/$/, "");
 }
 
 function emailHtml(subject: string, lines: string[]): string {
@@ -166,8 +169,8 @@ function emailHtml(subject: string, lines: string[]): string {
     `<li style="margin:6px 0">${esc(l)}</li>`).join("");
   return `<div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#17202b">
   <div style="background:#0b3a63;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0">
-    <div style="font-family:Georgia,serif;font-size:22px;font-weight:bold;letter-spacing:.5px">BOSS ENGINEERS</div>
-    <div style="opacity:.85;font-size:13px">Store Management System — Alert</div>
+    <div style="font-family:Georgia,serif;font-size:22px;font-weight:bold;letter-spacing:.5px">MADSUN FACTORY ERP</div>
+    <div style="opacity:.85;font-size:13px">Factory Store &amp; Job-Work Control — Alert</div>
   </div>
   <div style="border:1px solid #e2e8f0;border-top:none;padding:18px 20px;border-radius:0 0 10px 10px">
     <h2 style="margin:0 0 10px;font-size:17px">${esc(subject)}</h2>
@@ -279,7 +282,7 @@ export function computeAlertEvents(db: DB, today = istDate()): AlertEvent[] {
 
   // PO delivery overdue → Purchase + Manager (daily while overdue)
   for (const po of db.pos) {
-    if (po.status === "Closed" || !po.expectedDate || po.expectedDate >= today) continue;
+    if (!isOpenPO(po) || !po.expectedDate || po.expectedDate >= today) continue;
     const pending = po.lines.reduce((s, l) => s + Math.max(0, l.qty - l.receivedQty), 0);
     if (pending <= 0) continue;
     events.push({

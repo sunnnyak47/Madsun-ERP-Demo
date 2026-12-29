@@ -17,7 +17,7 @@ export async function GET() {
   return new NextResponse(JSON.stringify(backup, null, 2), {
     headers: {
       "Content-Type": "application/json",
-      "Content-Disposition": `attachment; filename="boss-engineers-backup-${date}.json"`,
+      "Content-Disposition": `attachment; filename="madsun-factory-erp-backup-${date}.json"`,
       "Cache-Control": "no-store",
     },
   });

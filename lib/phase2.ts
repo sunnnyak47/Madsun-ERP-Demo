@@ -1,5 +1,5 @@
 import type { DB, Item } from "./types";
-import { todayISO } from "./types";
+import { isOpenPO, todayISO } from "./types";
 import { normalizeFirms } from "./firms";
 
 /**
@@ -17,6 +17,24 @@ export function normalizeDB(db: DB): DB {
    "productionReceipts", "finishedUnits", "dispatches", "salesReturns",
    "challans", "challanReturns", "purchaseReturns", "floorEntries", "firms"].forEach(arr);
   if (!d.counters || typeof d.counters !== "object") d.counters = {};
+  // Machine/operator masters: purane data mein list nahi thi — floor
+  // entries aur jobs se naam utha kar master bana do, taaki dropdown
+  // khaali na rahe. Naya naam Manager Factory Board se add karega.
+  const masterList = (key: "machines" | "operators", pick: (x: { machine?: string; operator?: string }) => string | undefined) => {
+    const names = new Set<string>();
+    if (Array.isArray(d[key])) {
+      // Master maujood hai — wahi sach hai. Floor entry ka naam chup-chaap
+      // master mein nahi ghusega, warna Manager-control bekaar ho jayega.
+      for (const v of d[key] as unknown[]) if (typeof v === "string" && v.trim()) names.add(v.trim());
+    } else {
+      // Purana data jismein master tha hi nahi — ek baar floor/job se banao.
+      for (const e of db.floorEntries ?? []) { const v = pick(e); if (v?.trim()) names.add(v.trim()); }
+      for (const j of db.jobs ?? []) { const v = pick(j); if (v?.trim()) names.add(v.trim()); }
+    }
+    d[key] = [...names].sort((a, b) => a.localeCompare(b));
+  };
+  masterList("machines", (x) => x.machine);
+  masterList("operators", (x) => x.operator);
   for (const item of db.items) {
     if (typeof item.avgDailyUse !== "number") item.avgDailyUse = 0;
     if (typeof item.deliveryDays !== "number") item.deliveryDays = 0;
@@ -75,7 +93,7 @@ export function runAutoPR(db: DB, today = todayISO()): string[] {
     const stock = stockOfDb(db, item.id);
     if (stock > item.reorderLevel) continue;
     const suggestedQty = Math.max(item.reorderQty || 0, item.moq || 0, 1);
-    const poCover = db.pos.filter((p) => p.status !== "Closed")
+    const poCover = db.pos.filter((p) => isOpenPO(p))
       .flatMap((p) => p.lines).filter((l) => l.itemId === item.id)
       .reduce((s, l) => s + Math.max(0, l.qty - l.receivedQty), 0);
     const prCover = db.prs
@@ -114,4 +132,19 @@ export function issuedToAssembly(db: DB, assemblyJobId: string, itemId: string):
   return db.movements
     .filter((m) => m.jobId === assemblyJobId && m.itemId === itemId && m.type === "Material Issue")
     .reduce((s, m) => s + m.qty, 0);
+}
+
+/** Return-to-Store cap: kitna maal wapas aa sakta hai.
+ *  Job-wise item usi job ke net issued se bandha hai; bulk item kul
+ *  consumable issue se. Server bhi yahi hisaab dobara check karta hai. */
+export function returnableQty(db: DB, itemId: string, jobId?: string) {
+  const scope = (m: DB["movements"][number]) =>
+    m.itemId === itemId && (jobId ? m.jobId === jobId : !m.jobId);
+  const issued = db.movements
+    .filter((m) => scope(m) && (m.type === "Material Issue" || m.type === "Consumable Issue"))
+    .reduce((s, m) => s + m.qty, 0);
+  const returned = db.movements
+    .filter((m) => scope(m) && m.type === "Return to Store")
+    .reduce((s, m) => s + m.qty, 0);
+  return { issued, returned, returnable: Math.max(0, Math.round((issued - returned) * 1000) / 1000) };
 }

@@ -313,6 +313,7 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
     movements, ledger, boms, assemblyJobs, productionReceipts,
     finishedUnits, dispatches, salesReturns: [], challans, challanReturns,
     purchaseReturns: [], floorEntries,
+    machines: [...p.machines], operators: [...p.operators],
     firms: [{
       id: "firm-demo", name: p.firmName,
       address: p.firmAddress, billingAddress: p.firmAddress, deliveryAddress: p.firmAddress,

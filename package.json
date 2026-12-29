@@ -21,7 +21,8 @@
     "build": "next build",
     "dev": "next dev",
     "start": "next start",
-    "test:seed": "node --experimental-strip-types scripts/seed-check.mjs"
+    "test:seed": "node --experimental-strip-types scripts/seed-check.mjs",
+    "test:mustfix": "node scripts/mustfix-check.mjs"
   },
   "version": "0.1.0"
 }

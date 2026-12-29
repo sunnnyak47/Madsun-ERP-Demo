@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useStore, stockOf, poPendingQty } from "@/lib/store";
-import { fmtDate, inr, todayISO } from "@/lib/types";
+import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { Badge, StockCell, statusTone } from "@/components/ui";
 import { ControlTower, DailySummary } from "@/components/ControlTower";
 
@@ -11,7 +11,7 @@ export default function Dashboard() {
   const activeItems = db.items.filter((i) => !i.deleted);
   const low = activeItems.filter((i) => stockOf(db, i.id) <= i.reorderLevel)
     .sort((a, b) => (stockOf(db, a.id) - a.reorderLevel) - (stockOf(db, b.id) - b.reorderLevel));
-  const openPOs = db.pos.filter((p) => p.status !== "Closed");
+  const openPOs = db.pos.filter((p) => isOpenPO(p));
   const overdue = openPOs.filter((p) => p.expectedDate < today && poPendingQty(p) > 0);
   const pendingPR = db.prs.filter((p) => p.status === "Pending Approval");
   const autoPR = pendingPR.filter((p) => p.auto);

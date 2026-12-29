@@ -1,5 +1,5 @@
 import type { DB, Item } from "./types.ts";
-import { fmtDate, inr, todayISO } from "./types.ts";
+import { fmtDate, inr, isOpenPO, todayISO } from "./types.ts";
 
 /**
  * Owner Control — "factory jeb mein" wale hisaab, ek jagah.
@@ -201,7 +201,7 @@ export interface StockoutRow {
   poMessage: string; poLink: string;
 }
 export function openPoCover(db: DB, itemId: string) {
-  const pos = db.pos.filter((p) => p.status !== "Closed" &&
+  const pos = db.pos.filter((p) => isOpenPO(p) &&
     p.lines.some((l) => l.itemId === itemId && l.qty > l.receivedQty));
   return {
     qty: pos.flatMap((p) => p.lines).filter((l) => l.itemId === itemId)
@@ -405,7 +405,7 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     href: "/control#rate", action: "Rate dekho", tone: "amber",
   });
 
-  const overduePO = db.pos.filter((p) => p.status !== "Closed" && p.expectedDate < today &&
+  const overduePO = db.pos.filter((p) => isOpenPO(p) && p.expectedDate < today &&
     p.lines.some((l) => l.qty > l.receivedQty));
   if (overduePO.length) rows.push({
     key: "po", icon: "🚚", title: `Supplier delivery overdue — ${overduePO.length} PO`,

@@ -532,7 +532,7 @@ export function emptyDB(): DB {
     gateEntries: [], grns: [], rejections: [], movements: [], ledger: [],
     boms: [], assemblyJobs: [], productionReceipts: [], finishedUnits: [],
     dispatches: [], salesReturns: [], challans: [], challanReturns: [],
-    purchaseReturns: [], floorEntries: [], firms: [], counters: {},
+    purchaseReturns: [], floorEntries: [], machines: [], operators: [], firms: [], counters: {},
   } as DB);
 }
 
@@ -551,6 +551,8 @@ export async function cleanStart(actor: string): Promise<{ version: number; clea
     const cleared = stateCounts(prev);
     const next = emptyDB();
     next.firms = JSON.parse(JSON.stringify(prev.firms ?? [])); // company profiles survive clean-start
+    next.machines = [...(prev.machines ?? [])]; // factory setup hai, business data nahi
+    next.operators = [...(prev.operators ?? [])];
     normalizeDB(next);
     await syncRelational(client, next, { forceLedgerRewrite: true });
     await client.query("DELETE FROM boss_document_sequences");
@@ -826,7 +828,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     "gateEntries", "grns", "rejections", "movements", "ledger",
     "boms", "assemblyJobs", "productionReceipts", "finishedUnits",
     "dispatches", "salesReturns", "challans", "challanReturns", "purchaseReturns",
-    "floorEntries", "firms",
+    "floorEntries", "firms", "machines", "operators",
   ];
   for (const key of arrays) {
     if (!Array.isArray(next[key])) return `Invalid data: ${key} is missing.`;
@@ -915,19 +917,66 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         return `A posted ${label} cannot be edited except its workflow status.`;
     }
   }
-  // PO: only status + received quantities move forward.
+  // PO: status/received aage badhta hai. Manager reason ke saath cancel,
+  // short-close ya amend (qty/rate/expected date) kar sakta hai — har
+  // badlav amendments/closure mein likha jata hai, audit log mein aata hai.
   {
     const map = new Map(next.pos.map((x) => [x.id, x]));
+    const editable = ["status", "lines", "expectedDate", "closureReason",
+      "closedBy", "closedDate", "amendments"];
     for (const old of prev.pos) {
       const cur = map.get(old.id)!;
-      if (!same(strip(old as never, ["status", "lines"]), strip(cur as never, ["status", "lines"])))
-        return "A purchase order cannot be edited after release.";
+      if (!same(strip(old as never, editable), strip(cur as never, editable)))
+        return "A purchase order cannot be edited after release except Manager amend/cancel with reason.";
       if (old.lines.length !== cur.lines.length) return "Purchase order lines cannot be added or removed after release.";
+      const awaitingQty = (itemId: string) => next.gateEntries
+        .filter((g) => g.poId === old.id && g.status === "Awaiting QC" && g.kind !== "Replacement")
+        .flatMap((g) => g.lines).filter((l) => l.itemId === itemId)
+        .reduce((s, l) => s + l.qty, 0);
+      const lineChanged = cur.lines.some((b, i) =>
+        b.itemId !== old.lines[i].itemId || b.qty !== old.lines[i].qty || b.rate !== old.lines[i].rate);
+      const dateChanged = cur.expectedDate !== old.expectedDate;
+      const newAmendments = (cur.amendments ?? []).slice((old.amendments ?? []).length);
+      if ((lineChanged || dateChanged) && newAmendments.length === 0)
+        return `${cur.number}: PO amend karne par reason compulsory hai — bina reason qty/rate/date nahi badlega.`;
+      if (newAmendments.length > 0) {
+        if (role !== "manager") return "PO amend sirf Manager kar sakta hai.";
+        if (old.status === "Closed" || old.status === "Cancelled" || old.status === "Short Closed")
+          return `${cur.number}: band PO amend nahi hota. Naya PO banao.`;
+        if (newAmendments.some((a) => !a.reason?.trim() || !a.changes?.length))
+          return `${cur.number}: amendment ka reason aur kya badla, dono likhna compulsory hai.`;
+      }
       for (let i = 0; i < old.lines.length; i++) {
         const a = old.lines[i], b = cur.lines[i];
-        if (a.itemId !== b.itemId || a.qty !== b.qty || a.rate !== b.rate)
-          return "Purchase order lines cannot be edited after release.";
+        if (a.itemId !== b.itemId) return "Purchase order item cannot be changed after release.";
+        if (!(b.qty > 0) || !(b.rate >= 0)) return `${cur.number}: qty 0 se zyada aur rate 0 ya zyada hona chahiye.`;
         if (b.receivedQty < a.receivedQty) return "PO received quantity cannot go backwards.";
+        const committed = b.receivedQty + awaitingQty(b.itemId);
+        if (b.qty < committed - 1e-9)
+          return `${cur.number}: qty ${b.qty} received + gate par aaye ${committed} se kam nahi ho sakti.`;
+      }
+      if (old.status !== cur.status) {
+        const closing = cur.status === "Cancelled" || cur.status === "Short Closed";
+        if (closing) {
+          if (role !== "manager") return "PO cancel/short-close sirf Manager kar sakta hai.";
+          if (!cur.closureReason?.trim())
+            return `${cur.number}: cancel/short-close ka reason compulsory hai.`;
+          if (old.status === "Closed" || old.status === "Cancelled" || old.status === "Short Closed")
+            return `${cur.number}: band PO dobara band nahi hota.`;
+          const received = cur.lines.reduce((s, l) => s + l.receivedQty, 0);
+          const awaiting = cur.lines.reduce((s, l) => s + awaitingQty(l.itemId), 0);
+          if (awaiting > 0)
+            return `${cur.number}: gate par maal QC ke liye pending hai — pehle QC/GRN karo, phir PO band karo.`;
+          if (cur.status === "Cancelled" && received > 0)
+            return `${cur.number}: kuch maal receive ho chuka hai — Cancel nahi, Short Close karo.`;
+          if (cur.status === "Short Closed" && received <= 0)
+            return `${cur.number}: kuch receive hi nahi hua — Short Close nahi, Cancel karo.`;
+          if (cur.status === "Short Closed" &&
+              cur.lines.every((l) => l.receivedQty >= l.qty))
+            return `${cur.number}: poora maal aa chuka hai, PO khud Closed hai.`;
+        } else if (old.status === "Cancelled" || old.status === "Short Closed" || old.status === "Closed") {
+          return `${cur.number}: band PO dobara khola nahi ja sakta. Naya PO banao.`;
+        }
       }
     }
   }
@@ -1056,6 +1105,15 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     const decided = pr.status === "Approved" || pr.status === "Rejected";
     if (decided && (!before || before.status === "Pending Approval") && role !== "manager")
       return "Only the Manager can approve or reject a purchase requisition.";
+    // PO cancel/short-close par PR balance ke liye wapas Approved hota hai —
+    // sirf Manager, aur sirf jab usi save mein linked PO band hua ho.
+    if (before?.status === "PO Created" && pr.status === "Approved") {
+      const poClosedNow = next.pos.some((po) => po.prId === pr.id &&
+        (po.status === "Cancelled" || po.status === "Short Closed") &&
+        prev.pos.find((x) => x.id === po.id)?.status !== po.status);
+      if (role !== "manager" || !poClosedNow)
+        return `${pr.number}: PR wapas Approved sirf Manager PO cancel/short-close ke saath kar sakta hai.`;
+    }
   }
 
   // GRN cannot accept/reject more than what arrived at the gate.
@@ -1144,6 +1202,33 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (m.type === "Stock Adjustment" && !m.reason)
       return `${m.number}: reason is compulsory for stock adjustment.`;
   }
+  // Return-to-Store control: bina issue return nahi, issued se zyada
+  // return nahi. Job-wise item ka return usi job ke net issued se bandha
+  // hai; bulk item ka return kul consumable issue se. Naye return par
+  // check hai — purane record chhede nahi jaate.
+  {
+    const prevMovementIds = new Set(prev.movements.map((m) => m.id));
+    for (const m of next.movements) {
+      if (m.type !== "Return to Store" || prevMovementIds.has(m.id)) continue;
+      const item = itemById.get(m.itemId)!;
+      if (!(m.qty > 0)) return `${m.number}: return quantity 0 se zyada honi chahiye.`;
+      if (item.issueType === "Job-wise" && !m.jobId)
+        return `${m.number}: ${item.name} job-wise item hai — return par job number compulsory hai, bina job return nahi hoga.`;
+      const scope = (x: DB["movements"][number]) =>
+        x.itemId === m.itemId && (m.jobId ? x.jobId === m.jobId : !x.jobId);
+      const issued = next.movements
+        .filter((x) => scope(x) && (x.type === "Material Issue" || x.type === "Consumable Issue"))
+        .reduce((s, x) => s + x.qty, 0);
+      const returnedBefore = prev.movements
+        .filter((x) => scope(x) && x.type === "Return to Store")
+        .reduce((s, x) => s + x.qty, 0);
+      const returnable = Math.round((issued - returnedBefore) * 1000) / 1000;
+      if (issued <= 0)
+        return `${m.number}: ${item.name} ${m.jobId ? "is job par" : ""} issue hi nahi hua — bina issue return daal kar stock nahi badh sakta. Return blocked.`;
+      if (m.qty > returnable + 1e-9)
+        return `${m.number}: return ${m.qty} ${item.unit} issued se zyada hai. Kul issue ${issued}, pehle return ${returnedBefore} — ab sirf ${Math.max(0, returnable)} ${item.unit} wapas aa sakta hai.`;
+    }
+  }
 
   /* ---------- Phase 2 rules ---------- */
   const newIds = <T extends { id: string }>(before: T[], after: T[]) => {
@@ -1181,9 +1266,29 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
 
   // Floor entry (Factory Board) sanity: machine/operator compulsory,
   // quantities kabhi negative nahi, downtime ho to reason compulsory.
+  // Machine/operator master sirf Manager badalta hai; naam duplicate nahi.
+  for (const [label, before, after] of [
+    ["Machine", prev.machines ?? [], next.machines ?? []],
+    ["Operator", prev.operators ?? [], next.operators ?? []],
+  ] as const) {
+    const seenNames = new Set<string>();
+    for (const name of after) {
+      if (!name?.trim() || name.trim().length > 60)
+        return `${label} ka naam 1-60 character ka hona chahiye.`;
+      const key = name.trim().toLowerCase();
+      if (seenNames.has(key)) return `Duplicate ${label.toLowerCase()}: ${name}`;
+      seenNames.add(key);
+    }
+    if (role !== "manager" && JSON.stringify(before) !== JSON.stringify(after))
+      return `Nayi ${label.toLowerCase()} sirf Manager Factory Board se add kar sakta hai.`;
+  }
   for (const e of next.floorEntries) {
     if (!e.machine?.trim() || !e.operator?.trim())
       return "Floor entry mein machine aur operator ka naam compulsory hai.";
+    if (!(next.machines ?? []).includes(e.machine))
+      return `Machine "${e.machine}" master mein nahi hai — pehle Manager Factory Board se machine add kare.`;
+    if (!(next.operators ?? []).includes(e.operator))
+      return `Operator "${e.operator}" master mein nahi hai — pehle Manager Factory Board se operator add kare.`;
     for (const v of [e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.pieceRate])
       if (!Number.isFinite(v) || v < 0)
         return `Floor entry (${e.machine} / ${e.operator}) mein galat number hai.`;
@@ -1315,10 +1420,13 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         return `${po.number}: PO must contain the approved PR item.`;
       if (po.lines.some((l) => l.itemId !== prNext.itemId))
         return `${po.number}: extra items need their own approved PR — one PO covers one approved PR item.`;
-      const alreadyOnPO = prev.pos.filter((x) => x.prId === po.prId)
-        .flatMap((x) => x.lines).reduce((s, l) => s + l.qty, 0);
+      // Cancelled PO approval nahi khata; Short Closed sirf received qty
+      // khata hai — balance ke liye naya PO ban sakta hai.
+      const alreadyOnPO = prev.pos.filter((x) => x.prId === po.prId && x.status !== "Cancelled")
+        .flatMap((x) => x.lines.map((l) => ({ ...l, status: x.status })))
+        .reduce((s, l) => s + (l.status === "Short Closed" ? l.receivedQty : l.qty), 0);
       if (alreadyOnPO + prItemQty > prNext.qty + 1e-9)
-        return `${po.number}: PO quantity is more than approved PR quantity ${prNext.qty}.`;
+        return `${po.number}: PO qty ${prItemQty} approved PR ${prNext.number} ki qty ${prNext.qty} se zyada hai (pehle se PO par ${alreadyOnPO}). Zyada chahiye to naya PR Manager se approve karwao.`;
     } else {
       if (role !== "manager")
         return "PO without an approved PR can be released only by the Manager, with a reason. Purchase/Store must first get the PR approved.";
@@ -1327,6 +1435,21 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     }
     if (!po.lines.length || po.lines.some((l) => !(l.qty > 0)))
       return `${po.number}: add at least one item line with quantity.`;
+  }
+
+  // Amend ki hui PO qty bhi approved PR se zyada nahi ja sakti.
+  for (const po of next.pos) {
+    const before = prev.pos.find((x) => x.id === po.id);
+    if (!before || !po.prId) continue;
+    if ((po.amendments ?? []).length <= (before.amendments ?? []).length) continue;
+    const pr = next.prs.find((r) => r.id === po.prId);
+    if (!pr) continue;
+    const others = next.pos.filter((x) => x.id !== po.id && x.prId === po.prId && x.status !== "Cancelled")
+      .flatMap((x) => x.lines.map((l) => ({ ...l, status: x.status })))
+      .reduce((s, l) => s + (l.status === "Short Closed" ? l.receivedQty : l.qty), 0);
+    const mine = po.lines.filter((l) => l.itemId === pr.itemId).reduce((s, l) => s + l.qty, 0);
+    if (others + mine > pr.qty + 1e-9)
+      return `${po.number}: amend qty approved PR ${pr.number} ki qty ${pr.qty} se zyada hai. Zyada chahiye to naya PR approve karwao.`;
   }
 
   // 2) Gate entry quantity server check + replacement gate entries.
@@ -1354,6 +1477,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (!isNew(prev.gateEntries, gate)) continue;
     const po = next.pos.find((x) => x.id === gate.poId);
     if (!po) return `${gate.number}: PO not found.`;
+    if (gate.kind !== "Replacement" &&
+        (po.status === "Cancelled" || po.status === "Short Closed" || po.status === "Closed"))
+      return `${gate.number}: ${po.number} ${po.status} hai — band PO par gate entry nahi hogi.`;
     if (!gate.lines.length || gate.lines.some((l) => !(l.qty > 0)))
       return `${gate.number}: enter received quantity for at least one item.`;
     if (gate.kind === "Replacement") {

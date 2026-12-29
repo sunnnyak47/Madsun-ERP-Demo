@@ -6,7 +6,7 @@ export const Badge = ({ children, tone = "grey" }: { children: React.ReactNode; 
 export const statusTone = (s: string) =>
   /closed|approved|qc done|completed/i.test(s) ? "green"
   : /pending|awaiting|partial|open|in progress/i.test(s) ? "amber"
-  : /rejected/i.test(s) ? "red" : "grey";
+  : /rejected|cancelled/i.test(s) ? "red" : "grey";
 
 export function StockCell({ stock, reorder, unit }: { stock: number; reorder: number; unit: string }) {
   const cls = stock <= 0 ? "stock-zero" : stock <= reorder ? "stock-low" : "";

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore, uid, nextNumber, addLedger, stockOf, issueStock } from "@/lib/store";
 import { fmtDate, todayISO } from "@/lib/types";
-import { issuedToAssembly } from "@/lib/phase2";
+import { issuedToAssembly, returnableQty } from "@/lib/phase2";
 import { Badge, Field } from "@/components/ui";
 import { useQueryParam } from "@/lib/use-filter";
 import FirmSelect from "@/components/FirmSelect";
@@ -52,6 +52,15 @@ export default function Issue() {
         if (it.issueType === "Job-wise") return `${it.name} is a Job-wise item. Use the Material Issue slip with a job number.`;
         if (!f.receiver.trim() || !f.department.trim()) return "Receiver name and department are compulsory for consumable issue.";
         const blocked = issueStock(d, it, qty); if (blocked) return blocked;
+      }
+      if (kind === "Return to Store") {
+        if (it.issueType === "Job-wise" && !f.jobId)
+          return `${it.name} job-wise item hai — return par job number compulsory hai.`;
+        const cap = returnableQty(d, it.id, f.jobId || undefined);
+        if (cap.issued <= 0)
+          return `${it.name} ${f.jobId ? "is job par" : ""} issue hi nahi hua — bina issue return daal kar stock nahi badh sakta. Return blocked.`;
+        if (qty > cap.returnable)
+          return `Return ${qty} ${it.unit} issued se zyada hai. Kul issue ${cap.issued}, pehle return ${cap.returned} — ab sirf ${cap.returnable} ${it.unit} wapas aa sakta hai.`;
       }
       if (kind === "Scrap / Wastage") {
         if (!f.reason.trim()) return "Reason is compulsory for scrap / wastage entry.";
@@ -117,6 +126,12 @@ export default function Issue() {
           {(kind === "Return to Store" || kind === "Scrap / Wastage") && (
             <Field label={kind === "Scrap / Wastage" ? "Reason *" : "Reason"}><input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>)}
         </div>
+        {kind === "Return to Store" && item && (() => {
+          const cap = returnableQty(db, item.id, f.jobId || undefined);
+          return <p className="muted">Return cap: kul issue <strong>{cap.issued} {item.unit}</strong>,
+            pehle return {cap.returned} — ab zyada se zyada <strong>{cap.returnable} {item.unit}</strong> wapas aa sakta hai.
+            Bina issue ya issued se zyada return system rok dega.</p>;
+        })()}
         {item && <p className="muted">Available stock: <strong>{stockOf(db, item.id)} {item.unit}</strong> · Bin {item.binLocation}{item.storeNumber ? ` · Store Number ${item.storeNumber}` : ""}</p>}
         <button className="btn" disabled={saving} onClick={submit}>{saving ? "Please wait…" : `Save ${kind}`}</button>
       </section>

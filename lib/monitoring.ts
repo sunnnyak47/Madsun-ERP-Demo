@@ -85,7 +85,7 @@ async function forwardToSentry(route: string, name: string, message: string) {
       method: "POST",
       headers: {
         "Content-Type": "application/x-sentry-envelope",
-        "X-Sentry-Auth": `Sentry sentry_version=7, sentry_key=${u.username}, sentry_client=boss-store/1.0`,
+        "X-Sentry-Auth": `Sentry sentry_version=7, sentry_key=${u.username}, sentry_client=madsun-factory-erp/1.0`,
       },
       body,
       signal: AbortSignal.timeout(4000),

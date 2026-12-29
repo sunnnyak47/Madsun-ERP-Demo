@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore, uid, nextNumber, addLedger, stockOf } from "@/lib/store";
-import { fmtDate, inr, todayISO } from "@/lib/types";
+import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { Badge, Field, statusTone } from "@/components/ui";
 import PhotoAttach from "@/components/PhotoAttach";
 import PoSend from "@/components/PoSend";
@@ -41,7 +41,7 @@ export default function Purchase() {
   const createPR = () => done(act((d) => {
     const it = d.items.find((i) => i.id === (pr.itemId || d.items[0]?.id));
     if (!it || +pr.qty <= 0) return "Select item and enter quantity.";
-    const pendingOnPO = d.pos.filter((p) => p.status !== "Closed")
+    const pendingOnPO = d.pos.filter((p) => isOpenPO(p))
       .flatMap((p) => p.lines).filter((l) => l.itemId === it.id)
       .reduce((s, l) => s + Math.max(0, l.qty - l.receivedQty), 0);
     if (pendingOnPO >= +pr.qty)
@@ -60,10 +60,19 @@ export default function Purchase() {
   const approvedPRs = db.prs.filter((p) => p.status === "Approved");
   const [po, setPo] = useState({ prId: "", supplierId: "", expectedDate: todayISO(), directReason: "", firmId: "" });
   const [poLines, setPoLines] = useState([{ itemId: "", qty: "", rate: "" }]);
+  // PR par pehle se kitni qty PO ho chuki hai (cancelled nahi ginta,
+  // short-closed sirf received ginta hai — balance dobara order ho sakta hai).
+  const prCommitted = (prId: string, excludePoId?: string) => db.pos
+    .filter((x) => x.prId === prId && x.id !== excludePoId && x.status !== "Cancelled")
+    .flatMap((x) => x.lines.map((l) => ({ ...l, status: x.status })))
+    .reduce((s, l) => s + (l.status === "Short Closed" ? l.receivedQty : l.qty), 0);
   const loadPR = (prId: string) => {
     setPo({ ...po, prId });
     const r = db.prs.find((x) => x.id === prId);
-    if (r) setPoLines([{ itemId: r.itemId, qty: String(r.qty), rate: String(item(r.itemId)?.rate ?? "") }]);
+    if (r) {
+      const balance = Math.max(0, r.qty - prCommitted(r.id));
+      setPoLines([{ itemId: r.itemId, qty: String(balance), rate: String(item(r.itemId)?.rate ?? "") }]);
+    }
   };
   const createPO = () => done(act((d) => {
     if (!po.prId && role !== "manager")
@@ -78,6 +87,15 @@ export default function Purchase() {
     const lines = poLines.filter((l) => +l.qty > 0).map((l) => ({
       itemId: l.itemId || d.items[0].id, qty: +l.qty, rate: +l.rate || 0, receivedQty: 0 }));
     if (!supplierId || lines.length === 0) return "Select supplier and add at least one item line with quantity.";
+    if (po.prId) {
+      const r = d.prs.find((x) => x.id === po.prId)!;
+      const extra = lines.find((l) => l.itemId !== r.itemId);
+      if (extra) return `PO mein sirf approved PR wala item (${item(r.itemId)?.name}) ja sakta hai. Doosra item chahiye to uska alag PR approve karwao.`;
+      const poQty = lines.reduce((s, l) => s + l.qty, 0);
+      const already = prCommitted(r.id);
+      if (already + poQty > r.qty)
+        return `PO qty ${poQty} approved PR ${r.number} ki qty ${r.qty} se zyada hai (pehle se PO par ${already}). Approved se zyada PO nahi banega — zyada chahiye to naya PR Manager se approve karwao.`;
+    }
     const number = nextNumber(d, "PO");
     const newPo = { id: uid(), number, date: todayISO(), supplierId, prId: po.prId || undefined,
       directReason: po.prId ? undefined : po.directReason.trim(),
@@ -89,8 +107,96 @@ export default function Purchase() {
     return undefined;
   }), "Purchase Order created and released to supplier. Maal aaye to Step 3 mein Gate Entry karo.", "po-section");
 
+
+  /* PO cancel / short-close / amend — sirf Manager, reason compulsory */
+  const [managePoId, setManagePoId] = useState("");
+  const [manageReason, setManageReason] = useState("");
+  const [amendLines, setAmendLines] = useState<{ itemId: string; qty: string; rate: string }[]>([]);
+  const [amendDate, setAmendDate] = useState("");
+  const managePO = db.pos.find((x) => x.id === managePoId);
+  const openManage = (poId: string) => {
+    const target = db.pos.find((x) => x.id === poId);
+    setManagePoId(poId); setManageReason("");
+    setAmendLines(target?.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qty), rate: String(l.rate) })) ?? []);
+    setAmendDate(target?.expectedDate ?? todayISO());
+    setTimeout(() => scrollToId("po-manage"), 60);
+  };
+  const closePO = (mode: "Cancelled" | "Short Closed") => {
+    const e = act((d) => {
+      if (role !== "manager") return "PO cancel/short-close sirf Manager kar sakta hai.";
+      const target = d.pos.find((x) => x.id === managePoId);
+      if (!target) return "Pehle PO select karo.";
+      if (!manageReason.trim()) return `${target.number}: ${mode === "Cancelled" ? "cancel" : "short-close"} ka reason compulsory hai.`;
+      const awaiting = d.gateEntries.some((g) => g.poId === target.id && g.status === "Awaiting QC" && g.kind !== "Replacement");
+      if (awaiting) return `${target.number}: gate par maal QC pending hai — pehle QC/GRN karo, phir PO band karo.`;
+      const received = target.lines.reduce((s, l) => s + l.receivedQty, 0);
+      if (mode === "Cancelled" && received > 0)
+        return `${target.number}: kuch maal receive ho chuka hai — Cancel nahi, Short Close karo.`;
+      if (mode === "Short Closed" && received <= 0)
+        return `${target.number}: kuch receive hi nahi hua — Short Close nahi, Cancel karo.`;
+      target.status = mode;
+      target.closureReason = manageReason.trim();
+      target.closedBy = user?.username;
+      target.closedDate = todayISO();
+      // PR balance ke liye wapas Approved — balance qty ka naya PO ban sakega.
+      if (target.prId) {
+        const r = d.prs.find((x) => x.id === target.prId);
+        if (r && r.status === "PO Created") r.status = "Approved";
+      }
+    });
+    done(e, mode === "Cancelled"
+      ? `${managePO?.number} cancel ho gaya. Stock par koi asar nahi (maal aaya hi nahi tha) — PR balance ke liye wapas Approved ho gaya, audit log mein darj hai.`
+      : `${managePO?.number} short-close ho gaya. Jo receive hua woh stock mein hai, baaki qty band — PR balance ke liye wapas Approved, audit log mein darj hai.`, "po-section");
+    if (!e) { setManagePoId(""); setManageReason(""); }
+  };
+  const amendPO = () => {
+    const e = act((d) => {
+      if (role !== "manager") return "PO amend sirf Manager kar sakta hai.";
+      const target = d.pos.find((x) => x.id === managePoId);
+      if (!target) return "Pehle PO select karo.";
+      if (!manageReason.trim()) return `${target.number}: amend ka reason compulsory hai.`;
+      const changes: string[] = [];
+      target.lines.forEach((l, i) => {
+        const nextQty = +amendLines[i]?.qty || 0;
+        const nextRate = +amendLines[i]?.rate || 0;
+        const awaitingQty = d.gateEntries
+          .filter((g) => g.poId === target.id && g.status === "Awaiting QC" && g.kind !== "Replacement")
+          .flatMap((g) => g.lines).filter((x) => x.itemId === l.itemId)
+          .reduce((s, x) => s + x.qty, 0);
+        if (nextQty < l.receivedQty + awaitingQty)
+          changes.push(`__BLOCK__${item(l.itemId)?.name}: qty ${nextQty} received + gate par aaye ${l.receivedQty + awaitingQty} se kam nahi ho sakti.`);
+        if (nextQty !== l.qty) changes.push(`${item(l.itemId)?.name} qty ${l.qty} → ${nextQty}`);
+        if (nextRate !== l.rate) changes.push(`${item(l.itemId)?.name} rate ${l.rate} → ${nextRate}`);
+        l.qty = nextQty; l.rate = nextRate;
+      });
+      const blocked = changes.find((c) => c.startsWith("__BLOCK__"));
+      if (blocked) return blocked.replace("__BLOCK__", "");
+      if (amendDate && amendDate !== target.expectedDate) {
+        changes.push(`Expected date ${target.expectedDate} → ${amendDate}`);
+        target.expectedDate = amendDate;
+      }
+      if (!changes.length) return "Kuch badla hi nahi — qty, rate ya expected date badlo, phir amend karo.";
+      if (target.prId) {
+        const r = d.prs.find((x) => x.id === target.prId);
+        if (r) {
+          const mine = target.lines.filter((l) => l.itemId === r.itemId).reduce((s, l) => s + l.qty, 0);
+          if (prCommitted(r.id, target.id) + mine > r.qty)
+            return `${target.number}: amend qty approved PR ${r.number} ki qty ${r.qty} se zyada hai. Zyada chahiye to naya PR approve karwao.`;
+        }
+      }
+      target.amendments = [...(target.amendments ?? []), {
+        date: todayISO(), by: user?.username ?? "manager",
+        reason: manageReason.trim(), changes,
+      }];
+      if (target.lines.every((l) => l.receivedQty >= l.qty)) target.status = "Closed";
+      else if (target.lines.some((l) => l.receivedQty > 0)) target.status = "Partially Received";
+    });
+    done(e, `${managePO?.number} amend ho gaya — kya badla aur kyun, audit log mein darj hai. Supplier ko naya PO print/WhatsApp bhej do.`, "po-section");
+    if (!e) { setManagePoId(""); setManageReason(""); }
+  };
+
   /* Gate entry */
-  const openPOs = db.pos.filter((p) => p.status !== "Closed");
+  const openPOs = db.pos.filter((p) => isOpenPO(p));
   // Replacement pending = rejected/returned qty − replacement gate qty already
   // received against it. Fully-replaced notes leave the list, and a fresh
   // rejection (e.g. 5 pcs rejected inside a replacement) shows up here with
@@ -220,7 +326,7 @@ export default function Purchase() {
       const pl = p?.lines.find((x) => x.itemId === l.itemId);
       if (pl) pl.receivedQty = Math.min(pl.qty, pl.receivedQty + l.acceptedQty);
     }
-    if (p) p.status = p.lines.every((l) => l.receivedQty >= l.qty) ? "Closed" : "Partially Received";
+    if (p && isOpenPO(p)) p.status = p.lines.every((l) => l.receivedQty >= l.qty) ? "Closed" : "Partially Received";
     const rejected = lines.filter((l) => l.rejectedQty > 0);
     if (rejected.length) {
       rejMade = nextNumber(d, "REJ");
@@ -242,7 +348,7 @@ export default function Purchase() {
   };
 
   const shownPRs = filter === "pending-pr" ? db.prs.filter((r) => r.status === "Pending Approval") : db.prs;
-  const shownPOs = filter === "open-pos" ? db.pos.filter((x) => x.status !== "Closed") : db.pos;
+  const shownPOs = filter === "open-pos" ? db.pos.filter((x) => isOpenPO(x)) : db.pos;
 
   return (
     <>
@@ -317,6 +423,20 @@ export default function Purchase() {
             {role === "manager" && !po.prId && <Field label="Direct PO Reason * (Manager only, no PR)"><input value={po.directReason} onChange={(e) => setPo({ ...po, directReason: e.target.value })} placeholder="e.g. Emergency breakdown purchase" /></Field>}
           </div>
           <p className="muted">Manager-approved PR: <strong>{approvedPRs.length}</strong> — upar dropdown se select karke PO banao. Purchase aur Store Keeper dono approved PR se PO bana sakte hain (ek hi banda store mein sab kaam karta hai). Bina PR direct PO sirf Manager, reason ke saath.</p>
+          {po.prId && (() => {
+            const r = db.prs.find((x) => x.id === po.prId);
+            if (!r) return null;
+            const already = prCommitted(r.id);
+            const balance = Math.max(0, r.qty - already);
+            const entered = poLines.filter((l) => l.itemId === r.itemId)
+              .reduce((s, l) => s + (+l.qty || 0), 0);
+            return entered > balance
+              ? <div className="alert alert-error" role="alert">⛔ PO qty {entered} approved balance {balance} se zyada hai
+                  ({r.number}: approved {r.qty}, pehle se PO par {already}). Approved se zyada PO nahi banega —
+                  qty {balance} ya kam karo, ya naya PR approve karwao.</div>
+              : <p className="muted">✅ {r.number}: approved {r.qty} {item(r.itemId)?.unit}
+                  {already > 0 ? `, pehle se PO par ${already}` : ""} — ab zyada se zyada <strong>{balance} {item(r.itemId)?.unit}</strong> ka PO ban sakta hai.</p>;
+          })()}
           {role === "store_keeper" && <p className="muted">Rate aapko nahi dikhega — PO mein item master wala sahi rate server khud laga dega.</p>}
           {poLines.map((l, idx) => (
             <div className="form-grid" key={idx}>
@@ -357,12 +477,57 @@ export default function Purchase() {
                     return `${item(l.itemId)?.name}: ordered ${l.qty} · gate arrived ${gateArrived} · accepted/GRN ${l.receivedQty} · rejected ${rejected} · replacement pending ${replPending} · balance ${Math.max(0, l.qty - l.receivedQty)}${role !== "store_keeper" ? ` @ ${inr(l.rate)}` : ""}`;
                   }).join(" | ")}</div></td>
                 <td>{fmtDate(p.expectedDate)}</td><td><Badge tone={statusTone(p.status)}>{p.status}</Badge>
-                  {p.status !== "Closed" && <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setGate({ ...gate, kind: "Normal", poId: p.id }); setGateQty({}); scrollToId("gate-section"); setMsg(`${p.number} select ho gaya — neeche Gate Entry mein received qty bharo.`); }}>Gate Entry</button></div>}
+                  {isOpenPO(p) && <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setGate({ ...gate, kind: "Normal", poId: p.id }); setGateQty({}); scrollToId("gate-section"); setMsg(`${p.number} select ho gaya — neeche Gate Entry mein received qty bharo.`); }}>Gate Entry</button></div>}
+                  {p.closureReason && <div className="muted" style={{ marginTop: 4 }}>{p.status}: {p.closureReason}{p.closedBy ? ` — @${p.closedBy}` : ""}{p.closedDate ? `, ${fmtDate(p.closedDate)}` : ""}</div>}
+                  {(p.amendments ?? []).map((a, i) => (
+                    <div className="muted" key={i} style={{ marginTop: 4 }}>✏️ Amended {fmtDate(a.date)} @{a.by}: {a.changes.join("; ")} — {a.reason}</div>))}
+                  {role === "manager" && isOpenPO(p) && <div style={{ marginTop: 6 }}>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => openManage(p.id)}>
+                      ✏️ Amend / Cancel PO</button></div>}
                   {role !== "store_keeper" && <div style={{ marginTop: 6 }}><PoSend poId={p.id} poNumber={p.number}
                     supplierEmail={db.suppliers.find((s) => s.id === p.supplierId)?.email ?? ""}
                     supplierWhatsapp={db.suppliers.find((s) => s.id === p.supplierId)?.whatsapp || db.suppliers.find((s) => s.id === p.supplierId)?.phone || ""} /></div>}</td></tr>))}
             </tbody></table></div>
         </section>
+
+
+          {role === "manager" && managePO && isOpenPO(managePO) && (
+            <div className="card mt" id="po-manage" style={{ border: "2px solid #b45309" }}>
+              <h3>{managePO.number} — Amend / Cancel / Short-Close (Manager)</h3>
+              <p className="muted">Supplier ne qty/rate/date badla? <strong>Amend</strong> karo.
+                Maal bilkul nahi aayega? <strong>Cancel</strong> (kuch receive na hua ho).
+                Kuch aaya, baaki nahi aayega? <strong>Short-Close</strong>.
+                Har action ka reason compulsory hai aur audit log mein jata hai.
+                Cancel/short-close par PR balance ke liye wapas Approved ho jata hai —
+                stock par koi ulta asar nahi padta.</p>
+              {managePO.lines.map((l, i) => (
+                <div className="form-grid" key={l.itemId}>
+                  <Field label={`${item(l.itemId)?.name} — received ${l.receivedQty}/${l.qty}`}>
+                    <input type="number" inputMode="decimal" min="0" aria-label="Amend qty"
+                      value={amendLines[i]?.qty ?? ""} placeholder="Nayi qty"
+                      onChange={(e) => { const c = [...amendLines]; c[i] = { ...c[i], qty: e.target.value }; setAmendLines(c); }} /></Field>
+                  <Field label="Naya Rate (₹)"><input type="number" inputMode="decimal" min="0"
+                    value={amendLines[i]?.rate ?? ""}
+                    onChange={(e) => { const c = [...amendLines]; c[i] = { ...c[i], rate: e.target.value }; setAmendLines(c); }} /></Field>
+                </div>))}
+              <div className="form-grid">
+                <Field label="Expected Delivery (nayi)"><input type="date" value={amendDate}
+                  onChange={(e) => setAmendDate(e.target.value)} /></Field>
+                <Field label="Reason * (compulsory)"><input value={manageReason}
+                  onChange={(e) => setManageReason(e.target.value)}
+                  placeholder="e.g. Supplier ne rate badhaya / maal nahi bhejega" /></Field>
+              </div>
+              <div className="flex" style={{ flexWrap: "wrap", gap: 8 }}>
+                <button type="button" className="btn" disabled={saving} onClick={amendPO}>
+                  {saving ? "Please wait…" : "✏️ Amend Save Karo"}</button>
+                {managePO.lines.every((l) => l.receivedQty === 0)
+                  ? <button type="button" className="btn btn-danger" disabled={saving} onClick={() => closePO("Cancelled")}>
+                      🚫 PO Cancel Karo</button>
+                  : <button type="button" className="btn btn-danger" disabled={saving} onClick={() => closePO("Short Closed")}>
+                      ⏹ Short-Close Karo (baaki qty band)</button>}
+                <button type="button" className="btn btn-ghost" onClick={() => setManagePoId("")}>Band Karo</button>
+              </div>
+            </div>)}
 
         <section className="card" id="gate-section">
           <h2>3. Gate Entry (material arrived)</h2>

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useStore, uid, nextNumber } from "@/lib/store";
-import { fmtDate, inr, todayISO } from "@/lib/types";
+import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import {
   jobWorkerAgeing, yieldBoard, rateHikes, factoryBoard, deadStock, stockoutShield,
 } from "@/lib/owner-control";
@@ -34,7 +34,7 @@ export default function OwnerControl() {
   const createAutoPR = (itemId: string) => done(act((d) => {
     const it = d.items.find((i) => i.id === itemId);
     if (!it) return "Item nahi mila.";
-    const openPo = d.pos.filter((p) => p.status !== "Closed")
+    const openPo = d.pos.filter((p) => isOpenPO(p))
       .flatMap((p) => p.lines).filter((l) => l.itemId === it.id)
       .reduce((s, l) => s + Math.max(0, l.qty - l.receivedQty), 0);
     if (openPo > 0)
@@ -52,14 +52,29 @@ export default function OwnerControl() {
   }), "Auto PR draft ban gaya — Manager approval ke liye Purchase page par gaya.");
 
   /* ---- Factory Board: roz ki floor entry (3 number) ---- */
-  const machines = [...new Set([
-    ...(db.floorEntries ?? []).map((e) => e.machine),
-    ...db.jobs.map((j) => j.machine).filter(Boolean) as string[],
-  ])];
-  const operators = [...new Set([
-    ...(db.floorEntries ?? []).map((e) => e.operator),
-    ...db.jobs.map((j) => j.operator).filter(Boolean) as string[],
-  ])];
+  const machines = db.machines ?? [];
+  const operators = db.operators ?? [];
+  const [newMachine, setNewMachine] = useState("");
+  const [newOperator, setNewOperator] = useState("");
+  const addMaster = (kind: "machines" | "operators", raw: string) => {
+    const name = raw.trim();
+    const e = act((d) => {
+      if (role !== "manager") return "Nayi machine/operator sirf Manager add kar sakta hai.";
+      if (!name) return kind === "machines" ? "Machine ka naam likho." : "Operator ka naam likho.";
+      if (name.length > 60) return "Naam 60 character se chhota rakho.";
+      d[kind] = d[kind] ?? [];
+      if (d[kind].some((x) => x.toLowerCase() === name.toLowerCase()))
+        return `"${name}" pehle se list mein hai.`;
+      d[kind] = [...d[kind], name].sort((a, b) => a.localeCompare(b));
+    });
+    done(e, kind === "machines"
+      ? `Machine "${name}" add ho gayi — ab floor entry mein select ho sakti hai.`
+      : `Operator "${name}" add ho gaya — ab floor entry mein select ho sakta hai.`);
+    if (!e) {
+      if (kind === "machines") { setNewMachine(""); setFe((f) => ({ ...f, machine: name })); }
+      else { setNewOperator(""); setFe((f) => ({ ...f, operator: name })); }
+    }
+  };
   const [fe, setFe] = useState({
     machine: "", operator: "", jobId: "", stage: "",
     target: "", good: "", reject: "", downtime: "", reason: "", pieceRate: "", advance: "",
@@ -266,6 +281,37 @@ export default function OwnerControl() {
         </table></div>
         <p className="muted">Reject piece ke paise nahi bante — payday ka jhagda khatam.
           Advance usi hisaab mein kat jata hai.</p>
+
+        <h3 className="mt">Machine / Operator Master</h3>
+        <p className="muted">Factory ki machine aur operator yahan add hote hain — nayi machine
+          aaye ya naya operator join kare, Manager naam add kare, floor entry turant chalegi.
+          Abhi list mein: {machines.length} machine, {operators.length} operator.</p>
+        {role === "manager" ? (
+          <div className="form-grid">
+            <Field label="Nayi Machine ka Naam">
+              <span className="flex" style={{ gap: 6 }}>
+                <input value={newMachine} onChange={(e) => setNewMachine(e.target.value)}
+                  placeholder="e.g. CNC Turning-2" maxLength={60}
+                  onKeyDown={(e) => { if (e.key === "Enter") addMaster("machines", newMachine); }} />
+                <button type="button" className="btn btn-sm" disabled={saving}
+                  onClick={() => addMaster("machines", newMachine)}>+ Machine Add</button>
+              </span></Field>
+            <Field label="Naye Operator ka Naam">
+              <span className="flex" style={{ gap: 6 }}>
+                <input value={newOperator} onChange={(e) => setNewOperator(e.target.value)}
+                  placeholder="e.g. Ramesh Kumar" maxLength={60}
+                  onKeyDown={(e) => { if (e.key === "Enter") addMaster("operators", newOperator); }} />
+                <button type="button" className="btn btn-sm" disabled={saving}
+                  onClick={() => addMaster("operators", newOperator)}>+ Operator Add</button>
+              </span></Field>
+          </div>
+        ) : <p className="muted">Nayi machine/operator Manager login se add hoti hai.</p>}
+        {(machines.length === 0 || operators.length === 0) && (
+          <div className="alert alert-error" role="alert">
+            {machines.length === 0 && "Koi machine add nahi hai. "}
+            {operators.length === 0 && "Koi operator add nahi hai. "}
+            Floor entry se pehle Manager upar naam add kare.
+          </div>)}
 
         <h3 className="mt">Roz ki floor entry — sirf 3 number</h3>
         <div className="form-grid">
