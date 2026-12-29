@@ -9,7 +9,7 @@ Price pitch ke liye: **pehli baar ₹9,999 (setup, data import, training, custom
 
 ## Owner Control — demo ka dum (`/control`)
 
-Dashboard ki pehli screen aur sidebar ka **🎯 Owner Control** page. Research
+Dashboard ki pehli screen aur sidebar ka **Owner Control** page. Research
 (28 Dec 2026) ke basis par chune gaye 7 feature, dummy data ke saath jeevant:
 
 1. **Aaj Kya Atka Hai** (Dashboard + `/control`) — pending approval, pending QC,
@@ -107,7 +107,7 @@ kaafi hain, kisi ko galti se mail nahi jayega.
 
 ## Full Accounting (29 Dec 2026)
 
-Sidebar **🧾 Accounts** — professional double-entry hisaab:
+Sidebar **Accounts** — professional double-entry hisaab:
 
 - **Chart of Accounts:** Assets/Liabilities/Capital/Income/Expense groups,
   40 factory account seed (Cash, Bank, Debtors/Creditors, Raw/WIP/Finished
@@ -127,6 +127,21 @@ Sidebar **🧾 Accounts** — professional double-entry hisaab:
   draft, Dispatch invoiced → Sales + COGS draft, Challan return → job-work
   accrual, Recurring (rent/salary) monthly draft, Fixed asset depreciation
   (WDV/SLM) saal ka draft. Supplier payment-due Owner Control tower mein.
+- **Interconnection fixes (29 Dec 2026):**
+  - Accounts → Vouchers mein **Approve All Drafts** (Manager-only, count +
+    total confirm ke saath); Dashboard + Owner Control par draft alert —
+    hisaab approve ke baad hi ledger/payable/P&L mein dikhta hai.
+  - **Auto-post drafts** setting (Manager, default OFF): ON karne par
+    GRN/dispatch/forging/stock-issue/debit-note draft seedha post.
+  - **Bill Received** GRN par bill number + date + amount ke saath —
+    purchase draft mein judta hai, "Bill Received" badge, amount farak ho
+    to "Amount Mismatch" laal flag.
+  - **Rejection debit note** auto draft voucher (supplier creditor kam,
+    stock + GST input ulta); replacement GRN ka purchase draft rejection
+    reference ke saath.
+  - **Daily stock journal:** din bhar ke issue/return/scrap ka ek hi
+    consolidated draft (issue = WIP/consumption, return = ulta, scrap =
+    25% scrap stock + 75% loss estimate).
 - **Bank Rec:** statement CSV import, amount+date match suggestion.
 - **Month-end checklist:** unposted draft, negative cash/bank, GST mismatch,
   tally, overdue payment, unmatched bank lines — khud flags.
@@ -137,7 +152,7 @@ Sidebar **🧾 Accounts** — professional double-entry hisaab:
 
 ## Sales Order + E-way Bill Export (29 Dec 2026)
 
-- **📋 Sales Orders (Manager-only):** customer order multi-line (item, qty,
+- **Sales Orders (Manager-only):** customer order multi-line (item, qty,
   rate, GST %), delivery date, advance received. Status: Pending /
   Partially Dispatched / Completed / Cancelled / Rejected (reason
   compulsory). Dispatch order se link — kitna gaya, kitna bacha, order qty

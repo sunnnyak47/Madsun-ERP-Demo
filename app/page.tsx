@@ -4,7 +4,7 @@ import { useStore, stockOf, poPendingQty } from "@/lib/store";
 import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { Badge, StockCell, statusTone } from "@/components/ui";
 import { ControlTower, DailySummary } from "@/components/ControlTower";
-import { ratioCards } from "@/lib/accounting";
+import { draftSummary, ratioCards } from "@/lib/accounting";
 import { orderBook } from "@/lib/sales";
 
 export default function Dashboard() {
@@ -92,10 +92,10 @@ export default function Dashboard() {
           <div className="muted">Supplier payment due</div>
           <div className="stat-open">View payments due →</div></Link>
         <Link className="card stat-card stat-amber" href="/accounts" aria-label="Approve draft vouchers">
-          <div className="stat-label">Draft Vouchers</div>
-          <div className="stat-num">{(db.vouchers ?? []).filter((v) => v.status === "Draft").length}</div>
-          <div className="muted">Auto-created — awaiting approval</div>
-          <div className="stat-open">Approve →</div></Link>
+          <div className="stat-label">Draft Vouchers Awaiting Approval</div>
+          <div className="stat-num">{draftSummary(db).count}</div>
+          <div className="muted">{inr(draftSummary(db).total)} — accounts will update only after approval</div>
+          <div className="stat-open">Approve all drafts →</div></Link>
       </div>); })()}
       {role === "manager" && (() => { const book = orderBook(db); return (
       <div className="grid grid-4 mt">

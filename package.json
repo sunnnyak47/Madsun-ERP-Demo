@@ -27,7 +27,8 @@
     "test:sales": "node scripts/sales-check.mjs",
     "test:forging": "node scripts/forging-check.mjs",
     "test:forging-modules": "node scripts/forging-modules-check.mjs",
-    "test:i18n": "node --experimental-strip-types scripts/i18n-check.mjs"
+    "test:i18n": "node --experimental-strip-types scripts/i18n-check.mjs",
+    "test:interconnection": "node scripts/interconnection-check.mjs"
   },
   "version": "0.1.0"
 }

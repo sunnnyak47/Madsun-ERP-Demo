@@ -282,6 +282,8 @@ export default function Purchase() {
   const [billReceived, setBillReceived] = useState(false);
   const [billNumber, setBillNumber] = useState("");
   const [billDate, setBillDate] = useState(todayISO());
+  const [billAmount, setBillAmount] = useState("");
+  const [markBill, setMarkBill] = useState<{ grnId: string; number: string; date: string; amount: string } | null>(null);
   const [qcTouched, setQcTouched] = useState(false);
   const [gateFilter, setGateFilter] = useState<"all" | "qc" | "done">("all");
   const qcGate = db.gateEntries.find((g) => g.id === (qcGateId || awaiting[0]?.id));
@@ -311,12 +313,16 @@ export default function Purchase() {
       return "A rejection reason (Fault / Reason) is compulsory when there is rejected quantity — fill in the box below.";
     if (billReceived && !billNumber.trim())
       return "Supplier Bill Received is ticked, so enter the supplier bill number (the gate-entry invoice number is acceptable).";
+    if (billReceived && billAmount.trim() && !(+billAmount > 0))
+      return "Bill amount must be more than 0, or leave it blank.";
     const grnNumber = nextNumber(d, "GRN");
     const grnId = uid();
     const poForFirm = d.pos.find((x) => x.id === g.poId);
     d.grns.unshift({ id: grnId, number: grnNumber, date: todayISO(), poId: g.poId, gateEntryId: g.id, lines,
       billReceived, billNumber: billReceived ? billNumber.trim() : undefined,
-      billReceivedDate: billReceived ? (billDate || todayISO()) : undefined,
+      billReceivedDate: billReceived ? todayISO() : undefined,
+      billDate: billReceived ? (billDate || todayISO()) : undefined,
+      billAmount: billReceived && billAmount.trim() ? +billAmount : undefined,
       qcInspector: qcInspector.trim() || undefined, qcRemarks: qcRemarks.trim() || undefined,
       firmId: poForFirm?.firmId, firmSnapshot: poForFirm?.firmSnapshot });
     const p = d.pos.find((x) => x.id === g.poId);
@@ -656,7 +662,9 @@ export default function Purchase() {
                   <Field label="Bill Number *"><input aria-invalid={qcTouched && !billNumber.trim()} value={billNumber} onChange={(e) => setBillNumber(e.target.value)} placeholder="Supplier bill / invoice number" /></Field>
                   {qcTouched && !billNumber.trim() && <div className="field-error">← Enter the bill number.</div>}
                   </div>
-                  <Field label="Bill Received Date"><input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>
+                  <Field label="Bill Date"><input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>
+                  <Field label="Bill Amount (with GST)"><input type="number" min="0" step="0.01" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder="Total bill amount" /></Field>
+                  <p className="muted">Bill number, date and amount will be linked to the purchase draft in Accounts. If the bill amount does not match the GRN amount, a mismatch warning will show.</p>
                 </div>}
                 {!billReceived && <p className="muted" style={{ marginBottom: 0 }}>If the bill has not been received, do not tick this — the GRN will stay in the &quot;Bill not received&quot; report and can be marked later.</p>}
               </div>
@@ -678,7 +686,16 @@ export default function Purchase() {
                   {gate?.kind === "Replacement" && <> <Badge tone="amber">Replacement</Badge></>}
                   <span className="muted"> · {fmtDate(g.date)} · PO {po?.number} · Gate {gate?.number} · Invoice {gate?.supplierInvoice ?? "-"}</span></span>
                 <span>{g.billReceived
-                  ? <Badge tone="green">Bill received{g.billNumber ? ` ${g.billNumber}` : ""}</Badge>
+                  ? <><Badge tone="green">Bill Received{g.billNumber ? ` ${g.billNumber}` : ""}</Badge>
+                    {(() => {
+                      const v = (db.vouchers ?? []).find((x) => x.source === "GRN" && x.sourceId === g.id);
+                      const mismatch = v?.amountMismatch ||
+                        (g.billAmount !== undefined && Math.abs(g.billAmount - accAmount * 1.18) > 1 && role !== "store_keeper");
+                      return mismatch
+                        ? <> <Badge tone="red">Amount Mismatch</Badge>
+                          <span className="muted"> Bill {g.billAmount !== undefined ? inr(g.billAmount) : ""} does not match the GRN amount — please check in Accounts.</span></>
+                        : null;
+                    })()}</>
                   : <Badge tone="amber">Bill not received</Badge>}</span>
               </div>
               <div className="table-wrap mt"><table>
@@ -707,15 +724,55 @@ export default function Purchase() {
               ) : <p className="muted">Rejection: nothing was rejected.</p>}
               <div className="flex" style={{ marginTop: 8 }}>
                 <PhotoAttach docType="grn" docId={g.id} label="QC/GRN photo" />
-                {!g.billReceived && <button className="btn btn-sm" disabled={saving} onClick={() => {
-                  const bill = window.prompt("Supplier bill number:", gate?.supplierInvoice && gate.supplierInvoice !== "-" ? gate.supplierInvoice : "");
-                  if (!bill) { done("A bill number is required — Bill Received cannot be marked without a number.", "", "qc-section"); return; }
-                  done(act((d) => {
-                    const grn = d.grns.find((x) => x.id === g.id); if (!grn) return "GRN not found.";
-                    grn.billReceived = true; grn.billNumber = bill; grn.billReceivedDate = todayISO();
-                  }), "Supplier bill marked received — GRN leaves the bill-not-received report.", "qc-section");
-                }}>{saving ? "Please wait…" : "Mark Bill Received"}</button>}
+                {!g.billReceived && markBill?.grnId !== g.id &&
+                  <button className="btn btn-sm" disabled={saving} onClick={() => setMarkBill({
+                    grnId: g.id,
+                    number: gate?.supplierInvoice && gate.supplierInvoice !== "-" ? gate.supplierInvoice : "",
+                    date: todayISO(), amount: "",
+                  })}>{saving ? "Please wait…" : "Mark Bill Received"}</button>}
               </div>
+              {markBill?.grnId === g.id && (
+                <div className="card mt">
+                  <h3>Mark Bill Received — {g.number}</h3>
+                  <div className="form-grid mt">
+                    <Field label="Bill Number *"><input value={markBill.number}
+                      onChange={(e) => setMarkBill({ ...markBill, number: e.target.value })}
+                      placeholder="Supplier bill / invoice number" /></Field>
+                    <Field label="Bill Date"><input type="date" value={markBill.date}
+                      onChange={(e) => setMarkBill({ ...markBill, date: e.target.value })} /></Field>
+                    <Field label="Bill Amount (with GST)"><input type="number" min="0" step="0.01"
+                      value={markBill.amount}
+                      onChange={(e) => setMarkBill({ ...markBill, amount: e.target.value })}
+                      placeholder="Total bill amount" /></Field>
+                  </div>
+                  <p className="muted">This bill will be linked to the purchase draft in Accounts.
+                    If the amount does not match the GRN amount, a mismatch warning will show.</p>
+                  <span className="flex">
+                    <button type="button" className="btn btn-sm" disabled={saving} onClick={() => {
+                      if (!markBill.number.trim()) {
+                        done("A bill number is required — Bill Received cannot be marked without a number.", "", "qc-section");
+                        return;
+                      }
+                      if (markBill.amount.trim() && !(+markBill.amount > 0)) {
+                        done("Bill amount must be more than 0, or leave it blank.", "", "qc-section");
+                        return;
+                      }
+                      const e = act((d) => {
+                        const grn = d.grns.find((x) => x.id === g.id); if (!grn) return "GRN not found.";
+                        grn.billReceived = true;
+                        grn.billNumber = markBill.number.trim();
+                        grn.billReceivedDate = todayISO();
+                        grn.billDate = markBill.date || todayISO();
+                        grn.billAmount = markBill.amount.trim() ? +markBill.amount : undefined;
+                      });
+                      if (!e) setMarkBill(null);
+                      done(e, "Supplier bill marked received and linked to the purchase draft in Accounts.", "qc-section");
+                    }}>{saving ? "Please wait…" : "Save Bill Received"}</button>
+                    <button type="button" className="btn btn-sm btn-ghost"
+                      onClick={() => setMarkBill(null)}>Cancel</button>
+                  </span>
+                </div>
+              )}
             </div>);
           })}
           {db.rejections.length > 0 && <>
@@ -735,7 +792,18 @@ export default function Purchase() {
                   <td>{r.lines.map((l) => l.fault).join("; ")}
                   <div style={{ marginTop: 6 }}><PhotoAttach docType="rejection" docId={r.id} label="Fault photo" /></div></td>
                   <td>{r.challanId ? <>Challan {db.challans.find((c) => c.id === r.challanId)?.number}<br /></> : <span className="stock-low">Return challan pending<br /></span>}
-                    {r.debitNoteNumber ? `Debit Note ${r.debitNoteNumber}${r.debitNoteAmount ? " · " + inr(r.debitNoteAmount) : ""}` : <span className="stock-low">Debit note pending (Accounts)</span>}</td>
+                    {(() => {
+                      const dn = (db.vouchers ?? []).find((v) =>
+                        v.source === "RejectionDebitNote" && v.sourceId === r.id);
+                      return <>
+                        {r.debitNoteNumber
+                          ? `Debit Note ${r.debitNoteNumber}${r.debitNoteAmount ? " · " + inr(r.debitNoteAmount) : ""}`
+                          : dn
+                            ? <>Debit note draft <strong>{dn.number}</strong> in Accounts ({dn.status})</>
+                            : <span className="stock-low">Debit note draft will be created in Accounts</span>}
+                        {dn?.amountMismatch && <> <Badge tone="red">Amount Mismatch</Badge></>}
+                      </>;
+                    })()}</td>
                   <td><span className="flex">
                     {!r.challanId && <button className="btn btn-sm" onClick={() => done(act((d) => {
                       const rej = d.rejections.find((x) => x.id === r.id); if (!rej) return "Rejection note not found.";

@@ -1,6 +1,6 @@
 import type { DB, Item } from "./types.ts";
 import { fmtDate, inr, isOpenPO, todayISO } from "./types.ts";
-import { paymentDue } from "./accounting.ts";
+import { draftSummary, paymentDue } from "./accounting.ts";
 import { dispatchValue, ewayAlerts, orderBook, orderOverdueDays, orderPendingTaxable } from "./sales.ts";
 import {
   burningLossReport, dieSummary, hardnessReport, maintenanceAlerts,
@@ -439,6 +439,16 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     value: null,
     days: Math.max(...atke.map((x) => x.stuckDays)),
     href: "/control#factory", action: "Factory Board", tone: "red",
+  });
+
+  const drafts = draftSummary(db);
+  if (drafts.count > 0) rows.push({
+    key: "draft-vouchers",
+    title: `Draft vouchers awaiting approval — ${drafts.count}`,
+    detail: "Accounts will update only after approval — ledger, payable and P&L do not include drafts yet",
+    value: drafts.total,
+    days: drafts.oldestDate ? Math.max(0, daysAgo(drafts.oldestDate, today)) : 0,
+    href: "/accounts", action: "Approve drafts", tone: "amber",
   });
 
   const payDue = paymentDue(db, today);
