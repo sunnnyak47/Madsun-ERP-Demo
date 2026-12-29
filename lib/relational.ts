@@ -750,7 +750,10 @@ export async function syncRelational(
     `INSERT INTO boss_accounts (id,code,name,account_group,sub_group,opening_debit,opening_credit,party_type,party_id,gstin,credit_days,is_system,deleted)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code,name=EXCLUDED.name,account_group=EXCLUDED.account_group,sub_group=EXCLUDED.sub_group,opening_debit=EXCLUDED.opening_debit,opening_credit=EXCLUDED.opening_credit,party_type=EXCLUDED.party_type,party_id=EXCLUDED.party_id,gstin=EXCLUDED.gstin,credit_days=EXCLUDED.credit_days,is_system=EXCLUDED.is_system,deleted=EXCLUDED.deleted`,
-    ch("accounts", db.accounts ?? []).map((a) => [a.id, a.code, a.name, a.group, a.subGroup, a.openingDebit || 0, a.openingCredit || 0, a.partyType ?? null, a.partyId ?? null, a.gstin ?? null, a.creditDays ?? null, !!a.isSystem, !!a.deleted]));
+    // Accounts hamesha saare upsert karo: ensureChart load par memory mein
+    // party account bana deta hai, prev-diff use "unchanged" samajh kar
+    // skip kar deta tha aur voucher FK fail ho jata tha (29 Dec live bug).
+    (db.accounts ?? []).map((a) => [a.id, a.code, a.name, a.group, a.subGroup, a.openingDebit || 0, a.openingCredit || 0, a.partyType ?? null, a.partyId ?? null, a.gstin ?? null, a.creditDays ?? null, !!a.isSystem, !!a.deleted]));
   await upsert(client,
     `INSERT INTO boss_vouchers (id,number,type,date,party_account_id,narration,status,source,source_id,due_date,tds_rate,tds_amount,round_off,reversal_of,reversed_by,created_by,posted_by,cheque_number,cheque_date,bank_name,payee_name)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
