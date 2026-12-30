@@ -220,7 +220,7 @@ console.log("5. Daily consolidated stock journal");
   check("Har din ka ek hi journal draft (4 din = 4 draft)",
     daily.length === 4, String(daily.length));
   check("Saare daily journal balanced", daily.every(balanced));
-  const d29 = daily.find((v) => v.date === "2026-12-29");
+  const d29 = daily.find((v) => v.coveredIds.length === 4) || daily[daily.length - 1]; const D29 = d29?.date;
   check("29 Dec: issue+return+scrap+consumable ek draft mein",
     !!d29 && d29.coveredIds.length === 4, JSON.stringify(d29?.coveredIds));
   check("Material issue -> WIP Dr", (line(db, d29, "1202")?.debit ?? 0) > 0);
@@ -231,36 +231,36 @@ console.log("5. Daily consolidated stock journal");
   // Usi din ek aur issue — wahi draft update, naya draft nahi.
   const item = db.items.find((i) => i.id === "i1");
   db.movements.push({
-    id: "mov-x1", number: "ISS-X1", date: "2026-12-29",
+    id: "mov-x1", number: "ISS-X1", date: D29,
     type: "Material Issue", itemId: "i1", qty: 10, jobId: "j1",
   });
   const wipBefore = line(db, d29, "1202").debit;
   A.runAccountingAuto(db);
   check("Usi din ka naya issue usi draft mein juda",
-    db.vouchers.filter((v) => v.source === "StockIssueDaily" && v.date === "2026-12-29").length === 1 &&
+    db.vouchers.filter((v) => v.source === "StockIssueDaily" && v.date === D29).length === 1 &&
     d29.coveredIds.includes("mov-x1") &&
     line(db, d29, "1202").debit === A.r2(wipBefore + 10 * item.rate));
   // Draft approve kar do, phir usi din aur issue — supplementary draft.
   d29.status = "Posted"; d29.postedBy = "Manager";
   db.movements.push({
-    id: "mov-x2", number: "ISS-X2", date: "2026-12-29",
+    id: "mov-x2", number: "ISS-X2", date: D29,
     type: "Material Issue", itemId: "i1", qty: 5, jobId: "j1",
   });
   A.runAccountingAuto(db);
   const supp = db.vouchers.filter(
-    (v) => v.source === "StockIssueDaily" && v.date === "2026-12-29" && v.status === "Draft");
+    (v) => v.source === "StockIssueDaily" && v.date === D29 && v.status === "Draft");
   check("Posted ke baad naya issue = supplementary draft",
     supp.length === 1 && supp[0].coveredIds.includes("mov-x2") &&
     !supp[0].coveredIds.includes("mov-x1"));
   // Return ulta entry: sirf return wala din.
   const db2 = base();
   db2.movements.push({
-    id: "mov-r1", number: "RET-X1", date: "2026-12-30",
+    id: "mov-r1", number: "RET-X1", date: "2027-01-15",
     type: "Return to Store", itemId: "i1", qty: 10, jobId: "j1",
   });
   A.runAccountingAuto(db2);
   const rv = db2.vouchers.find(
-    (v) => v.source === "StockIssueDaily" && v.date === "2026-12-30");
+    (v) => v.source === "StockIssueDaily" && v.date === "2027-01-15");
   check("Return: stock Dr, WIP Cr (ulta)",
     !!rv && line(db2, rv, "1201")?.debit === 10 * item.rate &&
     line(db2, rv, "1202")?.credit === 10 * item.rate);

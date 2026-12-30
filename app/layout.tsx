@@ -12,14 +12,14 @@ export const metadata = {
   description: "Madsun Factory ERP demo — store, purchase, QC and job-work control with dummy data",
   icons: { icon: "/icon.svg", apple: "/icon.svg" },
   manifest: "/manifest.webmanifest",
-  themeColor: "#0b3a63",
+  themeColor: "#0a2e4f",
   appleWebApp: { capable: true, title: "Madsun ERP", statusBarStyle: "default" as const },
 };
 
 export const viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0b3a63",
+  themeColor: "#0a2e4f",
 };
 
 export const dynamic = "force-dynamic";
@@ -40,6 +40,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   if (!dbConfigured()) {
     return (
       <html lang="en">
+        <head>
+          <link rel="preconnect" href="https://fonts.googleapis.com" />
+          <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+          <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&display=swap" rel="stylesheet" />
+        </head>
         <body>
           {stagingBanner}
           <main className="container">
@@ -75,6 +80,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&display=swap" rel="stylesheet" />
+      </head>
       <body>
         <LanguageProvider>
         <StoreProvider user={user}>

@@ -498,7 +498,7 @@ export default function Purchase() {
 
 
           {role === "manager" && managePO && isOpenPO(managePO) && (
-            <div className="card mt" id="po-manage" style={{ border: "2px solid #b45309" }}>
+            <div className="card mt" id="po-manage" style={{ border: "2px solid #d99a06" }}>
               <h3>{managePO.number} — Amend / Cancel / Short-Close (Manager)</h3>
               <p className="muted">Has the supplier changed the quantity/rate/date? <strong>Amend</strong> it.
                 Will no material arrive at all? <strong>Cancel</strong> (only if nothing has been received).
