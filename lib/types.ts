@@ -326,6 +326,8 @@ export interface ForgingBatch extends FirmRef {
   packingItemId?: string; packingQty: number; packingCost: number;
   bomUsed?: boolean; machine?: string; operator?: string;
   heatNumber?: string; dieId?: string; shift?: string; furnace?: string;
+  /** Job Card se bana batch: loha aur scrap stage par hi stock mein chadh chuka. */
+  jobCard?: string;
   journalVoucherId?: string; createdBy?: string;
 }
 /** Packing rule client apne end se daale: jaise 100 piece = 1 bori. */
@@ -358,7 +360,7 @@ export type ForgingOpKind =
   "FuelEntry" | "PowerEntry" | "PieceRatePayment" | "ScrapSale" |
   "HeatTreatment" | "HardnessTest" | "CustomerGradeRate" |
   "Maintenance" | "Weighbridge" | "Freight" | "Tool" | "ToolIssue" |
-  "ExportPacking" | "PpapDoc";
+  "ExportPacking" | "PpapDoc" | "JobCard";
 /** Forging modules ka ek record — kind se module pehchana jata hai,
  *  data mein module ke khaas fields. Rate/cost Store Keeper ko mask. */
 export interface ForgingOp {

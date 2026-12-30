@@ -1,9 +1,10 @@
+import { openFails } from "./lot-hold.ts";
 import type { DB, Item } from "./types.ts";
 import { fmtDate, inr, isOpenPO, todayISO } from "./types.ts";
 import { paymentDue } from "./accounting.ts";
 import { dispatchValue, ewayAlerts, orderBook, orderOverdueDays, orderPendingTaxable } from "./sales.ts";
 import {
-  burningLossReport, dieSummary, hardnessReport, maintenanceAlerts,
+  burningLossReport, dieSummary, maintenanceAlerts,
 } from "./forging-modules.ts";
 
 /**
@@ -502,13 +503,13 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     href: "/forging", action: "View maintenance",
     tone: maintDue.some((m) => m.daysLeft <= 0) ? "red" : "amber",
   });
-  const hardness = hardnessReport(db);
-  if (hardness.fail > 0) rows.push({
+  const fails = openFails(db);
+  if (fails.length) rows.push({
     key: "hardness-fail",
-    title: `Hardness FAIL — ${hardness.fail} lot dispatch block`,
-    detail: hardness.tests.filter((t) => t.status === "Fail")
+    title: `Hardness FAIL — ${fails.length} lot dispatch block`,
+    detail: fails
       .map((t) => `${t.number} ${t.note}`).join(" · "),
-    value: null, days: 0, href: "/forging", action: "View quality", tone: "red",
+    value: null, days: 0, href: "/job-cards", action: "View quality", tone: "red",
   });
   const burning = burningLossReport(db);
   if (burning.overTargetCount > 0) rows.push({

@@ -9,6 +9,7 @@ import {
 } from "./accounting.ts";
 import { agreedRate, dispatchBill } from "./billing.ts";
 import { stampFirm } from "./firms.ts";
+import { heatProblem, holdProblem } from "./lot-hold.ts";
 import { createDispatchInvoice } from "./sales.ts";
 
 /**
@@ -132,7 +133,7 @@ function pushLedger(db: DB, date: string, itemId: string, docNumber: string,
     qtyIn: r3(qtyIn), qtyOut: r3(qtyOut), note, gradeId,
   });
 }
-function pushJournalDraft(db: DB, date: string, narration: string,
+export function pushJournalDraft(db: DB, date: string, narration: string,
   lines: VoucherLine[], source: string, sourceId: string): Voucher | null {
   const clean = lines.filter((l) => l.debit > 0 || l.credit > 0);
   if (clean.length < 2) return null;
@@ -156,7 +157,7 @@ const accId = (db: DB, code: string) => accByCode(db, code)!.id;
 export function packingRuleFor(db: DB, itemId: string): PackingRule | undefined {
   return (db.packingRules ?? []).find((r) => r.active && r.itemId === itemId);
 }
-export const bagsForQty = (rule: PackingRule, qty: number) =>
+export const bagsForQty = (rule: Pick<PackingRule, "piecesPerPack">, qty: number) =>
   qty > 0 ? Math.ceil(qty / rule.piecesPerPack) : 0;
 
 /**
@@ -164,10 +165,13 @@ export const bagsForQty = (rule: PackingRule, qty: number) =>
  * Rule na ho to kuch nahi hota (packing optional hai).
  */
 export function applyPacking(db: DB, itemId: string, qty: number,
-  docNumber: string, date = todayISO()):
+  docNumber: string, date = todayISO(),
+  own?: { packingItemId: string; piecesPerPack: number }):
   { bags: number; cost: number; packingItemId?: string } | { error: string } {
   ensureGrades(db); ensureChart(db);
-  const rule = packingRuleFor(db, itemId);
+  const set = packingRuleFor(db, itemId);
+  // Job card par chuna hua dabba; rate usi dabbe ka rule ya item master se.
+  const rule = own ? { ...own, ratePerPack: set?.packingItemId === own.packingItemId ? set.ratePerPack : 0 } : set;
   if (!rule || qty <= 0) return { bags: 0, cost: 0 };
   const bags = bagsForQty(rule, qty);
   const packingItem = db.items.find((i) => i.id === rule.packingItemId);
@@ -236,6 +240,8 @@ export interface ForgingBatchInput {
   applyPackingRule?: boolean;
   machine?: string; operator?: string; createdBy?: string;
   heatNumber?: string; dieId?: string; shift?: string; furnace?: string;
+  /** Job Card number: loha, scrap aur die shots stage par chadh chuke hain. */
+  jobCard?: string;
 }
 
 export function weightBalance(input: ForgingBatchInput, pieceWeightKg = 0) {
@@ -250,6 +256,73 @@ export function weightBalance(input: ForgingBatchInput, pieceWeightKg = 0) {
   const variancePct = input.issueKg > 0
     ? r2(Math.abs(varianceKg) / input.issueKg * 100) : 0;
   return { outputKg, scrapKg, dustKg, burningKg, accounted, varianceKg, variancePct };
+}
+
+/** Batch ki lagat grade mein baanto: raw − scrap/dust − burning. Packing alag
+ *  expense hai (yahan nahi, warna double). Baant grade valueRate ke wazan se. */
+type BatchCost = Pick<ForgingBatch, "issueKg" | "rawRatePerKg" | "scrapKg" | "scrapRatePerKg" |
+  "dustKg" | "dustRatePerKg" | "burningLossKg" | "packingCost">;
+const poolOf = (b: BatchCost) => Math.max(0, r2(r2(b.issueKg * b.rawRatePerKg) -
+  r2(b.scrapKg * b.scrapRatePerKg) - r2(b.dustKg * b.dustRatePerKg) - r2(b.burningLossKg * b.rawRatePerKg)));
+function costOutputs(db: DB, cost: BatchCost, outputs: Omit<ForgingBatch["outputs"][number], "value">[]) {
+  const pool = poolOf(cost);
+  const weights = outputs.map((o) => {
+    const rate = o.valueRate || gradeById(db, o.gradeId)?.valueRate || 0;
+    return rate > 0 ? o.qty * rate : o.qty;
+  });
+  const sum = weights.reduce((s, w) => s + w, 0) || 1;
+  let allocated = 0;
+  return outputs.map((o, i) => {
+    const value = i === outputs.length - 1 ? r2(pool - allocated) : r2(pool * weights[i] / sum);
+    allocated = r2(allocated + value);
+    return { ...o, valueRate: r2(value / o.qty), value };
+  });
+}
+function batchJournal(db: DB, b: ForgingBatch): Voucher | undefined {
+  const raw = db.items.find((i) => i.id === b.rawItemId), out = db.items.find((i) => i.id === b.outputItemId);
+  const pieces = b.outputs.reduce((s, o) => s + o.qty, 0);
+  return pushJournalDraft(db, b.date,
+    `Forging batch ${b.number}: ${b.issueKg} kg ${raw?.name} → ${pieces} pc ${out?.name}` +
+    ` (scrap ${b.scrapKg} kg, dust ${b.dustKg} kg, burning ${b.burningLossKg} kg)`,
+    [
+      L(accId(db, "1203"), poolOf(b), 0, "Finished goods grade-wise"),
+      L(accId(db, "1204"), r2(r2(b.scrapKg * b.scrapRatePerKg) + r2(b.dustKg * b.dustRatePerKg)), 0, "Scrap + iron dust stock"),
+      L(accId(db, "5007"), r2(b.burningLossKg * b.rawRatePerKg), 0, "Burning loss"),
+      L(accId(db, "5008"), b.packingCost, 0, "Bag expense"),
+      L(accId(db, "1201"), 0, r2(b.issueKg * b.rawRatePerKg), "Raw material reduced"),
+      L(accId(db, "1205"), 0, b.packingCost, "Packing stock reduced"),
+    ], "ForgingBatch", b.number) ?? undefined;
+}
+/** Store Keeper ko rate nahi dikhte, isliye uske naye batch ki lagat 0 aati
+ *  hai. Server asli rate lagakar lagat aur journal draft khud banata hai. */
+export function priceMaskedBatches(prev: DB, next: DB) {
+  const known = new Set((prev.forgingBatches ?? []).map((b) => b.id));
+  const rate = (id?: string) => next.items.find((i) => i.id === id)?.rate ?? 0;
+  for (const b of next.forgingBatches ?? []) {
+    if (known.has(b.id) || b.rawRatePerKg > 0 || !(rate(b.rawItemId) > 0)) continue;
+    ensureChart(next);
+    b.rawRatePerKg = rate(b.rawItemId); b.scrapRatePerKg = rate(b.scrapItemId);
+    b.dustRatePerKg = rate(b.dustItemId);
+    const rule = b.packingQty ? packingRuleFor(next, b.outputItemId) : undefined;
+    b.packingCost = r2(b.packingQty * (rule?.ratePerPack || rate(b.packingItemId)));
+    b.outputs = costOutputs(next, b, b.outputs.map(({ value: _v, ...o }) => ({ ...o, valueRate: 0 })));
+    for (const e of next.gradeStock ?? []) if (e.docNumber === b.number)
+      e.valueRate = b.outputs.find((o) => o.gradeId === e.gradeId)?.valueRate ?? e.valueRate;
+    b.journalVoucherId = batchJournal(next, b)?.id;
+  }
+  // Job card par Store Keeper ki packing ka kharcha bhi isi tarah.
+  const seen = new Set(prev.ledger.map((e) => e.id));
+  for (const e of next.ledger) {
+    const card = (next.forgingOps ?? []).find((o) => o.kind === "JobCard" && o.number === e.docNumber);
+    if (seen.has(e.id) || e.type !== "Packing Issue" || !card ||
+      (next.vouchers ?? []).some((v) => v.source === "Packing" && v.sourceId === e.docNumber)) continue;
+    ensureChart(next);
+    const rule = packingRuleFor(next, card.itemId!);
+    const cost = r2(e.qtyOut * ((rule?.packingItemId === e.itemId && rule.ratePerPack) || rate(e.itemId)));
+    pushJournalDraft(next, e.date, `Packing expense ${e.docNumber}`,
+      [L(accId(next, "5008"), cost, 0, "Bag expense"), L(accId(next, "1205"), 0, cost, "Packing stock reduced")],
+      "Packing", e.docNumber);
+  }
 }
 
 /**
@@ -270,14 +343,21 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   if (!outputs.length) return { error: "Enter piece qty in at least one grade (A/B/C)." };
   for (const o of outputs)
     if (!gradeById(db, o.gradeId)) return { error: "Grade not found — create the grade category first." };
-  const rawAvailable = itemStockOf(db, raw.id);
-  if (rawAvailable < input.issueKg)
-    return { error: `${raw.name} stock is insufficient: ${input.issueKg} kg required, stock is ${rawAvailable} ${raw.unit}.` };
+  if (!input.jobCard) {
+    const rawAvailable = itemStockOf(db, raw.id);
+    if (rawAvailable < input.issueKg)
+      return { error: `${raw.name} stock is insufficient: ${input.issueKg} kg required, stock is ${rawAvailable} ${raw.unit}.` };
+    const heatErr = heatProblem(db, input.heatNumber, raw.id, input.issueKg);
+    if (heatErr) return { error: heatErr };
+  }
 
   const pieceWeight = outputItem.weightPerPieceKg ?? 0;
   const bal = weightBalance(input, pieceWeight);
   if (bal.outputKg <= 0)
     return { error: "Output weight could not be calculated — enter the weight of one piece (kg) in the item master or fill in the weight for each grade." };
+  const gone = r2(bal.burningKg / input.issueKg * 100);
+  if (input.burningLossKg === undefined && gone > 3 && !input.confirmVariance)
+    return { error: `WARNING — ${bal.burningKg} kg (${gone}%) is not accounted for. Weigh the scrap and dust again, or enter the burning loss yourself.` };
   const tolerance = input.tolerancePct ?? 2;
   if (bal.variancePct > tolerance && !input.confirmVariance)
     return { error: `WARNING — weight balance does not match: issue ${input.issueKg} kg, pieces ${bal.outputKg} + scrap ${bal.scrapKg} + dust ${bal.dustKg} + burning ${bal.burningKg} = ${bal.accounted} kg. Difference ${bal.varianceKg} kg (${bal.variancePct}%). If this is correct, confirm and save again.` };
@@ -305,41 +385,21 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   const rawRate = input.rawRatePerKg ?? raw.rate ?? 0;
   const scrapRate = input.scrapRatePerKg ?? scrapItem?.rate ?? 0;
   const dustRate = input.dustRatePerKg ?? dustItem?.rate ?? 0;
-  const rawCost = r2(input.issueKg * rawRate);
-  const scrapValue = r2(bal.scrapKg * scrapRate);
-  const dustValue = r2(bal.dustKg * dustRate);
-  const burningValue = r2(bal.burningKg * rawRate);
   const packingCost = rule && packingItem
     ? r2(bags * (rule.ratePerPack || packingItem.rate || 0)) : 0;
-  // Finished cost pool: raw − scrap/dust value − burning loss.
-  // Packing kharcha alag expense line hai (pool mein nahi, warna double).
-  // Grade mein baant grade valueRate ke wazan se (na ho to qty se).
-  const finishedPool = Math.max(0, r2(rawCost - scrapValue - dustValue - burningValue));
-  const weights = outputs.map((o) => {
-    const grade = gradeById(db, o.gradeId)!;
-    const rate = o.valueRate ?? grade.valueRate ?? 0;
-    return rate > 0 ? o.qty * rate : o.qty;
-  });
-  const weightSum = weights.reduce((s, w) => s + w, 0) || 1;
-  let allocated = 0;
-  const batchOutputs = outputs.map((o, i) => {
-    const grade = gradeById(db, o.gradeId)!;
-    const value = i === outputs.length - 1
-      ? r2(finishedPool - allocated)
-      : r2(finishedPool * weights[i] / weightSum);
-    allocated = r2(allocated + value);
-    return {
-      gradeId: o.gradeId, qty: o.qty,
-      weightKg: r3(o.weightKg ?? o.qty * pieceWeight),
-      valueRate: o.qty > 0 ? r2(value / o.qty) : (o.valueRate ?? grade.valueRate ?? 0),
-      value,
-    };
-  });
+  const cost = {
+    issueKg: input.issueKg, rawRatePerKg: rawRate, scrapKg: bal.scrapKg, scrapRatePerKg: scrapRate,
+    dustKg: bal.dustKg, dustRatePerKg: dustRate, burningLossKg: bal.burningKg, packingCost,
+  };
+  const batchOutputs = costOutputs(db, cost, outputs.map((o) => ({
+    gradeId: o.gradeId, qty: o.qty, weightKg: r3(o.weightKg ?? o.qty * pieceWeight),
+    valueRate: o.valueRate ?? 0,
+  })));
 
   const number = nextNum(db, "FB");
   // Stock movements — raw kam, finished plus (kul), grade partition,
   // scrap/dust plus, bori kam.
-  pushLedger(db, date, raw.id, number, "Forging Production", 0, input.issueKg,
+  if (!input.jobCard) pushLedger(db, date, raw.id, number, "Forging Production", 0, input.issueKg,
     `${number} raw issue ${input.issueKg} kg → ${outputItem.name}`);
   pushLedger(db, date, outputItem.id, number, "Forging Production", totalPieces, 0,
     `${number} production ${totalPieces} piece (${batchOutputs.map((o) =>
@@ -351,7 +411,7 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
     note: `${number} batch production — ${gradeById(db, o.gradeId)?.name}`,
     createdBy: input.createdBy,
   });
-  if (scrapItem && bal.scrapKg > 0)
+  if (scrapItem && bal.scrapKg > 0 && !input.jobCard)
     pushLedger(db, date, scrapItem.id, number, "Forging Production", bal.scrapKg, 0,
       `${number} scrap byproduct ${bal.scrapKg} kg into stock`);
   if (dustItem && bal.dustKg > 0)
@@ -360,19 +420,6 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   if (rule && packingItem && bags > 0)
     pushLedger(db, date, packingItem.id, number, "Packing Issue", 0, bags,
       `${number} packing — ${bags} bags for ${totalPieces} pieces (${rule.piecesPerPack}/bag)`);
-
-  // Accounting journal draft — sab interconnected, Manager approve kare.
-  const journal = pushJournalDraft(db, date,
-    `Forging batch ${number}: ${input.issueKg} kg ${raw.name} → ${totalPieces} pc ${outputItem.name}` +
-    ` (scrap ${bal.scrapKg} kg, dust ${bal.dustKg} kg, burning ${bal.burningKg} kg)`,
-    [
-      L(accId(db, "1203"), finishedPool, 0, "Finished goods grade-wise"),
-      L(accId(db, "1204"), r2(scrapValue + dustValue), 0, "Scrap + iron dust stock"),
-      L(accId(db, "5007"), burningValue, 0, "Burning loss"),
-      L(accId(db, "5008"), packingCost, 0, "Bag expense"),
-      L(accId(db, "1201"), 0, rawCost, "Raw material reduced"),
-      L(accId(db, "1205"), 0, packingCost, "Packing stock reduced"),
-    ], "ForgingBatch", number) ?? undefined;
 
   const batch: ForgingBatch = {
     id: "fb-" + uid(), number, date,
@@ -386,11 +433,14 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
     heatNumber: input.heatNumber?.trim().toUpperCase(),
     dieId: input.dieId?.trim().toUpperCase(), shift: input.shift,
     furnace: input.furnace,
-    journalVoucherId: journal?.id, createdBy: input.createdBy,
+    jobCard: input.jobCard, createdBy: input.createdBy,
   };
+  // Accounting journal draft — sab interconnected, Manager approve kare.
+  const journal = batchJournal(db, batch);
+  batch.journalVoucherId = journal?.id;
   db.forgingBatches.unshift(batch);
   // Die shots auto: batch ke kul piece = die shots (die life module).
-  if (batch.dieId) {
+  if (batch.dieId && !batch.jobCard) {
     db.forgingOps = db.forgingOps ?? [];
     db.counters["DSHOT"] = (db.counters["DSHOT"] || 0) + 1;
     db.forgingOps.unshift({
@@ -413,6 +463,9 @@ export interface GradeSaleInput {
   qty: number; rate?: number; gstRate?: number;
   orderNumber?: string; transporter?: string; vehicle?: string; lrNumber?: string;
   salesOrderId?: string; createdBy?: string;
+  /** Job Card se bikri: packing pehle hi ho chuki, heat bill tak saath jata hai. */
+  packed?: { boxes: number; packingItemId?: string }; heatNumber?: string; weightKg?: number;
+  firmId?: string; ewayDistanceKm?: number;
 }
 /**
  * Grade sale / rejection resale: dispatch + item stock kam + usi grade
@@ -435,13 +488,17 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     return { error: `${grade.name} stock is insufficient: ${input.qty} required, grade stock is ${gradeStock.qty} ${item.unit}.` };
   if (itemStockOf(db, item.id) < input.qty)
     return { error: `${item.name} total stock is insufficient.` };
+  const hold = holdProblem(db, item.id, grade.id, gradeStock.qty - input.qty);
+  if (hold) return { error: hold };
   const rate = input.rate ?? agreedRate(db, customer.id, item.id, grade.id);
   if (!(rate > 0)) return { error: `Enter the sale rate — ${grade.name} has no sale rate set.` };
   const gstRate = input.gstRate ?? item.gstRate ?? 18;
-  const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
+  const weightKg = input.weightKg ?? r3(input.qty * (item.weightPerPieceKg ?? 0));
 
   const number = nextNum(db, "DSP");
-  const packing = applyPacking(db, item.id, input.qty, number, date);
+  const packing = input.packed
+    ? { bags: input.packed.boxes, cost: 0, packingItemId: input.packed.packingItemId }
+    : applyPacking(db, item.id, input.qty, number, date);
   if ("error" in packing) return packing;
 
   pushLedger(db, date, item.id, number, grade.isRejection ? "Rejection Resale" : "Dispatch",
@@ -460,15 +517,16 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     lines: [{
       itemId: item.id, qty: input.qty, serials: [], rate: r2(rate), gstRate,
       gradeId: grade.id, packingQty: packing.bags,
-      packingItemId: packing.packingItemId, weightKg,
+      packingItemId: packing.packingItemId, weightKg, heatNumber: input.heatNumber,
     }],
     transporter: input.transporter?.trim() || "-",
     lrNumber: input.lrNumber?.trim() || "-",
     vehicle: input.vehicle?.trim() || "-",
     invoiced: false, salesOrderId: input.salesOrderId,
+    ewayDistanceKm: input.ewayDistanceKm,
     createdBy: input.createdBy,
   };
-  stampFirm(db, dispatch);
+  stampFirm(db, dispatch, input.firmId);
   db.dispatches.unshift(dispatch);
 
   // Tax invoice usi ek raaste se — number, GST, voucher draft sab wahin.

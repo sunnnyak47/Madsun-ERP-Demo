@@ -1,3 +1,7 @@
+import { gradeStockOf, itemStockOf, priceMaskedBatches } from "./forging.ts";
+import { priceMaskedHeatTreatment } from "./forging-modules.ts";
+import { jobCardProblem } from "./job-card.ts";
+import { heatBalance, heatLots, heatOnlyFail, holdProblem, testPasses } from "./lot-hold.ts";
 import type { Pool, PoolClient } from "pg";
 import { createHash, randomUUID } from "crypto";
 import type { DB, Role } from "./types";
@@ -378,7 +382,7 @@ export async function saveState(
       }
       if (role !== "manager") { restoreCustomers(prev, next); restoreAccounting(prev, next); restoreSalesOrders(prev, next); restoreForgingConfig(prev, next); }
     }
-    if (role === "store_keeper" && !reset) restoreRates(prev, next);
+    if (role === "store_keeper" && !reset) { restoreRates(prev, next); priceMaskedBatches(prev, next); priceMaskedHeatTreatment(prev, next); }
     if (!reset && actor) stampActor(prev, next, actor);
     if (!reset) {
       const problem = validateTransition(prev, next, role);
@@ -1746,14 +1750,14 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (!isNew(prev.dispatches, dsp)) continue;
     if (!dsp.orderNumber?.trim() || dsp.orderNumber.trim() === "-")
       return `${dsp.number}: customer order number is compulsory on dispatch note.`;
-    // Hardness FAIL wala heat lot dispatch nahi hoga (forging module 13).
+    // Fail lot dispatch nahi hoga: heat likhi ho ya na ho, grade chuna ho ya na ho.
     for (const l of dsp.lines) {
-      if (!l.heatNumber) continue;
-      const fail = (next.forgingOps ?? []).find((o) =>
-        o.kind === "HardnessTest" && o.status === "Fail" &&
-        o.heatNumber === l.heatNumber);
+      const fail = heatOnlyFail(next, l.heatNumber);
       if (fail)
         return `${dsp.number}: heat ${l.heatNumber} hardness FAIL (${fail.number}) — this lot cannot be dispatched.`;
+      const left = l.gradeId ? gradeStockOf(next, l.itemId, l.gradeId).qty : itemStockOf(next, l.itemId);
+      const hold = holdProblem(next, l.itemId, l.gradeId, left);
+      if (hold) return `${dsp.number}: ${hold}`;
     }
   }
 
@@ -1998,6 +2002,32 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       if (o.kind === "CustomerGradeRate" && role !== "manager" && prev !== next &&
           (!before || JSON.stringify(before) !== JSON.stringify(o)))
         return "Only the Manager can set customer grade rates.";
+      if (o.kind === "HardnessTest" && prev !== next) {
+        if (!before && o.status !== (testPasses(o) ? "Pass" : "Fail"))
+          return `${o.number}: the result does not match the reading.`;
+        if (before && (before.status !== o.status || before.qty !== o.qty || before.batchNumber !== o.batchNumber ||
+            before.heatNumber !== o.heatNumber || !same(before.data, o.data)))
+          return `${o.number}: a saved test cannot be changed. Do a new test instead.`;
+      }
+      if (o.kind === "HeatLot" && before && (before.weightKg !== o.weightKg ||
+          before.heatNumber !== o.heatNumber || before.itemId !== o.itemId))
+        return `${o.number}: a heat's weight and number cannot be changed.`;
+    }
+    // Heat mein jitna aaya usse zyada nahi nikal sakta.
+    if (prev !== next) {
+      const known = new Set([...(prev.forgingBatches ?? []), ...(prev.forgingOps ?? [])].map((x) => x.id));
+      const uses = [
+        ...(next.forgingBatches ?? []).filter((b) => !b.jobCard && !known.has(b.id)).map((b) => [b.number, b.heatNumber, b.rawItemId]),
+        ...(next.forgingOps ?? []).filter((o) => o.kind === "BilletCutting" && !known.has(o.id))
+          .map((o) => [o.number, o.heatNumber, String(o.data.barItemId)]),
+      ];
+      for (const [doc, heat, itemId] of uses) {
+        if (!heat?.trim()) continue;
+        if (!heatLots(next, heat, itemId!).length) return `${doc}: heat ${heat} is not registered for this steel.`;
+        if (heatBalance(next, heat, itemId!) < -0.01) return `${doc}: heat ${heat} does not have this much steel left.`;
+      }
+      const problem = jobCardProblem(prev, next, role);
+      if (problem) return problem;
     }
   }
 

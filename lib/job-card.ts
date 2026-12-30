@@ -1,0 +1,632 @@
+import type { DB, Dispatch, ForgingOp, SalesOrder, SalesOrderLine } from "./types.ts";
+import { fmtDate, inr, todayISO } from "./types.ts";
+import { ensureChart, accByCode, r2 } from "./accounting.ts";
+import { orderLineFor } from "./billing.ts";
+import {
+  applyPacking, ensureGrades, gradeStockOf, itemStockOf, packingRuleFor,
+  postForgingBatch, pushJournalDraft, r3, recordGradeSale,
+} from "./forging.ts";
+import {
+  dieStatus, dieSummary, opsOf, recordDieUsage, recordHardnessTest, recordHeatTreatment,
+  recordWeighbridge, returnHeatTreatment, setHeatTreatmentRate,
+} from "./forging-modules.ts";
+import { heatBalance, heatLots, heatOnlyFail, heatProblem, openFails } from "./lot-hold.ts";
+import { applyDispatchToOrder, isOpenOrder } from "./sales.ts";
+
+/**
+ * Job Card: ek order line ka poora safar, steel se invoice tak.
+ *
+ * Har stage ka niyam `stageCalc` mein hai. Screen wahi dikhati hai aur server
+ * save se pehle wahi dobara chalata hai (`jobCardProblem`), isliye browser se
+ * galat entry andar nahi ja sakti. Customer ka naam aur rate card mein kabhi
+ * nahi rakhte: Store Keeper bhi card dekhta hai.
+ */
+export type StageKey = "mat" | "cut" | "forge" | "trim" | "ht" | "qc" | "pack" | "disp";
+export const STAGES: [StageKey, string][] = [
+  ["mat", "Material"], ["cut", "Cutting"], ["forge", "Forging"], ["trim", "Trimming"],
+  ["ht", "Heat treatment"], ["qc", "Quality"], ["pack", "Packing"], ["disp", "Dispatch"],
+];
+export const stageLabel = (k: StageKey | "done") => STAGES.find(([x]) => x === k)?.[1] ?? "Finished";
+
+/** Is se zyada loss ho to wajah likhni padegi. Factory se pakka karke badlein. */
+export const LIMITS = { sawPct: 1.5, burnPct: 3, weighPct: 0.5 };
+
+type HtEntry = { party: string; due: string; qty: number; op: string; back?: number; why?: string };
+export interface JobData {
+  orderId: string; orderNumber: string; gradeId: string; due: string;
+  rawItemId: string; scrapItemId: string; cutKg: number; pieceKg: number;
+  unit: "HRC" | "BHN"; lo: number; hi: number; needHt: boolean;
+  mat?: { heat: string; kg: number; cert?: string };
+  cut?: { pcs: number; scrap: number; back: number; why?: string };
+  forge?: { good: number; rej: number; machine: string; die: string; operator: string };
+  trim?: { scrap: number; why?: string };
+  ht?: HtEntry; htOld?: HtEntry[];
+  qc?: { read: number; crack: string; by: string; pass: boolean; test: string };
+  pack?: { per: number; boxes: number; boxItemId: string; tare: number };
+  disp?: { qty: number; vehicle: string; kata: number; km: number; transporter: string; why?: string; dsp: string; inv: string };
+  closed?: "Cancelled" | "Rejected" | "Stock"; closeWhy?: string;
+  log?: { date: string; by: string; head: string; auto: string[] }[];
+}
+export type Input = Record<string, string | number | undefined>;
+export interface Calc {
+  rows: [string, string][]; err: string; warn: string; auto: string[]; needWhy: boolean;
+}
+
+const N = (n: number, d = 1) => n.toLocaleString("en-IN", { maximumFractionDigits: d });
+const P = (v: number) => `${N(v)} ${v === 1 ? "piece" : "pieces"}`;
+export const dataOf = (op: ForgingOp) => op.data as unknown as JobData;
+export const jobCards = (db: DB) => opsOf(db, "JobCard");
+export const jobByNumber = (db: DB, number: string) => jobCards(db).find((j) => j.number === number);
+const itemName = (db: DB, id?: string) => db.items.find((i) => i.id === id)?.name ?? "-";
+const isKg = (unit?: string) => /kg/i.test(unit ?? "");
+
+const complete = (d: JobData, k: StageKey): boolean =>
+  k === "ht" ? !d.needHt || d.ht?.back !== undefined
+    : k === "qc" ? !!d.qc?.pass
+    : d[k] !== undefined;
+export function stageOf(d: JobData): StageKey | "done" {
+  if (d.closed) return "done";
+  return STAGES.find(([k]) => !complete(d, k))?.[0] ?? "done";
+}
+export const isStopped = (d: JobData) => !d.closed && !!d.qc && !d.qc.pass;
+export const isRunning = (op: ForgingOp) => stageOf(dataOf(op)) !== "done";
+/** Abhi kitne achhe piece hain. */
+export const goodOf = (d: JobData, planned: number) =>
+  d.ht?.back ?? d.ht?.qty ?? d.htOld?.[d.htOld.length - 1]?.back ?? d.forge?.good ?? planned;
+export const jobStatus = (d: JobData) =>
+  d.closed === "Cancelled" ? "Cancelled" : d.closed === "Rejected" ? "Scrapped"
+    : d.closed === "Stock" ? "Kept in stock" : isStopped(d) ? "Stopped"
+    : d.disp ? "Dispatched" : "Running";
+const usedKg = (d: JobData) => r3((d.mat?.kg ?? 0) - (d.cut?.back ?? 0));
+
+/* ---------------- Naya job ---------------- */
+
+/** Khule order ki wo lines jinka maal abhi kisi job mein nahi hai. */
+export function openOrderLines(db: DB) {
+  const rows: { key: string; order: SalesOrder; line: SalesOrderLine; free: number }[] = [];
+  for (const order of (db.salesOrders ?? []).filter(isOpenOrder))
+    order.lines.forEach((line, i) => {
+      if (isKg(db.items.find((x) => x.id === line.itemId)?.unit)) return;
+      const running = jobCards(db).filter((j) => isRunning(j) && dataOf(j).orderId === order.id &&
+        j.itemId === line.itemId && orderLineFor(order, { itemId: line.itemId, gradeId: dataOf(j).gradeId }) === line)
+        .reduce((s, j) => s + j.qty, 0);
+      const free = r3(line.qty - line.dispatchedQty - running);
+      if (free > 0) rows.push({ key: `${order.id}|${i}`, order, line, free });
+    });
+  // Jin piece ka wazan pata hai (forging wale) wo pehle, assembly baad mein.
+  const forged = (id: string) => (db.items.find((i) => i.id === id)?.weightPerPieceKg ? 0 : 1);
+  return rows.sort((a, b) => forged(a.line.itemId) - forged(b.line.itemId));
+}
+/** Pichhli baar ke hisaab se pehle se bhara hua: steel, wazan, hardness. */
+export function recipeFor(db: DB, itemId: string) {
+  const last = jobCards(db).find((j) => j.itemId === itemId);
+  const d = last ? dataOf(last) : undefined;
+  const bom = db.boms.find((b) => b.itemId === itemId)?.lines
+    .find((l) => (l.kind ?? "Raw") !== "Byproduct" && isKg(db.items.find((i) => i.id === l.itemId)?.unit));
+  const test = opsOf(db, "HardnessTest").find((t) => t.itemId === itemId);
+  return {
+    rawItemId: d?.rawItemId ?? (db.forgingBatches ?? []).find((b) => b.outputItemId === itemId)?.rawItemId ?? bom?.itemId ?? "",
+    cutKg: d?.cutKg ?? bom?.qtyPerUnit ?? 0,
+    pieceKg: db.items.find((i) => i.id === itemId)?.weightPerPieceKg ?? d?.pieceKg ?? 0,
+    unit: d?.unit ?? (test?.data.unit === "BHN" ? "BHN" : "HRC") as "HRC" | "BHN",
+    lo: d?.lo ?? Number(test?.data.minLimit ?? 0), hi: d?.hi ?? Number(test?.data.maxLimit ?? 0),
+    needHt: d?.needHt ?? true,
+  };
+}
+export const steelItems = (db: DB) => db.items.filter((i) => !i.deleted && isKg(i.unit) && !i.forgingKind);
+export const scrapItem = (db: DB) => db.items.find((i) => !i.deleted && i.forgingKind === "Scrap" && isKg(i.unit));
+
+function headProblem(db: DB, itemId: string | undefined, pcs: number, d: JobData): string {
+  const item = db.items.find((i) => i.id === itemId), raw = db.items.find((i) => i.id === d.rawItemId);
+  if (!item) return "Select an order line.";
+  if (!raw || !isKg(raw.unit)) return "Select the steel (an item kept in kg).";
+  if (raw.id === item.id) return "The steel and the finished piece cannot be the same item.";
+  if (!Number.isInteger(pcs) || pcs < 1) return "Enter how many pieces to make.";
+  if (!(d.pieceKg > 0)) return "Enter the finished weight of one piece.";
+  if (!(d.cutKg >= d.pieceKg)) return "The billet must weigh at least as much as the finished piece.";
+  if (!(d.lo > 0) || !(d.hi > d.lo)) return "Enter the hardness limits, lowest and highest.";
+  if (db.items.find((i) => i.id === d.scrapItemId)?.forgingKind !== "Scrap")
+    return "Add a scrap item in Items first (unit kg, forging type Scrap). Cutting and trimming scrap goes there.";
+  return "";
+}
+export function createJob(db: DB, x: {
+  lineKey: string; pcs: number; due: string; rawItemId: string; cutKg: number; pieceKg: number;
+  unit: "HRC" | "BHN"; lo: number; hi: number; needHt: boolean; by?: string;
+}): { job: ForgingOp } | { error: string } {
+  ensureGrades(db);
+  const row = openOrderLines(db).find((r) => r.key === x.lineKey);
+  if (!row) return { error: "Select an order line." };
+  const grade = row.line.gradeId ?? db.grades.find((g) => !g.deleted && !g.isRejection)?.id ?? "";
+  const data: JobData = {
+    orderId: row.order.id, orderNumber: row.order.number, gradeId: grade, due: x.due || row.order.deliveryDate,
+    rawItemId: x.rawItemId, scrapItemId: scrapItem(db)?.id ?? "", cutKg: r3(x.cutKg), pieceKg: r3(x.pieceKg),
+    unit: x.unit, lo: x.lo, hi: x.hi, needHt: x.needHt,
+    log: [{ date: todayISO(), by: x.by ?? "", head: "Job card made", auto: [`${P(x.pcs)} for order ${row.order.number}`] }],
+  };
+  const err = headProblem(db, row.line.itemId, x.pcs, data);
+  if (err) return { error: err };
+  const item = db.items.find((i) => i.id === row.line.itemId)!;
+  if (!item.weightPerPieceKg) item.weightPerPieceKg = data.pieceKg;
+  db.counters.JC = (db.counters.JC || 0) + 1;
+  const job: ForgingOp = {
+    id: "fop-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+    kind: "JobCard", number: `JC-${String(db.counters.JC).padStart(3, "0")}`, date: todayISO(),
+    status: "Running", itemId: item.id, qty: x.pcs, qty2: 0, weightKg: 0, amount: 0, rate: 0,
+    data: data as unknown as Record<string, unknown>, note: `${N(x.pcs)} ${item.name} for ${row.order.number}`,
+    createdBy: x.by,
+  };
+  db.forgingOps.unshift(job);
+  return { job };
+}
+
+/* ---------------- Har stage ka hisaab ---------------- */
+
+/** Sirf wahi pehle se bharo jo gina ya chuna jata hai. Tola aur naapa hua
+ *  khaali rehta hai, warna log andaaza hi save kar denge. */
+export function stageDefaults(db: DB, op: ForgingOp): Input {
+  const d = dataOf(op), k = stageOf(d), good = goodOf(d, op.qty);
+  if (k === "mat") {
+    const need = Math.ceil(op.qty * d.cutKg * 1.03);
+    const lots = [...new Set(opsOf(db, "HeatLot").filter((o) => o.itemId === d.rawItemId).map((o) => o.heatNumber ?? ""))]
+      .map((h) => ({ h, left: heatBalance(db, h, d.rawItemId), cert: certOf(db, h, d.rawItemId), bad: heatOnlyFail(db, h) }))
+      .filter((l) => l.left > 0 && !l.bad);
+    return { heat: (lots.find((l) => l.cert && l.left >= need) ?? lots[0])?.h ?? "", kg: need, cert: "" };
+  }
+  if (k === "cut") return { pcs: Math.min(op.qty, Math.floor(d.mat!.kg / d.cutKg)), scrap: "", back: 0, why: "" };
+  if (k === "forge") {
+    const last = jobCards(db).map(dataOf).find((x) => x.forge && x.rawItemId === d.rawItemId)?.forge;
+    const dies = opsOf(db, "Die").filter((o) => o.itemId === op.itemId);
+    const die = dies.find((o) => !/trim/i.test(String(o.data.name))) ?? dies[0];
+    return { good: d.cut!.pcs, rej: 0, machine: last?.machine ?? db.machines?.[0] ?? "", die: die?.dieId ?? "", operator: last?.operator ?? "" };
+  }
+  if (k === "trim") return { scrap: "", why: "" };
+  if (k === "ht") {
+    if (d.ht) return { back: d.ht.qty, rate: "", why: "" };
+    const last = opsOf(db, "HeatTreatment")[0];
+    return { party: String(last?.data.partyName ?? ""), rate: last?.rate || "", due: plusDays(3) };
+  }
+  if (k === "qc") return { read: "", crack: "No crack", by: "" };
+  if (k === "pack") {
+    const rule = packingRuleFor(db, op.itemId!);
+    return { per: rule?.piecesPerPack ?? "", boxItemId: rule?.packingItemId ?? "", tare: "" };
+  }
+  if (k === "disp") return { qty: Math.min(good, pendingOf(db, op)), vehicle: "", kata: "", km: "", transporter: "", why: "" };
+  return {};
+}
+export const plusDays = (n: number) => new Date(Date.parse(todayISO()) + n * 86400000).toISOString().slice(0, 10);
+export const certOf = (db: DB, heat: string, itemId: string) =>
+  String(heatLots(db, heat, itemId).find((o) => o.data.millCertificate)?.data.millCertificate ?? "");
+const orderOfJob = (db: DB, d: JobData) => (db.salesOrders ?? []).find((o) => o.id === d.orderId);
+const lineOfJob = (db: DB, op: ForgingOp) =>
+  orderLineFor(orderOfJob(db, dataOf(op)), { itemId: op.itemId!, gradeId: dataOf(op).gradeId });
+const pendingOf = (db: DB, op: ForgingOp) => {
+  const l = lineOfJob(db, op);
+  return l ? Math.max(0, r3(l.qty - l.dispatchedQty)) : 0;
+};
+
+export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
+  const d = dataOf(op), k = stageOf(d), good = goodOf(d, op.qty);
+  const o: Calc = { rows: [], err: "", warn: "", auto: [], needWhy: false };
+  const n = (f: string) => {
+    const s = x[f], v = Number(s);
+    return s === undefined || s === "" || !Number.isFinite(v) || v < 0 ? NaN : v;
+  };
+  const bad = (...f: string[]) => f.some((q) => Number.isNaN(n(q)));
+  const whole = (...f: string[]) => f.every((q) => Number.isInteger(n(q)));
+  const text = (f: string) => String(x[f] ?? "").trim();
+  const stop = (err: string) => ({ ...o, err });
+
+  if (k === "mat") {
+    const heat = text("heat").toUpperCase(), kg = n("kg");
+    if (!heat) return stop("Choose the heat number of the steel.");
+    if (bad("kg") || !kg) return stop("Enter the steel weight in kg.");
+    const left = heatBalance(db, heat, d.rawItemId), stock = itemStockOf(db, d.rawItemId);
+    o.rows = [[`Needed for ${P(op.qty)}`, `${N(op.qty * d.cutKg)} kg`],
+      [`Heat ${heat} has`, `${N(left)} kg`], ["Steel in store, all heats", `${N(stock)} kg`],
+      ["Heat left after this job", `${N(left - kg)} kg`]];
+    const fail = heatOnlyFail(db, heat);
+    o.err = heatProblem(db, heat, d.rawItemId, kg) ||
+      (kg > stock ? `Only ${N(stock)} kg of this steel is in the store.` : "") ||
+      (fail ? `Heat ${heat} failed test ${fail.number}, so it cannot be used.` : "") ||
+      (!certOf(db, heat, d.rawItemId) && !text("cert") ? `Heat ${heat} has no mill certificate. Enter the certificate number to use it.` : "");
+    if (!o.err && kg < op.qty * d.cutKg - 0.01) o.warn = `This is less steel than ${P(op.qty)} need.`;
+    o.auto = [`Stock: ${N(kg)} kg steel goes out of the store`, `Heat ${heat} stays with this job up to the invoice`];
+  }
+  if (k === "cut") {
+    if (bad("pcs") || !n("pcs") || !whole("pcs")) return stop("Enter how many billets were cut.");
+    if (bad("scrap")) return stop("Weigh the end pieces and enter the kg.");
+    if (bad("back")) return stop("Enter the good bar returned to the store, or 0.");
+    const kg = d.mat!.kg, billets = n("pcs") * d.cutKg, used = kg - n("back"), loss = used - billets - n("scrap"), pct = used > 0 ? loss / used * 100 : 0;
+    o.rows = [["Steel given", `${N(kg)} kg`], ["Billets", `${N(billets)} kg`], ["End pieces", `${N(n("scrap"))} kg`],
+      ["Good bar returned", `${N(n("back"))} kg`], ["Saw loss", `${N(loss)} kg (${N(pct)}%)`]];
+    if (loss < -0.05) o.err = "More came out than went in. Check the pieces and the weights.";
+    else if (pct > LIMITS.sawPct) { o.needWhy = true; o.warn = `${N(loss)} kg is missing. Saw loss is normally under ${LIMITS.sawPct}%.`; }
+    o.auto = [`Stock: ${N(n("scrap"))} kg end pieces go to scrap`];
+    if (n("back")) o.auto.push(`Stock: ${N(n("back"))} kg good bar goes back to the store, same heat`);
+  }
+  if (k === "forge") {
+    if (bad("good", "rej") || !whole("good", "rej")) return stop("Enter good and rejected pieces.");
+    const all = n("good") + n("rej"), miss = d.cut!.pcs - all, die = text("die") ? dieStatus(db, text("die")) : null;
+    o.rows = [["Billets given", N(d.cut!.pcs)], ["Good + rejected", N(all)], ["Rejection", `${N(all ? n("rej") / all * 100 : 0)}%`]];
+    if (die) o.rows.push([`Die ${die.die.dieId}, hits left after this`, N(Math.max(0, die.remainingShots - all))]);
+    if (miss) o.err = miss > 0 ? `${P(miss)} are not accounted for.` : `${N(-miss)} more pieces than billets.`;
+    else if (!n("good")) o.err = "There must be at least one good piece.";
+    else if (!text("machine")) o.err = "Choose the machine.";
+    else if (!text("operator")) o.err = "Enter the operator's name.";
+    else if (text("die") && !die) o.err = "This die is not in the die list.";
+    else if (die && die.remainingShots < all) o.warn = `Die ${die.die.dieId} runs out ${N(all - die.remainingShots)} hits before this job ends. Plan re-sinking.`;
+    o.auto = [...(die ? [`Die ${die.die.dieId}: ${N(all)} hits are added`] : []), "Rejected pieces are weighed with the scrap in the next step"];
+  }
+  if (k === "trim") {
+    if (bad("scrap")) return stop("Weigh the scrap and enter the kg.");
+    const billets = d.cut!.pcs * d.cutKg, pieces = d.forge!.good * d.pieceKg, loss = billets - pieces - n("scrap"), pct = loss / billets * 100;
+    o.rows = [["Billets went in", `${N(billets)} kg`], [`${N(d.forge!.good)} good pieces`, `${N(pieces)} kg`],
+      ["Scrap weighed", `${N(n("scrap"))} kg`], ["Burning loss", `${N(loss)} kg (${N(pct)}%)`]];
+    if (loss < -0.05) o.err = "More came out than went in. Check the scrap weight.";
+    else if (pct > LIMITS.burnPct) { o.needWhy = true; o.warn = `${N(loss)} kg is gone. Above ${LIMITS.burnPct}% needs a reason, and the owner sees it.`; }
+    o.auto = [`Stock: ${N(n("scrap"))} kg goes to scrap`];
+  }
+  if (k === "ht" && !d.ht) {
+    if (!text("party")) return stop("Enter who does the heat treatment.");
+    if (!/^\d{4}-\d\d-\d\d$/.test(text("due"))) return stop("Enter the date it is due back.");
+    if (x.rate !== undefined && x.rate !== "" && bad("rate")) return stop("The rate is not correct.");
+    o.rows = [["Pieces to send", N(good)], ["Weight", `${N(good * d.pieceKg)} kg`], ["Due back", fmtDate(text("due"))]];
+    if (n("rate")) o.rows.push(["Expected charge", inr(r2(good * d.pieceKg * n("rate")))]);
+    o.auto = [`${P(good)} are listed as outside, for the ITC-04 return`, "They are not in sale stock, so nobody can sell them by mistake"];
+    if (n("rate")) o.auto.push("Accounts: a draft entry for the charge is made");
+  }
+  if (k === "ht" && d.ht) {
+    if (bad("back") || !n("back") || !whole("back")) return stop("Enter how many pieces came back.");
+    const short = d.ht.qty - n("back");
+    o.rows = [["Sent", N(d.ht.qty)], ["Received", N(n("back"))], ["Short", N(short)]];
+    if (short < 0) o.err = `Only ${P(d.ht.qty)} were sent.`;
+    else if (short) { o.needWhy = true; o.warn = `${P(short)} are short. Write what happened.`; }
+    o.auto = [`${P(n("back"))} are back in the factory`];
+  }
+  if (k === "qc") {
+    if (bad("read") || !n("read")) return stop("Enter the hardness reading.");
+    if (!text("by")) return stop("Enter who did the test.");
+    const pass = n("read") >= d.lo && n("read") <= d.hi && text("crack") === "No crack";
+    o.rows = [["Hardness must be", `${d.lo} to ${d.hi} ${d.unit}`], ["Reading", `${N(n("read"))} ${d.unit}`],
+      ["Crack check", text("crack")], ["Result", pass ? "Pass" : "Fail"]];
+    if (!pass) o.warn = "This lot will be stopped. It cannot be packed, sent or billed until a new test passes.";
+    o.auto = pass ? [`Stock: ${N(good)} finished pieces are added`, "Accounts: a draft entry for steel, scrap and burning loss is made", "Packing opens for this lot"]
+      : ["The lot is stopped", "The owner sees it on Today"];
+  }
+  if (k === "pack") {
+    if (bad("per") || !n("per") || !whole("per")) return stop("Enter pieces in one box.");
+    if (bad("tare")) return stop("Enter the weight of one empty box.");
+    const boxes = Math.ceil(good / n("per")), box = db.items.find((i) => i.id === text("boxItemId"));
+    o.rows = [["Pieces", N(good)], ["Boxes", N(boxes)], ["Net weight", `${N(good * d.pieceKg)} kg`],
+      ["Gross weight", `${N(good * d.pieceKg + boxes * n("tare"))} kg`]];
+    if (text("boxItemId") && !box) o.err = "Choose the box again.";
+    else if (box && itemStockOf(db, box.id) < boxes) o.err = `${N(boxes)} boxes are needed, ${N(itemStockOf(db, box.id))} are in the store.`;
+    o.auto = box ? [`Stock: ${N(boxes)} ${box.name} go out of the store`] : ["No box is taken from the store"];
+  }
+  if (k === "disp") {
+    const order = orderOfJob(db, d), line = lineOfJob(db, op), pending = pendingOf(db, op);
+    if (!order || !line || !isOpenOrder(order)) return stop(`Order ${d.orderNumber} is not open any more. Keep the pieces in stock to finish this job.`);
+    if (bad("qty") || !n("qty") || !whole("qty")) return stop("Enter how many pieces to send.");
+    if (n("qty") > good) return stop(`This job has only ${P(good)}.`);
+    if (n("qty") > pending) return stop(`Order ${d.orderNumber} needs only ${N(pending)} more pieces.`);
+    if (gradeStockOf(db, op.itemId!, d.gradeId).qty < n("qty")) return stop("These pieces are not in stock any more. They were sold or moved from another screen.");
+    if (!text("vehicle")) return stop("Enter the vehicle number.");
+    if (bad("kata") || !n("kata")) return stop("Enter the weighbridge weight of the goods.");
+    if (bad("km")) return stop("Enter the distance in km.");
+    const net = n("qty") * d.pieceKg, want = net + Math.ceil(n("qty") / d.pack!.per) * d.pack!.tare;
+    const diff = n("kata") - want, pct = Math.abs(diff) / want * 100, value = r2(n("qty") * line.rate);
+    o.rows = [["Expected weight", `${N(want)} kg`], ["Weighbridge", `${N(n("kata"))} kg`], ["Difference", `${N(diff)} kg (${N(pct)}%)`],
+      ["Order rate", inr(line.rate)], ["Value before GST", inr(value)]];
+    if (pct > LIMITS.weighPct) { o.needWhy = true; o.warn = "The weight does not match. You can save with a reason, and the slip is kept."; }
+    o.auto = ["Tax invoice is made at the order rate, one time only", "E-way data takes the same vehicle, distance and value",
+      `Order ${d.orderNumber}: ${P(n("qty"))} are marked sent`];
+    if (good > n("qty")) o.auto.push(`${N(good - n("qty"))} extra pieces stay in stock`);
+  }
+  if (o.needWhy && !o.err && !text("why")) o.auto = [];
+  return o;
+}
+export const whyMissing = (c: Calc, x: Input) => c.needWhy && !String(x.why ?? "").trim();
+
+/* ---------------- Save ---------------- */
+
+const push = (db: DB, card: string, itemId: string, qtyIn: number, qtyOut: number, note: string) => {
+  if (qtyIn || qtyOut) db.ledger.push({
+    id: "led-" + Math.random().toString(36).slice(2, 10) + db.ledger.length.toString(36), date: todayISO(), itemId,
+    docNumber: card, type: "Job Card", qtyIn: r3(qtyIn), qtyOut: r3(qtyOut), note,
+  });
+};
+const reduce = (d: JobData, k: StageKey, entry: unknown): JobData =>
+  ({ ...d, [k]: k === "ht" && d.ht ? { ...d.ht, ...(entry as object) } : entry });
+const commit = (op: ForgingOp, d: JobData, head: string, auto: string[], by: string) => {
+  d.log = [{ date: todayISO(), by, head, auto }, ...(d.log ?? [])];
+  op.data = d as unknown as Record<string, unknown>;
+  op.status = jobStatus(d); op.qty2 = d.forge ? goodOf(d, op.qty) : 0; op.weightKg = usedKg(d);
+};
+
+/** Agla stage save karo. Error aaye to kuch save nahi hota. */
+export function saveStage(db: DB, number: string, x: Input, by = ""): string | void {
+  const op = jobByNumber(db, number);
+  if (!op) return "Job card not found.";
+  const d = dataOf(op), k = stageOf(d);
+  if (k === "done") return `${number} is already finished.`;
+  const c = stageCalc(db, op, x);
+  if (c.err) return c.err;
+  if (whyMissing(c, x)) return "Write the reason to save.";
+  const num = (f: string) => Number(x[f]), text = (f: string) => String(x[f] ?? "").trim();
+  const why = c.needWhy ? { why: text("why") } : {};
+  const good = goodOf(d, op.qty);
+  let entry: unknown, head = `${stageLabel(k)} saved`;
+
+  if (k === "mat") {
+    const heat = text("heat").toUpperCase(), cert = certOf(db, heat, d.rawItemId) ? "" : text("cert");
+    if (cert) for (const l of heatLots(db, heat, d.rawItemId)) l.data = { ...l.data, millCertificate: cert };
+    push(db, number, d.rawItemId, 0, num("kg"), `${number} steel given, heat ${heat}`);
+    entry = { heat, kg: r3(num("kg")), ...(cert ? { cert } : {}) };
+    head = `${N(num("kg"))} kg steel given`;
+  }
+  if (k === "cut") {
+    push(db, number, d.scrapItemId, num("scrap"), 0, `${number} cutting end pieces`);
+    push(db, number, d.rawItemId, num("back"), 0, `${number} good bar returned, heat ${d.mat!.heat}`);
+    entry = { pcs: num("pcs"), scrap: r3(num("scrap")), back: r3(num("back")), ...why };
+  }
+  if (k === "forge") {
+    if (text("die")) {
+      const r = recordDieUsage(db, { dieCode: text("die"), shots: num("good") + num("rej"), batchNumber: number, createdBy: by });
+      if ("error" in r) return r.error;
+    }
+    entry = { good: num("good"), rej: num("rej"), machine: text("machine"), die: text("die").toUpperCase(), operator: text("operator") };
+  }
+  if (k === "trim") {
+    push(db, number, d.scrapItemId, num("scrap"), 0, `${number} flash and rejected pieces`);
+    entry = { scrap: r3(num("scrap")), ...why };
+  }
+  if (k === "ht" && !d.ht) {
+    const r = recordHeatTreatment(db, {
+      partyName: text("party"), itemId: op.itemId!, qty: good, weightKg: r3(good * d.pieceKg), process: "Heat treatment",
+      ratePerKg: num("rate") || 0, expectedReturnDate: text("due"), heatNumber: d.mat!.heat, jobCard: number, createdBy: by,
+    });
+    if ("error" in r) return r.error;
+    entry = { party: text("party"), due: text("due"), qty: good, op: r.op.number };
+    head = "Sent for heat treatment";
+  } else if (k === "ht") {
+    const sent = opsOf(db, "HeatTreatment").find((o) => o.number === d.ht!.op);
+    if (!sent) return "The heat treatment entry was not found.";
+    if (!sent.rate && num("rate") > 0) setHeatTreatmentRate(db, sent, num("rate"));
+    // Jo kam aaye wo bhi challan mein band hone chahiye, warna hamesha bahar dikhenge.
+    const r = returnHeatTreatment(db, { opId: sent.id, returnedQty: d.ht!.qty, returnedWeightKg: r3(num("back") * d.pieceKg), rejectedQty: d.ht!.qty - num("back") });
+    if ("error" in r) return r.error;
+    entry = { back: num("back"), ...why };
+    head = "Received from heat treatment";
+  }
+  if (k === "qc") {
+    const r = recordHardnessTest(db, {
+      itemId: op.itemId!, batchNumber: number, heatNumber: d.mat!.heat, reading: num("read"), unit: d.unit,
+      minLimit: d.lo, maxLimit: d.hi, mpiResult: text("crack") === "No crack" ? "Pass" : "Fail", testedBy: text("by"), createdBy: by,
+    });
+    if ("error" in r) return r.error;
+    entry = { read: num("read"), crack: text("crack"), by: text("by"), pass: r.pass, test: r.op.number };
+    head = r.pass ? "Quality passed" : "Quality failed, lot stopped";
+    if (r.pass) {
+      const scrapKg = r3(d.cut!.scrap + d.trim!.scrap);
+      const b = postForgingBatch(db, {
+        rawItemId: d.rawItemId, issueKg: usedKg(d), outputItemId: op.itemId!,
+        outputs: [{ gradeId: d.gradeId, qty: good, weightKg: r3(good * d.pieceKg) }],
+        scrapItemId: d.scrapItemId, scrapKg, burningLossKg: Math.max(0, r3(usedKg(d) - scrapKg - d.forge!.good * d.pieceKg)),
+        confirmVariance: true, applyPackingRule: false, machine: d.forge!.machine, operator: d.forge!.operator,
+        heatNumber: d.mat!.heat, dieId: d.forge!.die || undefined, jobCard: number, createdBy: by,
+      });
+      if ("error" in b) return b.error;
+    }
+  }
+  if (k === "pack") {
+    const boxes = Math.ceil(good / num("per"));
+    if (text("boxItemId")) {
+      const r = applyPacking(db, op.itemId!, good, number, todayISO(), { packingItemId: text("boxItemId"), piecesPerPack: num("per") });
+      if ("error" in r) return r.error;
+    }
+    entry = { per: num("per"), boxes, boxItemId: text("boxItemId"), tare: r3(num("tare")) };
+  }
+  if (k === "disp") {
+    const order = orderOfJob(db, d)!, line = lineOfJob(db, op)!, qty = num("qty");
+    const gradeId = d.gradeId, rate = line.rate, gstRate = line.gstRate;
+    const problem = applyDispatchToOrder(order, [{ itemId: op.itemId!, gradeId, qty }]);
+    if (problem) return problem;
+    const r = recordGradeSale(db, {
+      customerId: order.customerId, itemId: op.itemId!, gradeId, qty, rate, gstRate,
+      orderNumber: order.customerOrderNumber || order.number, vehicle: text("vehicle").toUpperCase(), transporter: text("transporter"),
+      salesOrderId: order.id, packed: { boxes: Math.ceil(qty / d.pack!.per), packingItemId: d.pack!.boxItemId || undefined },
+      heatNumber: d.mat!.heat, weightKg: r3(qty * d.pieceKg), firmId: order.firmId, ewayDistanceKm: num("km") || undefined, createdBy: by,
+    });
+    if ("error" in r) return r.error;
+    const want = r3(qty * d.pieceKg + Math.ceil(qty / d.pack!.per) * d.pack!.tare);
+    const w = recordWeighbridge(db, { vehicle: text("vehicle"), grossKg: num("kata"), tareKg: 0, invoiceWeightKg: want, docNumber: r.dispatch.number, tolerancePct: LIMITS.weighPct, createdBy: by });
+    if ("error" in w) return w.error;
+    entry = { qty, vehicle: text("vehicle").toUpperCase(), kata: num("kata"), km: num("km"), transporter: text("transporter"), ...why, dsp: r.dispatch.number, inv: r.dispatch.invoiceNumber ?? "" };
+    head = `Sent on ${text("vehicle").toUpperCase()}, invoice ${r.dispatch.invoiceNumber}`;
+  }
+  commit(op, reduce(d, k, entry), head + (c.needWhy ? `. Reason: ${text("why")}` : ""), c.auto, by);
+}
+
+/** Fail hua lot dobara heat treatment ko. Purana chakkar history mein rehta hai. */
+export function heatTreatAgain(db: DB, number: string, by = ""): string | void {
+  const op = jobByNumber(db, number);
+  if (!op) return "Job card not found.";
+  const { ht, qc, ...d } = dataOf(op);
+  if (!ht || !qc || qc.pass || d.closed) return "Only a failed lot can go for heat treatment again.";
+  commit(op, { ...d, htOld: [...(d.htOld ?? []), ht] }, "Heat treatment again", [`Test ${qc.test} failed at ${qc.read} ${d.unit}`], by);
+}
+
+/** Kab job band ho sakta hai: khaali = ho sakta hai. */
+export function closeProblem(d: JobData, how: NonNullable<JobData["closed"]>): string {
+  if (d.closed || d.disp) return "This job is already finished.";
+  if (how === "Cancelled") return d.cut ? "Cutting is done, so this job cannot be cancelled." : "";
+  if (how === "Rejected") return isStopped(d) ? "" : "Only a failed lot can be scrapped.";
+  return d.qc?.pass ? "" : "Pieces go to stock only after quality passes.";
+}
+export function closeJob(db: DB, number: string, how: NonNullable<JobData["closed"]>, reason: string, by = ""): string | void {
+  const op = jobByNumber(db, number);
+  if (!op) return "Job card not found.";
+  const d = dataOf(op), problem = closeProblem(d, how);
+  if (problem) return problem;
+  if (!reason.trim()) return "Write the reason.";
+  const good = goodOf(d, op.qty), auto: string[] = [];
+  if (how === "Cancelled" && d.mat) {
+    push(db, number, d.rawItemId, d.mat.kg, 0, `${number} cancelled, steel returned, heat ${d.mat.heat}`);
+    auto.push(`Stock: ${N(d.mat.kg)} kg steel is back in the store`);
+  }
+  if (how === "Rejected") {
+    const kg = r3(good * d.pieceKg);
+    push(db, number, d.scrapItemId, kg, 0, `${number} failed lot scrapped`);
+    ensureChart(db);
+    const rate = (id: string) => db.items.find((i) => i.id === id)?.rate ?? 0;
+    const steel = r2(usedKg(d) * rate(d.rawItemId));
+    const scrap = Math.min(steel, r2(r3(d.cut!.scrap + d.trim!.scrap + kg) * rate(d.scrapItemId)));
+    const acc = (code: string) => accByCode(db, code)!.id;
+    pushJournalDraft(db, todayISO(), `${number} failed quality and was scrapped: ${reason.trim()}`, [
+      { accountId: acc("1204"), debit: scrap, credit: 0, note: "Scrap stock" },
+      { accountId: acc("5009"), debit: r2(steel - scrap), credit: 0, note: "Rejection loss" },
+      { accountId: acc("1201"), debit: 0, credit: steel, note: "Steel used" },
+    ], "ScrapTransfer", number);
+    auto.push(`Stock: ${N(kg)} kg goes to scrap`, "Accounts: a draft entry for the loss is made");
+  }
+  if (how === "Stock") auto.push(`${P(good)} stay in finished stock and can be sold from Dispatch`);
+  const head = { Cancelled: "Job cancelled", Rejected: "Failed lot scrapped", Stock: "Pieces kept in stock" }[how];
+  commit(op, { ...d, closed: how, closeWhy: reason.trim() }, `${head}. Reason: ${reason.trim()}`, auto, by);
+}
+
+/* ---------------- Aaj kya atka hai ---------------- */
+
+export function needsNow(db: DB, today = todayISO()) {
+  const rows: { key: string; text: string; action: string; href: string; bad: boolean }[] = [];
+  const days = (from: string) => Math.round((Date.parse(today) - Date.parse(from)) / 86400000);
+  const running = jobCards(db).filter(isRunning);
+  const numbers = new Set(jobCards(db).map((j) => j.number));
+  for (const j of running) {
+    const d = dataOf(j), href = `/job-cards/${j.number}`, good = P(goodOf(d, j.qty));
+    if (isStopped(d)) rows.push({ key: j.number + "q", text: `${j.number} failed quality. ${good} are stopped.`, action: "Open", href, bad: true });
+    if (stageOf(d) === "ht" && d.ht && d.ht.due < today)
+      rows.push({ key: j.number + "h", text: `${j.number} is ${days(d.ht.due)} days late from heat treatment. ${good} are outside.`, action: "Receive", href, bad: true });
+    if (d.due && d.due < today) rows.push({ key: j.number + "d", text: `${j.number} is ${days(d.due)} days late. It is at ${stageLabel(stageOf(d)).toLowerCase()}.`, action: "Open", href, bad: false });
+  }
+  for (const t of openFails(db)) if (!t.batchNumber || !numbers.has(t.batchNumber)) rows.push({
+    key: t.id, text: t.batchNumber ? `Lot ${t.batchNumber} failed test ${t.number}. Its pieces cannot be sold.`
+      : `Heat ${t.heatNumber} failed test ${t.number}. Nothing from it can be sold.`, action: "Test again", href: "/forging", bad: true });
+  for (const s of dieSummary(db)) if (s.usedPct >= 80) rows.push({
+    key: "die" + s.die.dieId, text: `Die ${s.die.dieId} has ${N(s.remainingShots)} hits left.`, action: "See die", href: "/forging", bad: s.usedPct >= 100 });
+  return rows.sort((a, b) => Number(b.bad) - Number(a.bad));
+}
+
+/** Steel kahan gaya: achha maal, scrap, saw loss, burning, kam aaya. */
+export function steelSplit(op: ForgingOp) {
+  const d = dataOf(op);
+  if (!d.trim) return null;
+  const kg = usedKg(d), good = goodOf(d, op.qty) * d.pieceKg, whole = d.forge!.good * d.pieceKg;
+  const billets = d.cut!.pcs * d.cutKg;
+  const parts: [string, number][] = [["Good pieces", good], ["Scrap", d.cut!.scrap + d.trim.scrap],
+    ["Saw loss", kg - billets - d.cut!.scrap], ["Burning loss", billets - whole - d.trim.scrap]];
+  if (whole > good) parts.push(["Short from heat treatment", whole - good]);
+  return { kg, parts: parts.map(([name, v]) => ({ name, kg: r3(Math.max(0, v)), pct: r2(Math.max(0, v) / kg * 100) })) };
+}
+
+/* ---------------- Server ki jaanch ---------------- */
+
+const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join()}]`
+  : v && typeof v === "object" ? `{${Object.entries(v).filter(([, x]) => x !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => JSON.stringify(k) + ":" + stable(x)).join()}}`
+  : JSON.stringify(v) ?? "null";
+const bare = ({ log: _log, ...d }: JobData) => stable(d);
+
+/** Card ke hisaab se stock mein kya hona chahiye tha. */
+function movesOf(d: JobData, planned: number) {
+  const m = new Map<string, number>();
+  const add = (id: string | undefined, q: number) => { if (id && q) m.set(id, r3((m.get(id) ?? 0) + q)); };
+  if (d.mat && d.closed !== "Cancelled") add(d.rawItemId, -d.mat.kg);
+  add(d.rawItemId, d.cut?.back ?? 0);
+  add(d.scrapItemId, (d.cut?.scrap ?? 0) + (d.trim?.scrap ?? 0));
+  if (d.closed === "Rejected") add(d.scrapItemId, goodOf(d, planned) * d.pieceKg);
+  if (d.pack?.boxItemId) add(d.pack.boxItemId, -d.pack.boxes);
+  return m;
+}
+
+/** Badle hue har card par wahi niyam dobara, purane (server wale) data par. */
+export function jobCardProblem(prev: DB, next: DB, role: string): string | null {
+  const old = new Map(jobCards(prev).map((j) => [j.id, j]));
+  for (const op of jobCards(next)) {
+    const before = old.get(op.id), d = dataOf(op), no = op.number;
+    if (before && stable({ ...before, createdBy: 0 }) === stable({ ...op, createdBy: 0 })) continue;
+    if (role === "purchase") return "Purchase role cannot change job cards. Store Keeper or Manager login is needed.";
+    if (!before) {
+      if (role !== "manager") return "Only the Manager can make a job card.";
+      const order = orderOfJob(prev, d);
+      if (!order || !isOpenOrder(order) || !lineOfJob(prev, op)) return `${no}: the order is not open.`;
+      const err = headProblem(next, op.itemId, op.qty, d);
+      if (err) return `${no}: ${err}`;
+      if (STAGES.some(([k]) => d[k]) || d.closed || d.htOld) return `${no}: a new job card must start from Material.`;
+      if (next.ledger.some((e) => e.docNumber === no)) return `${no}: this number is already used in stock.`;
+      continue;
+    }
+    const a = dataOf(before);
+    if (op.itemId !== before.itemId || op.qty !== before.qty || no !== before.number) return `${no}: the item and pieces cannot be changed.`;
+    if ((d.log?.length ?? 0) < (a.log?.length ?? 0)) return `${no}: history cannot be removed.`;
+    if (bare(a) === bare(d)) { if (op.status !== before.status) return `${no}: the status is set by its stages.`; continue; }
+    if (d.closed && !a.closed) {
+      if (role !== "manager") return `${no}: only the Manager can close a job.`;
+      const err = closeProblem(a, d.closed) || (d.closeWhy?.trim() ? "" : "Write the reason.");
+      if (err) return `${no}: ${err}`;
+      if (bare({ ...a, closed: d.closed, closeWhy: d.closeWhy }) !== bare(d)) return `${no}: finished stages cannot be changed.`;
+    } else if (isStopped(a) && !d.qc && !d.ht && a.ht) {
+      const { ht, qc: _qc, ...rest } = a;
+      if (bare({ ...rest, htOld: [...(a.htOld ?? []), ht] }) !== bare(d)) return `${no}: finished stages cannot be changed.`;
+    } else {
+      const k = stageOf(a);
+      if (k === "done") return `${no}: a finished job cannot be changed.`;
+      const entry = d[k] as Input | undefined;
+      if (!entry || bare(reduce(a, k, entry)) !== bare(d)) return `${no}: save one stage at a time. Finished stages cannot be changed.`;
+      if (k === "disp" && role !== "manager") return `${no}: only the Manager can dispatch.`;
+      const c = stageCalc(prev, before, entry);
+      if (c.err) return `${no}: ${c.err}`;
+      if (whyMissing(c, entry)) return `${no}: write the reason for the loss.`;
+      const err = linkProblem(prev, next, op, a, k);
+      if (err) return `${no}: ${err}`;
+    }
+    const want = movesOf(d, op.qty), got = new Map<string, number>();
+    for (const e of next.ledger) if (e.docNumber === no) got.set(e.itemId, r3((got.get(e.itemId) ?? 0) + e.qtyIn - e.qtyOut));
+    for (const id of new Set([...want.keys(), ...got.keys()]))
+      if (Math.abs((want.get(id) ?? 0) - (got.get(id) ?? 0)) > 0.002) return `${no}: stock of ${itemName(next, id)} does not match the job card.`;
+    const made = (next.forgingBatches ?? []).filter((b) => b.jobCard === no);
+    if (made.length !== (d.qc?.pass ? 1 : 0)) return `${no}: finished pieces do not match the quality result.`;
+    if (op.status !== jobStatus(d)) return `${no}: the status does not match its stages.`;
+  }
+  for (const b of next.forgingBatches ?? []) if (b.jobCard && !jobByNumber(next, b.jobCard)) return `${b.number}: job card ${b.jobCard} not found.`;
+  return null;
+}
+/** Stage ke saath bani doosri entry sach mein bani hai aur wahi maal dikhati hai. */
+function linkProblem(prev: DB, next: DB, op: ForgingOp, a: JobData, k: StageKey): string {
+  const d = dataOf(op), good = goodOf(a, op.qty);
+  const fresh = (kind: ForgingOp["kind"], number?: string) =>
+    !(prev.forgingOps ?? []).some((o) => o.number === number) ? opsOf(next, kind).find((o) => o.number === number) : undefined;
+  if (k === "ht" && !a.ht) {
+    const o = fresh("HeatTreatment", d.ht!.op);
+    if (!o || o.qty !== good || d.ht!.qty !== good || o.batchNumber !== op.number) return "the heat treatment entry does not match.";
+  }
+  if (k === "qc") {
+    const t = fresh("HardnessTest", d.qc!.test);
+    if (!t || t.batchNumber !== op.number || t.qty !== d.qc!.read || t.status !== (d.qc!.pass ? "Pass" : "Fail") ||
+        t.data.minLimit !== a.lo || t.data.maxLimit !== a.hi || (t.data.mpiResult === "Pass") !== (d.qc!.crack === "No crack"))
+      return "the quality test does not match.";
+    if (d.qc!.pass) {
+      const b = (next.forgingBatches ?? []).find((x) => x.jobCard === op.number);
+      if (!b || b.outputItemId !== op.itemId || b.rawItemId !== a.rawItemId || b.heatNumber !== a.mat!.heat ||
+          b.outputs.reduce((s, o) => s + o.qty, 0) !== good || Math.abs(b.issueKg - usedKg(a)) > 0.002)
+        return "the finished pieces do not match the job card.";
+    }
+  }
+  if (k === "pack" && d.pack!.boxes !== Math.ceil(good / d.pack!.per)) return "the box count is not correct.";
+  if (k === "disp") {
+    const s: Dispatch | undefined = prev.dispatches.some((x) => x.number === d.disp!.dsp) ? undefined : next.dispatches.find((x) => x.number === d.disp!.dsp);
+    const l = s?.lines[0];
+    if (!s || s.lines.length !== 1 || s.salesOrderId !== a.orderId || l?.itemId !== op.itemId || l?.qty !== d.disp!.qty || l?.heatNumber !== a.mat!.heat)
+      return "the dispatch does not match the job card.";
+  }
+  return "";
+}

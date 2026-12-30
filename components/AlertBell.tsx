@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import NavIcon from "@/components/NavIcon";
 
 /** Alerts bell: unread in-app alert count for the logged-in role. */
 export default function AlertBell({ compact = false }: { compact?: boolean }) {
@@ -23,7 +24,7 @@ export default function AlertBell({ compact = false }: { compact?: boolean }) {
       title="Alerts / notifications"
       aria-label={`Alerts${unread > 0 ? `, ${unread} unread` : ""}`}
     >
-      Alerts{unread > 0 ? <span className="bell-count">{unread}</span> : null}
+      {compact ? <NavIcon name="bell" /> : "Alerts"}{unread > 0 ? <span className="bell-count">{unread}</span> : null}
     </Link>
   );
 }

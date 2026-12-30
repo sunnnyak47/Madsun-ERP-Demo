@@ -5,6 +5,7 @@ import {
   nextVoucherNumber, r2, validateVoucher,
 } from "./accounting.ts";
 import { ensureGrades, gradeStockOf, itemStockOf, r3 } from "./forging.ts";
+import { heatBalance, heatOnlyFail, heatProblem, lotFail } from "./lot-hold.ts";
 
 /**
  * Forging 21 Modules (29 Dec 2026 — Sunny: "poori list hi banao").
@@ -111,7 +112,7 @@ export function heatTraceability(db: DB, heatNumber: string) {
       })));
   return {
     heatNumber: heat, lots, receivedKg, cuttings, batches, issueKg,
-    balanceKg: r3(receivedKg - issueKg),
+    balanceKg: r3([...new Set(lots.map((l) => l.itemId!))].reduce((s, id) => s + heatBalance(db, heat, id), 0)),
     goodPieces, rejectionPieces,
     yieldPct: issueKg > 0 ? r2(batches.reduce((s, b) =>
       s + b.outputs.reduce((x, o) => x + o.weightKg, 0), 0) / issueKg * 100) : 0,
@@ -337,6 +338,10 @@ export function recordBilletCutting(db: DB, input: {
     : itemStockOf(db, bar.id) * (bar.weightPerPieceKg ?? 0);
   if (barStockKg < calc.totalBarKg)
     return { error: `${bar.name} stock is insufficient: ${calc.totalBarKg} kg required, ${r3(barStockKg)} kg available.` };
+  if (input.heatNumber?.trim()) {
+    const heatErr = heatProblem(db, input.heatNumber, bar.id, calc.totalBarKg);
+    if (heatErr) return { error: heatErr };
+  }
   const date = input.date ?? todayISO();
   const op = addOp(db, {
     prefix: "CUT", kind: "BilletCutting", date, itemId: billet.id,
@@ -612,16 +617,22 @@ export function downtimeReport(db: DB) {
 export function recordHeatTreatment(db: DB, input: {
   date?: string; partyName: string; itemId: string; qty: number; weightKg: number;
   process: string; ratePerKg: number; expectedReturnDate: string;
-  heatNumber?: string; createdBy?: string;
+  heatNumber?: string; jobCard?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
   if (!input.partyName?.trim()) return { error: "Enter the heat treatment party name." };
   if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.qty > 0) || !(input.weightKg > 0)) return { error: "Enter both qty and weight." };
   const date = input.date ?? todayISO();
   const charges = r2(input.weightKg * input.ratePerKg);
+  if (!input.jobCard) {
+    const outside = opsOf(db, "HeatTreatment").filter((o) => o.itemId === input.itemId && !o.batchNumber)
+      .reduce((s, o) => s + o.qty - dnum(o.data.returnedQty), 0);
+    const free = r3(itemStockOf(db, input.itemId) - outside);
+    if (input.qty > free) return { error: `Only ${Math.max(0, free)} pieces are in the factory, ${input.qty} cannot be sent.` };
+  }
   const op = addOp(db, {
     prefix: "HT", kind: "HeatTreatment", date, status: "Sent",
-    itemId: input.itemId, heatNumber: input.heatNumber?.trim().toUpperCase(),
+    itemId: input.itemId, heatNumber: input.heatNumber?.trim().toUpperCase(), batchNumber: input.jobCard,
     qty: input.qty, qty2: 0, weightKg: input.weightKg,
     amount: charges, rate: input.ratePerKg,
     data: {
@@ -632,11 +643,30 @@ export function recordHeatTreatment(db: DB, input: {
     note: `${input.process} — ${input.qty} pc / ${input.weightKg} kg to ${input.partyName}`,
     createdBy: input.createdBy,
   });
-  journalDraft(db, date, `Heat treatment charges accrual ${op.number} — ${input.partyName}`,
-    [L(accId(db, "5003"), charges, 0, "Job-work charges"),
-     L(accId(db, "2401"), 0, charges, "Job-work payable")],
-    "HeatTreatment", op.number);
+  heatTreatmentDraft(db, op);
   return { op };
+}
+const heatTreatmentDraft = (db: DB, op: ForgingOp) => {
+  ensureChart(db);
+  return journalDraft(db, op.date, `Heat treatment charges accrual ${op.number} — ${dstr(op.data.partyName)}`,
+    [L(accId(db, "5003"), op.amount, 0, "Job-work charges"),
+     L(accId(db, "2401"), 0, op.amount, "Job-work payable")],
+    "HeatTreatment", op.number);
+};
+/** Store Keeper ke bheje maal par usi party ka pichhla rate server lagata hai. */
+export function priceMaskedHeatTreatment(prev: DB, next: DB) {
+  const known = new Set((prev.forgingOps ?? []).map((o) => o.id));
+  for (const op of opsOf(next, "HeatTreatment")) {
+    if (known.has(op.id) || op.rate) continue;
+    const last = opsOf(prev, "HeatTreatment").find((o) => o.rate > 0 &&
+      dstr(o.data.partyName).toLowerCase() === dstr(op.data.partyName).toLowerCase());
+    if (last) setHeatTreatmentRate(next, op, last.rate);
+  }
+}
+/** Store Keeper rate nahi jaanta: maal wapas aate waqt Manager rate bhar de. */
+export function setHeatTreatmentRate(db: DB, op: ForgingOp, ratePerKg: number) {
+  op.rate = ratePerKg; op.amount = r2(op.weightKg * ratePerKg);
+  heatTreatmentDraft(db, op);
 }
 export function returnHeatTreatment(db: DB, input: {
   opId: string; returnedQty: number; returnedWeightKg: number; rejectedQty?: number;
@@ -729,11 +759,7 @@ export function hardnessReport(db: DB) {
 }
 /** Fail lot dispatch block: batch/heat ka aakhri test fail ho to roko. */
 export function dispatchHardnessBlock(db: DB, batchNumber?: string, heatNumber?: string) {
-  const tests = opsOf(db, "HardnessTest").filter((t) =>
-    (batchNumber && t.batchNumber === batchNumber) ||
-    (heatNumber && t.heatNumber === heatNumber.toUpperCase()));
-  if (!tests.length) return "";
-  const failed = tests.find((t) => t.status === "Fail");
+  const failed = lotFail(db, batchNumber) ?? heatOnlyFail(db, heatNumber);
   return failed
     ? `Hardness FAIL (${failed.number}: ${failed.note}) — this lot cannot be dispatched, clear quality first.`
     : "";
@@ -1268,7 +1294,7 @@ export function seedForgingModules(db: DB) {
     mpiResult: "Pass", testedBy: "QC Demo",
   });
   recordHardnessTest(db, {
-    itemId: output.id, batchNumber: batch?.number, heatNumber: "H-2482",
+    itemId: output.id, heatNumber: "H-2482",
     reading: 31, unit: "HRC", minLimit: 35, maxLimit: 42,
     mpiResult: "Pass", testedBy: "QC Demo",
   });

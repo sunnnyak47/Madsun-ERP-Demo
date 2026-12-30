@@ -13,6 +13,8 @@ check("phrase inside sentence", () =>
   assert.equal(translateText("Open Sales Orders", "hi"), "खोलें बिक्री ऑर्डर"));
 check("business data untouched", () =>
   assert.equal(translateText("Sharma Auto Components 500 kg", "hi"), "Sharma Auto Components 500 kg"));
+check("item names untouched", () =>
+  assert.equal(translateText("Axle Shaft (Machined)", "hi"), "Axle Shaft (Machined)"));
 check("numbers untouched", () => assert.equal(translateText("₹9,999", "hi"), "₹9,999"));
 check("every entry has hindi", () => {
   for (const [k, v] of Object.entries(DICT)) assert.ok(v.hi, `missing hindi for ${k}`);

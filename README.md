@@ -206,6 +206,21 @@ Accounts mein approve karta hai.
 Demo seed teeno niche mein: 700 kg batch (A 180 / B 35 / C 15), scrap/dust
 item, packing rule, GSTR-2B demo lines. Reset demo par fresh.
 
+## Job Cards (`/job-cards`)
+
+Ek order line = ek job card: Material → Cutting → Forging → Trimming → Heat
+treatment → Quality → Packing → Dispatch. Stock, scrap, die hits, ITC-04 entry,
+batch, weighbridge slip aur invoice stage save karte hi khud bante hain.
+
+- Niyam: `lib/job-card.ts` (`stageCalc`). Server wahi niyam `jobCardProblem`
+  se dobara chalata hai. Heat aur fail lot ki rok: `lib/lot-hold.ts`.
+- Steel sirf darj heat se nikalta hai. Heat GRN ke QC par darj hoti hai.
+- Loss ki limit `LIMITS` mein hai (saw 1.5%, burning 3%, weighbridge 0.5%).
+  Ye andaaza hai, factory se pakka karke badlein.
+- Lot ka aakhri test maana jata hai. Fail lot pack, bik ya bill nahi hota.
+- Job card Manager banata hai, stage Store Keeper bhi chala sakta hai,
+  dispatch sirf Manager.
+
 ## Forging 21 Modules (29 Dec 2026, poori list)
 
 Forging screen ke neeche 7 sub-tab: Asal Cost + Burning, Heat + Die,
@@ -262,6 +277,7 @@ npm run test:accounts # accounting engine test case (51)
 npm run test:sales    # sales order + e-way export test case (37)
 npm run test:forging  # forging pack test case (65)
 npm run test:forging-modules # 21 modules test case (81)
+npm run test:job-card # job card, heat aur fail lot ki rok (58)
 npx tsc --noEmit     # type check
 npm run build        # production build
 ```

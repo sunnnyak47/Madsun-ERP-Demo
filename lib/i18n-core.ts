@@ -14,7 +14,8 @@ export const LANGS: { id: Lang; label: string }[] = [
   { id: "pa", label: "ਪੰਜਾਬੀ" },
 ];
 
-type Entry = { hi: string; pa?: string };
+/** `exact`: sirf akela label badle. "Machine" ko "Machined Shaft" ya party ke naam mein nahi chhedna. */
+type Entry = { hi: string; pa?: string; exact?: boolean };
 
 export const DICT: Record<string, Entry> = {
   // Navigation / groups
@@ -292,9 +293,74 @@ export const DICT: Record<string, Entry> = {
   "Freight": { hi: "भाड़ा" },
   "Packing": { hi: "पैकिंग" },
   "Production": { hi: "उत्पादन" },
+  // Job cards
+  "Job Cards": { hi: "जॉब कार्ड", pa: "ਜੌਬ ਕਾਰਡ" },
+  "All job cards": { hi: "सभी जॉब कार्ड", pa: "ਸਾਰੇ ਜੌਬ ਕਾਰਡ" },
+  "New job": { hi: "नया जॉब", pa: "ਨਵਾਂ ਜੌਬ" },
+  "Where every job is": { hi: "कौन सा जॉब कहाँ है", pa: "ਕਿਹੜਾ ਜੌਬ ਕਿੱਥੇ ਹੈ" },
+  "Needs you now": { hi: "अभी ध्यान दें", pa: "ਹੁਣੇ ਧਿਆਨ ਦਿਓ" },
+  "No job here": { hi: "यहाँ कोई जॉब नहीं", pa: "ਇੱਥੇ ਕੋਈ ਜੌਬ ਨਹੀਂ" },
+  "Nothing is stuck.": { hi: "कुछ अटका नहीं है।", pa: "ਕੁਝ ਅਟਕਿਆ ਨਹੀਂ।" },
+  "Material": { hi: "सामग्री", pa: "ਸਮੱਗਰੀ", exact: true },
+  "Cutting": { hi: "कटिंग", pa: "ਕਟਿੰਗ", exact: true },
+  "Trimming": { hi: "ट्रिमिंग", pa: "ਟ੍ਰਿਮਿੰਗ", exact: true },
+  "Heat treatment": { hi: "हीट ट्रीटमेंट", pa: "ਹੀਟ ਟ੍ਰੀਟਮੈਂਟ", exact: true },
+  "Quality": { hi: "क्वालिटी", pa: "ਕੁਆਲਿਟੀ", exact: true },
+  "Done": { hi: "हो गया", pa: "ਹੋ ਗਿਆ", exact: true },
+  "Now": { hi: "अभी", pa: "ਹੁਣ", exact: true },
+  "Later": { hi: "बाद में", pa: "ਬਾਅਦ ਵਿੱਚ", exact: true },
+  "Stopped": { hi: "रुका हुआ", pa: "ਰੁਕਿਆ ਹੋਇਆ", exact: true },
+  "Not needed": { hi: "ज़रूरत नहीं", pa: "ਲੋੜ ਨਹੀਂ" },
+  "Running": { hi: "चल रहा है", pa: "ਚੱਲ ਰਿਹਾ ਹੈ", exact: true },
+  "Give steel to this job": { hi: "इस जॉब को स्टील दें", pa: "ਇਸ ਜੌਬ ਨੂੰ ਸਟੀਲ ਦਿਓ" },
+  "Give steel": { hi: "स्टील दें", pa: "ਸਟੀਲ ਦਿਓ" },
+  "Heat number": { hi: "हीट नंबर", pa: "ਹੀਟ ਨੰਬਰ" },
+  "Steel given (kg)": { hi: "दिया गया स्टील (kg)", pa: "ਦਿੱਤਾ ਸਟੀਲ (kg)" },
+  "Mill certificate number": { hi: "मिल सर्टिफिकेट नंबर", pa: "ਮਿੱਲ ਸਰਟੀਫਿਕੇਟ ਨੰਬਰ" },
+  "Cut bars into billets": { hi: "सरिए के बिलेट काटें", pa: "ਬਾਰਾਂ ਦੇ ਬਿਲੇਟ ਕੱਟੋ" },
+  "Billets cut (pieces)": { hi: "कटे बिलेट (पीस)", pa: "ਕੱਟੇ ਬਿਲੇਟ (ਪੀਸ)" },
+  "End pieces weighed (kg)": { hi: "तोले हुए टुकड़े (kg)", pa: "ਤੋਲੇ ਟੁਕੜੇ (kg)" },
+  "Good bar returned to store (kg)": { hi: "स्टोर में लौटा अच्छा सरिया (kg)", pa: "ਸਟੋਰ ਨੂੰ ਮੁੜੀ ਚੰਗੀ ਬਾਰ (kg)" },
+  "Save cutting": { hi: "कटिंग सहेजें", pa: "ਕਟਿੰਗ ਸੰਭਾਲੋ" },
+  "Forge the billets": { hi: "बिलेट की फोर्जिंग", pa: "ਬਿਲੇਟ ਦੀ ਫੋਰਜਿੰਗ" },
+  "Good pieces": { hi: "अच्छे पीस", pa: "ਚੰਗੇ ਪੀਸ" },
+  "Rejected pieces": { hi: "रिजेक्ट पीस", pa: "ਰਿਜੈਕਟ ਪੀਸ" },
+  "Save forging": { hi: "फोर्जिंग सहेजें", pa: "ਫੋਰਜਿੰਗ ਸੰਭਾਲੋ" },
+  "Trim and weigh the scrap": { hi: "ट्रिम करके स्क्रैप तोलें", pa: "ਟ੍ਰਿਮ ਕਰਕੇ ਸਕ੍ਰੈਪ ਤੋਲੋ" },
+  "Scrap weighed: flash and rejected pieces (kg)": { hi: "तोला स्क्रैप: फ्लैश और रिजेक्ट पीस (kg)", pa: "ਤੋਲਿਆ ਸਕ੍ਰੈਪ: ਫਲੈਸ਼ ਅਤੇ ਰਿਜੈਕਟ ਪੀਸ (kg)" },
+  "Save trimming": { hi: "ट्रिमिंग सहेजें", pa: "ਟ੍ਰਿਮਿੰਗ ਸੰਭਾਲੋ" },
+  "Send for heat treatment": { hi: "हीट ट्रीटमेंट के लिए भेजें", pa: "ਹੀਟ ਟ੍ਰੀਟਮੈਂਟ ਲਈ ਭੇਜੋ" },
+  "Save and send": { hi: "सहेजें और भेजें", pa: "ਸੰਭਾਲੋ ਅਤੇ ਭੇਜੋ" },
+  "Due back": { hi: "वापसी की तारीख", pa: "ਵਾਪਸੀ ਦੀ ਤਾਰੀਖ" },
+  "Pieces received": { hi: "वापस आए पीस", pa: "ਵਾਪਸ ਆਏ ਪੀਸ" },
+  "Receive pieces": { hi: "पीस वापस लें", pa: "ਪੀਸ ਵਾਪਸ ਲਓ" },
+  "Test this lot": { hi: "इस लॉट की जाँच करें", pa: "ਇਸ ਲਾਟ ਦੀ ਜਾਂਚ ਕਰੋ" },
+  "Crack check": { hi: "क्रैक जाँच", pa: "ਕਰੈਕ ਜਾਂਚ" },
+  "Tested by": { hi: "किसने जाँचा", pa: "ਕਿਸ ਨੇ ਜਾਂਚਿਆ" },
+  "Save result": { hi: "नतीजा सहेजें", pa: "ਨਤੀਜਾ ਸੰਭਾਲੋ" },
+  "Heat treat again": { hi: "दोबारा हीट ट्रीटमेंट", pa: "ਦੁਬਾਰਾ ਹੀਟ ਟ੍ਰੀਟਮੈਂਟ" },
+  "Scrap this lot": { hi: "यह लॉट स्क्रैप करें", pa: "ਇਹ ਲਾਟ ਸਕ੍ਰੈਪ ਕਰੋ" },
+  "Pack the pieces": { hi: "पीस पैक करें", pa: "ਪੀਸ ਪੈਕ ਕਰੋ" },
+  "Pieces in one box": { hi: "एक डिब्बे में पीस", pa: "ਇੱਕ ਡੱਬੇ ਵਿੱਚ ਪੀਸ" },
+  "Weight of one empty box (kg)": { hi: "एक खाली डिब्बे का वजन (kg)", pa: "ਇੱਕ ਖਾਲੀ ਡੱਬੇ ਦਾ ਭਾਰ (kg)" },
+  "Save packing": { hi: "पैकिंग सहेजें", pa: "ਪੈਕਿੰਗ ਸੰਭਾਲੋ" },
+  "Dispatch to the customer": { hi: "ग्राहक को भेजें", pa: "ਗਾਹਕ ਨੂੰ ਭੇਜੋ" },
+  "Pieces to send": { hi: "भेजने वाले पीस", pa: "ਭੇਜਣ ਵਾਲੇ ਪੀਸ" },
+  "Vehicle number": { hi: "वाहन नंबर", pa: "ਵਾਹਨ ਨੰਬਰ" },
+  "Weighbridge weight of goods (kg)": { hi: "कांटे पर माल का वजन (kg)", pa: "ਕੰਡੇ ਤੇ ਮਾਲ ਦਾ ਭਾਰ (kg)" },
+  "Dispatch and make invoice": { hi: "भेजें और बिल बनाएँ", pa: "ਭੇਜੋ ਅਤੇ ਬਿੱਲ ਬਣਾਓ" },
+  "History": { hi: "इतिहास", pa: "ਇਤਿਹਾਸ", exact: true },
+  "When you save, this happens by itself": { hi: "सहेजने पर यह अपने आप होगा", pa: "ਸੰਭਾਲਣ ਤੇ ਇਹ ਆਪਣੇ ਆਪ ਹੋਵੇਗਾ" },
 };
 
-const KEYS = Object.keys(DICT).sort((a, b) => b.length - a.length);
+const KEYS = Object.keys(DICT).filter((k) => !DICT[k].exact).sort((a, b) => b.length - a.length);
+
+const WHOLE = new Map<string, RegExp>();
+const whole = (key: string) => {
+  let re = WHOLE.get(key);
+  if (!re) WHOLE.set(key, re = new RegExp(`(?<![A-Za-z])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`, "g"));
+  return re;
+};
 
 export function translateText(text: string, lang: Lang): string {
   if (lang === "en" || !text) return text;
@@ -305,7 +371,8 @@ export function translateText(text: string, lang: Lang): string {
   for (const key of KEYS) {
     if (key.length < 4 || !out.includes(key)) continue;
     const val = DICT[key][lang] ?? DICT[key].hi;
-    if (val) out = out.split(key).join(val);
+    // Poora shabd hi badlo: "Machined Shaft" jaise naam mein "Machine" nahi.
+    if (val) out = out.replace(whole(key), () => val);
   }
   return out;
 }

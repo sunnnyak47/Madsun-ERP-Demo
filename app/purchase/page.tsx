@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore, uid, nextNumber, addLedger, stockOf } from "@/lib/store";
 import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
+import { recordHeatLot } from "@/lib/forging-modules";
+import { steelItems } from "@/lib/job-card";
 import { Badge, Field, statusTone } from "@/components/ui";
 import PhotoAttach from "@/components/PhotoAttach";
 import PoSend from "@/components/PoSend";
@@ -275,7 +277,7 @@ export default function Purchase() {
   /* QC -> GRN */
   const awaiting = db.gateEntries.filter((g) => g.status === "Awaiting QC");
   const [qcGateId, setQcGateId] = useState("");
-  const [qc, setQc] = useState<Record<string, { acc: string; rej: string }>>({});
+  const [qc, setQc] = useState<Record<string, { acc?: string; rej?: string; heat?: string; cert?: string }>>({});
   const [fault, setFault] = useState("");
   const [qcInspector, setQcInspector] = useState("");
   const [qcRemarks, setQcRemarks] = useState("");
@@ -301,8 +303,10 @@ export default function Purchase() {
     if (!g) return "No gate entry is waiting for QC.";
     const lines = g.lines.map((l) => ({
       itemId: l.itemId,
-      acceptedQty: qc[l.itemId]?.acc === undefined ? l.qty : +qc[l.itemId].acc || 0,
-      rejectedQty: +qc[l.itemId]?.rej || 0,
+      acceptedQty: qc[l.itemId]?.acc === undefined ? l.qty : +(qc[l.itemId].acc ?? "") || 0,
+      rejectedQty: +(qc[l.itemId]?.rej ?? "") || 0,
+      heatNumber: qc[l.itemId]?.heat?.trim().toUpperCase() || undefined,
+      millCertificate: qc[l.itemId]?.cert?.trim() || undefined,
     }));
     for (const [idx, l] of lines.entries())
       if (l.acceptedQty + l.rejectedQty !== g.lines[idx].qty)
@@ -323,6 +327,12 @@ export default function Purchase() {
     for (const l of lines) {
       if (l.acceptedQty > 0)
         addLedger(d, l.itemId, grnNumber, "GRN", l.acceptedQty, 0, `Against ${p?.number ?? "PO"}`);
+      // Heat yahin se darj: Job Card par steel isi heat se nikalta hai.
+      if (l.acceptedQty > 0 && l.heatNumber) {
+        const h = recordHeatLot(d, { heatNumber: l.heatNumber, itemId: l.itemId, supplierId: p?.supplierId,
+          qtyKg: l.acceptedQty, millCertificate: l.millCertificate, grnNumber });
+        if ("error" in h) return h.error;
+      }
       const pl = p?.lines.find((x) => x.itemId === l.itemId);
       if (pl) pl.receivedQty = Math.min(pl.qty, pl.receivedQty + l.acceptedQty);
     }
@@ -604,11 +614,11 @@ export default function Purchase() {
               // doosra khud adjust hota hai (105 gate, 5 rejected → 100 accepted).
               const setAcc = (v: string) => {
                 const a = Math.min(l.qty, Math.max(0, +v || 0));
-                setQc({ ...qc, [l.itemId]: { acc: v, rej: String(Math.round((l.qty - a) * 1000) / 1000) } });
+                setQc({ ...qc, [l.itemId]: { ...qc[l.itemId], acc: v, rej: String(Math.round((l.qty - a) * 1000) / 1000) } });
               };
               const setRej = (v: string) => {
                 const r = Math.min(l.qty, Math.max(0, +v || 0));
-                setQc({ ...qc, [l.itemId]: { acc: String(Math.round((l.qty - r) * 1000) / 1000), rej: v } });
+                setQc({ ...qc, [l.itemId]: { ...qc[l.itemId], acc: String(Math.round((l.qty - r) * 1000) / 1000), rej: v } });
               };
               return (
               <div key={l.itemId}>
@@ -624,6 +634,12 @@ export default function Purchase() {
                 Gate {l.qty} = <strong>{+acc || 0} accepted</strong> + <strong>{+rej || 0} rejected</strong>
                 {(+rej || 0) > 0 ? ` — a rejection note will be created for the rejected ${+rej} and replacement will remain pending.` : ""}
               </p>
+              {steelItems(db).some((i) => i.id === l.itemId) && <div className="form-grid">
+                <Field label="Heat number (from the steel tag)"><input value={qc[l.itemId]?.heat ?? ""}
+                  onChange={(e) => setQc({ ...qc, [l.itemId]: { ...qc[l.itemId], heat: e.target.value } })} /></Field>
+                <Field label="Mill certificate number"><input value={qc[l.itemId]?.cert ?? ""}
+                  onChange={(e) => setQc({ ...qc, [l.itemId]: { ...qc[l.itemId], cert: e.target.value } })} /></Field>
+              </div>}
               </div>); })}
             {(() => {
               const rejTotalNow = (qcGate?.lines ?? []).reduce((a, l) => a + (+(qc[l.itemId]?.rej ?? "0") || 0), 0);

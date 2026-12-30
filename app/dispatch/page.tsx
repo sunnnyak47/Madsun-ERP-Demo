@@ -16,6 +16,7 @@ import FirmSelect from "@/components/FirmSelect";
 import InvoicePanel from "@/components/InvoicePanel";
 import { agreedRate, orderLineFor } from "@/lib/billing";
 import { stampFirm } from "@/lib/firms";
+import { holdProblem } from "@/lib/lot-hold";
 import { applyPacking, gradeLabel, gradeStockOf } from "@/lib/forging";
 
 export default function DispatchPage() {
@@ -90,6 +91,9 @@ export default function DispatchPage() {
       // Forging grade chuna ho to usi grade stock se katega.
       if (spare.gradeId && gradeStockOf(d, it.id, spare.gradeId).qty < +spare.qty)
         return `${gradeLabel(d, spare.gradeId)} stock is insufficient: ${gradeStockOf(d, it.id, spare.gradeId).qty} available.`;
+      const left = (spare.gradeId ? gradeStockOf(d, it.id, spare.gradeId).qty : stockOf(d, it.id)) - +spare.qty;
+      const hold = holdProblem(d, it.id, spare.gradeId || undefined, left);
+      if (hold) return hold;
       // Semi-finished sold as spare = treated as finished good for this sale.
       lines.push({ itemId: it.id, qty: +spare.qty, serials: [],
         gradeId: spare.gradeId || undefined,
