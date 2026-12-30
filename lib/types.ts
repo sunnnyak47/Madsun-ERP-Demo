@@ -104,8 +104,11 @@ export interface GateEntry extends FirmRef {
 export interface GRN extends FirmRef {
   id: string; number: string; date: string; poId: string; gateEntryId: string;
   lines: { itemId: string; acceptedQty: number; rejectedQty: number; heatNumber?: string; millCertificate?: string }[]; createdBy?: string;
-  /** Accounts proof tracking: has the supplier bill been received/matched? */
+  /** Accounts proof tracking: supplier bill received — number, bill ki
+   *  apni date aur bill amount purchase draft voucher se judte hain;
+   *  amount GRN value se farak ho to mismatch flag lagta hai. */
   billReceived?: boolean; billNumber?: string; billReceivedDate?: string;
+  billDate?: string; billAmount?: number;
   qcInspector?: string; qcRemarks?: string;
 }
 export interface RejectionNote extends FirmRef {
@@ -277,6 +280,19 @@ export interface Voucher {
   createdBy?: string; postedBy?: string;
   /** Cheque print ke liye (Payment voucher par). */
   chequeNumber?: string; chequeDate?: string; bankName?: string; payeeName?: string;
+  /** Supplier bill reference (GRN bill received se judta hai). */
+  refNumber?: string; refDate?: string; refAmount?: number;
+  billReceived?: boolean;
+  /** Bill amount GRN/voucher amount se farak — Manager check kare. */
+  amountMismatch?: boolean;
+  /** Consolidated daily stock-issue draft kin movement ids ko cover karta hai. */
+  coveredIds?: string[];
+}
+/** Accounting settings — Manager set karta hai. Auto-post ON ho to auto
+ *  draft (GRN/dispatch/forging/issue/debit note) seedha post ho jata hai.
+ *  Default OFF: control wala design, Manager approve kare tab post. */
+export interface AccountingSettings {
+  autoPostDrafts: boolean;
 }
 export interface FixedAsset {
   id: string; name: string; purchaseDate: string; cost: number;
@@ -387,6 +403,7 @@ export interface DB {
   machines: string[];
   operators: string[];
   accounts: Account[]; vouchers: Voucher[];
+  accountingSettings?: AccountingSettings;
   fixedAssets: FixedAsset[]; recurringVouchers: RecurringVoucher[];
   bankStatementLines: BankStatementLine[];
   grades: Grade[]; gradeStock: GradeStockEntry[];

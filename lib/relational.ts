@@ -430,6 +430,17 @@ async function ensureRelationalSchemaOnce(client: Q) {
   ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS cheque_date TEXT;
   ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS bank_name TEXT;
   ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS payee_name TEXT;
+  -- Interconnection fixes (29 Dec 2026): bill link, mismatch, daily
+  -- stock journal coverage, auto-post setting.
+  ALTER TABLE boss_grns ADD COLUMN IF NOT EXISTS bill_date TEXT;
+  ALTER TABLE boss_grns ADD COLUMN IF NOT EXISTS bill_amount NUMERIC;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS ref_number TEXT;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS ref_date TEXT;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS ref_amount NUMERIC;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS bill_received BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS amount_mismatch BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE boss_vouchers ADD COLUMN IF NOT EXISTS covered_ids JSONB;
+  ALTER TABLE boss_factory_masters ADD COLUMN IF NOT EXISTS accounting_settings JSONB;
   -- Ek item do grade mein ek hi bill/order par aa sakta hai — PK mein grade.
   DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='boss_dispatch_lines_pkey' AND array_length(conkey,1)<3) THEN
@@ -674,10 +685,10 @@ export async function syncRelational(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,qc_inspector=EXCLUDED.qc_inspector,qc_remarks=EXCLUDED.qc_remarks`,
     ch("gateEntries", db.gateEntries).map((g) => [g.id, g.number, g.date, g.poId, g.supplierInvoice, g.vehicle, g.status, g.createdBy ?? null, g.kind ?? "Normal", g.replacementForRejectionId ?? null, g.replacementForPurchaseReturnId ?? null, g.firmId ?? null, g.firmSnapshot ? JSON.stringify(g.firmSnapshot) : null, g.invoiceDate ?? null, g.transporter ?? null, g.qcInspector ?? null, g.qcRemarks ?? null]));
   await upsert(client,
-    `INSERT INTO boss_grns (id,number,date,po_id,gate_entry_id,bill_received,bill_number,bill_received_date,created_by,firm_id,firm_snapshot,qc_inspector,qc_remarks)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)
-     ON CONFLICT (id) DO UPDATE SET bill_received=EXCLUDED.bill_received,bill_number=EXCLUDED.bill_number,bill_received_date=EXCLUDED.bill_received_date`,
-    ch("grns", db.grns).map((g) => [g.id, g.number, g.date, g.poId, g.gateEntryId, !!g.billReceived, g.billNumber ?? null, g.billReceivedDate ?? null, g.createdBy ?? null, g.firmId ?? null, g.firmSnapshot ? JSON.stringify(g.firmSnapshot) : null, g.qcInspector ?? null, g.qcRemarks ?? null]));
+    `INSERT INTO boss_grns (id,number,date,po_id,gate_entry_id,bill_received,bill_number,bill_received_date,created_by,firm_id,firm_snapshot,qc_inspector,qc_remarks,bill_date,bill_amount)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)
+     ON CONFLICT (id) DO UPDATE SET bill_received=EXCLUDED.bill_received,bill_number=EXCLUDED.bill_number,bill_received_date=EXCLUDED.bill_received_date,bill_date=EXCLUDED.bill_date,bill_amount=EXCLUDED.bill_amount`,
+    ch("grns", db.grns).map((g) => [g.id, g.number, g.date, g.poId, g.gateEntryId, !!g.billReceived, g.billNumber ?? null, g.billReceivedDate ?? null, g.createdBy ?? null, g.firmId ?? null, g.firmSnapshot ? JSON.stringify(g.firmSnapshot) : null, g.qcInspector ?? null, g.qcRemarks ?? null, g.billDate ?? null, g.billAmount ?? null]));
   await upsert(client,
     `INSERT INTO boss_rejection_notes (id,number,date,grn_id,po_id,created_by,gate_entry_id,challan_id,debit_note_number,debit_note_date,debit_note_amount,firm_id,firm_snapshot)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
@@ -745,9 +756,12 @@ export async function syncRelational(
     ch("floorEntries", db.floorEntries ?? []).map((e) => [e.id, e.date, e.jobId ?? null, e.machine, e.operator, e.stage ?? null, e.targetQty, e.goodQty, e.rejectQty, e.downtimeMins, e.downtimeReason ?? null, e.pieceRate, e.advance ?? 0, e.createdBy ?? null]));
 
   await client.query(
-    `INSERT INTO boss_factory_masters (id, machines, operators) VALUES (1, $1::jsonb, $2::jsonb)
-     ON CONFLICT (id) DO UPDATE SET machines=EXCLUDED.machines, operators=EXCLUDED.operators`,
-    [JSON.stringify(db.machines ?? []), JSON.stringify(db.operators ?? [])]);
+    `INSERT INTO boss_factory_masters (id, machines, operators, accounting_settings)
+     VALUES (1, $1::jsonb, $2::jsonb, $3::jsonb)
+     ON CONFLICT (id) DO UPDATE SET machines=EXCLUDED.machines,
+       operators=EXCLUDED.operators, accounting_settings=EXCLUDED.accounting_settings`,
+    [JSON.stringify(db.machines ?? []), JSON.stringify(db.operators ?? []),
+     JSON.stringify(db.accountingSettings ?? { autoPostDrafts: false })]);
 
   // Accounting parents (accounts pehle, phir vouchers).
   await upsert(client,
@@ -759,10 +773,10 @@ export async function syncRelational(
     // skip kar deta tha aur voucher FK fail ho jata tha (29 Dec live bug).
     (db.accounts ?? []).map((a) => [a.id, a.code, a.name, a.group, a.subGroup, a.openingDebit || 0, a.openingCredit || 0, a.partyType ?? null, a.partyId ?? null, a.gstin ?? null, a.creditDays ?? null, !!a.isSystem, !!a.deleted]));
   await upsert(client,
-    `INSERT INTO boss_vouchers (id,number,type,date,party_account_id,narration,status,source,source_id,due_date,tds_rate,tds_amount,round_off,reversal_of,reversed_by,created_by,posted_by,cheque_number,cheque_date,bank_name,payee_name)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-     ON CONFLICT (id) DO UPDATE SET number=EXCLUDED.number,type=EXCLUDED.type,date=EXCLUDED.date,party_account_id=EXCLUDED.party_account_id,narration=EXCLUDED.narration,status=EXCLUDED.status,source=EXCLUDED.source,source_id=EXCLUDED.source_id,due_date=EXCLUDED.due_date,tds_rate=EXCLUDED.tds_rate,tds_amount=EXCLUDED.tds_amount,round_off=EXCLUDED.round_off,reversal_of=EXCLUDED.reversal_of,reversed_by=EXCLUDED.reversed_by,posted_by=EXCLUDED.posted_by,cheque_number=EXCLUDED.cheque_number,cheque_date=EXCLUDED.cheque_date,bank_name=EXCLUDED.bank_name,payee_name=EXCLUDED.payee_name`,
-    ch("vouchers", db.vouchers ?? []).map((v) => [v.id, v.number, v.type, v.date, v.partyAccountId ?? null, v.narration, v.status, v.source ?? null, v.sourceId ?? null, v.dueDate ?? null, v.tdsRate ?? null, v.tdsAmount ?? null, v.roundOff ?? null, v.reversalOf ?? null, v.reversedBy ?? null, v.createdBy ?? null, v.postedBy ?? null, v.chequeNumber ?? null, v.chequeDate ?? null, v.bankName ?? null, v.payeeName ?? null]));
+    `INSERT INTO boss_vouchers (id,number,type,date,party_account_id,narration,status,source,source_id,due_date,tds_rate,tds_amount,round_off,reversal_of,reversed_by,created_by,posted_by,cheque_number,cheque_date,bank_name,payee_name,ref_number,ref_date,ref_amount,bill_received,amount_mismatch,covered_ids)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27::jsonb)
+     ON CONFLICT (id) DO UPDATE SET number=EXCLUDED.number,type=EXCLUDED.type,date=EXCLUDED.date,party_account_id=EXCLUDED.party_account_id,narration=EXCLUDED.narration,status=EXCLUDED.status,source=EXCLUDED.source,source_id=EXCLUDED.source_id,due_date=EXCLUDED.due_date,tds_rate=EXCLUDED.tds_rate,tds_amount=EXCLUDED.tds_amount,round_off=EXCLUDED.round_off,reversal_of=EXCLUDED.reversal_of,reversed_by=EXCLUDED.reversed_by,posted_by=EXCLUDED.posted_by,cheque_number=EXCLUDED.cheque_number,cheque_date=EXCLUDED.cheque_date,bank_name=EXCLUDED.bank_name,payee_name=EXCLUDED.payee_name,ref_number=EXCLUDED.ref_number,ref_date=EXCLUDED.ref_date,ref_amount=EXCLUDED.ref_amount,bill_received=EXCLUDED.bill_received,amount_mismatch=EXCLUDED.amount_mismatch,covered_ids=EXCLUDED.covered_ids`,
+    ch("vouchers", db.vouchers ?? []).map((v) => [v.id, v.number, v.type, v.date, v.partyAccountId ?? null, v.narration, v.status, v.source ?? null, v.sourceId ?? null, v.dueDate ?? null, v.tdsRate ?? null, v.tdsAmount ?? null, v.roundOff ?? null, v.reversalOf ?? null, v.reversedBy ?? null, v.createdBy ?? null, v.postedBy ?? null, v.chequeNumber ?? null, v.chequeDate ?? null, v.bankName ?? null, v.payeeName ?? null, v.refNumber ?? null, v.refDate ?? null, v.refAmount ?? null, !!v.billReceived, !!v.amountMismatch, v.coveredIds ? JSON.stringify(v.coveredIds) : null]));
   await upsert(client,
     `INSERT INTO boss_fixed_assets (id,name,purchase_date,cost,method,rate_pct,salvage_value,account_id,deleted)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -996,7 +1010,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     q("SELECT * FROM boss_document_sequences"),
     q("SELECT * FROM boss_firms ORDER BY is_default DESC, name").catch(() => []),
     q("SELECT * FROM boss_floor_entries ORDER BY date DESC").catch(() => []),
-    q("SELECT machines, operators FROM boss_factory_masters WHERE id = 1").catch(() => []),
+    q("SELECT machines, operators, accounting_settings FROM boss_factory_masters WHERE id = 1").catch(() => []),
     q("SELECT * FROM boss_accounts ORDER BY code").catch(() => []),
     q("SELECT * FROM boss_vouchers ORDER BY date DESC, number DESC").catch(() => []),
     q("SELECT * FROM boss_voucher_lines ORDER BY voucher_id, line_no").catch(() => []),
@@ -1039,7 +1053,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     prs: prs.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), itemId: s(r.item_id), qty: n(r.qty), requestedBy: s(r.requested_by), reason: s(r.reason), status: s(r.status) as DB["prs"][0]["status"], auto: r.auto === true, createdBy: opt(r.created_by), decidedBy: opt(r.decided_by) })),
     pos: pos.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), supplierId: s(r.supplier_id), prId: opt(r.pr_id), expectedDate: s(r.expected_date), status: s(r.status) as DB["pos"][0]["status"], approvedBy: s(r.approved_by), createdBy: opt(r.created_by), directReason: opt(r.direct_reason), closureReason: opt(r.closure_reason), closedBy: opt(r.closed_by), closedDate: opt(r.closed_date), amendments: (r.amendments as DB["pos"][0]["amendments"]) ?? [], firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["pos"][0]["firmSnapshot"]) ?? undefined, lines: poL.get(s(r.id)) ?? [] })),
     gateEntries: gates.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), supplierInvoice: s(r.supplier_invoice), vehicle: s(r.vehicle), status: s(r.status) as DB["gateEntries"][0]["status"], createdBy: opt(r.created_by), kind: (s(r.kind) || "Normal") as DB["gateEntries"][0]["kind"], replacementForRejectionId: opt(r.replacement_for_rejection_id), replacementForPurchaseReturnId: opt(r.replacement_for_purchase_return_id), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["gateEntries"][0]["firmSnapshot"]) ?? undefined, invoiceDate: opt(r.invoice_date), transporter: opt(r.transporter), qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: gateL.get(s(r.id)) ?? [] })),
-    grns: grns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), gateEntryId: s(r.gate_entry_id), billReceived: r.bill_received === true, billNumber: opt(r.bill_number), billReceivedDate: opt(r.bill_received_date), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["grns"][0]["firmSnapshot"]) ?? undefined, qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: grnL.get(s(r.id)) ?? [] })),
+    grns: grns.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), poId: s(r.po_id), gateEntryId: s(r.gate_entry_id), billReceived: r.bill_received === true, billNumber: opt(r.bill_number), billReceivedDate: opt(r.bill_received_date), billDate: opt(r.bill_date), billAmount: r.bill_amount == null ? undefined : n(r.bill_amount), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["grns"][0]["firmSnapshot"]) ?? undefined, qcInspector: opt(r.qc_inspector), qcRemarks: opt(r.qc_remarks), lines: grnL.get(s(r.id)) ?? [] })),
     rejections: rejections.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), grnId: s(r.grn_id), poId: s(r.po_id), createdBy: opt(r.created_by), gateEntryId: opt(r.gate_entry_id), challanId: opt(r.challan_id), debitNoteNumber: opt(r.debit_note_number), debitNoteDate: opt(r.debit_note_date), debitNoteAmount: r.debit_note_amount == null ? undefined : n(r.debit_note_amount), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["rejections"][0]["firmSnapshot"]) ?? undefined, lines: rejL.get(s(r.id)) ?? [] })),
     movements: movements.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), type: s(r.type) as DB["movements"][0]["type"], itemId: s(r.item_id), qty: n(r.qty), jobId: opt(r.job_id), receiver: opt(r.receiver), department: opt(r.department), reason: opt(r.reason), refDoc: opt(r.ref_doc), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["movements"][0]["firmSnapshot"]) ?? undefined })),
     ledger: ledger.map((r) => ({ id: s(r.id), date: s(r.date), itemId: s(r.item_id), docNumber: s(r.doc_number), type: s(r.type), qtyIn: n(r.qty_in), qtyOut: n(r.qty_out), note: s(r.note), createdBy: opt(r.created_by), gradeId: opt(r.grade_id) })),
@@ -1059,7 +1073,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     machines: factoryMasters[0] ? ((factoryMasters[0].machines as string[]) ?? []) : undefined,
     operators: factoryMasters[0] ? ((factoryMasters[0].operators as string[]) ?? []) : undefined,
     accounts: accounts.map((r) => ({ id: s(r.id), code: s(r.code), name: s(r.name), group: s(r.account_group) as DB["accounts"][0]["group"], subGroup: s(r.sub_group), openingDebit: n(r.opening_debit), openingCredit: n(r.opening_credit), partyType: opt(r.party_type) as DB["accounts"][0]["partyType"], partyId: opt(r.party_id), gstin: opt(r.gstin), creditDays: r.credit_days == null ? undefined : n(r.credit_days), isSystem: r.is_system === true, deleted: r.deleted === true })),
-    vouchers: vouchers.map((r) => ({ id: s(r.id), number: s(r.number), type: s(r.type) as DB["vouchers"][0]["type"], date: s(r.date), partyAccountId: opt(r.party_account_id), narration: s(r.narration), status: s(r.status) as DB["vouchers"][0]["status"], source: opt(r.source), sourceId: opt(r.source_id), dueDate: opt(r.due_date), tdsRate: r.tds_rate == null ? undefined : n(r.tds_rate), tdsAmount: r.tds_amount == null ? undefined : n(r.tds_amount), roundOff: r.round_off == null ? undefined : n(r.round_off), reversalOf: opt(r.reversal_of), reversedBy: opt(r.reversed_by), createdBy: opt(r.created_by), postedBy: opt(r.posted_by), chequeNumber: opt(r.cheque_number), chequeDate: opt(r.cheque_date), bankName: opt(r.bank_name), payeeName: opt(r.payee_name), lines: vchL.get(s(r.id)) ?? [] })),
+    vouchers: vouchers.map((r) => ({ id: s(r.id), number: s(r.number), type: s(r.type) as DB["vouchers"][0]["type"], date: s(r.date), partyAccountId: opt(r.party_account_id), narration: s(r.narration), status: s(r.status) as DB["vouchers"][0]["status"], source: opt(r.source), sourceId: opt(r.source_id), dueDate: opt(r.due_date), tdsRate: r.tds_rate == null ? undefined : n(r.tds_rate), tdsAmount: r.tds_amount == null ? undefined : n(r.tds_amount), roundOff: r.round_off == null ? undefined : n(r.round_off), reversalOf: opt(r.reversal_of), reversedBy: opt(r.reversed_by), createdBy: opt(r.created_by), postedBy: opt(r.posted_by), chequeNumber: opt(r.cheque_number), chequeDate: opt(r.cheque_date), bankName: opt(r.bank_name), payeeName: opt(r.payee_name), refNumber: opt(r.ref_number), refDate: opt(r.ref_date), refAmount: r.ref_amount == null ? undefined : n(r.ref_amount), billReceived: r.bill_received === true, amountMismatch: r.amount_mismatch === true, coveredIds: (r.covered_ids as string[]) ?? undefined, lines: vchL.get(s(r.id)) ?? [] })),
     fixedAssets: fixedAssets.map((r) => ({ id: s(r.id), name: s(r.name), purchaseDate: s(r.purchase_date), cost: n(r.cost), method: s(r.method) as DB["fixedAssets"][0]["method"], ratePct: n(r.rate_pct), salvageValue: r.salvage_value == null ? undefined : n(r.salvage_value), accountId: opt(r.account_id), deleted: r.deleted === true })),
     recurringVouchers: recurringVouchers.map((r) => ({ id: s(r.id), name: s(r.name), type: s(r.type) as DB["recurringVouchers"][0]["type"], dayOfMonth: n(r.day_of_month), partyAccountId: opt(r.party_account_id), narration: s(r.narration), lines: (r.lines as DB["recurringVouchers"][0]["lines"]) ?? [], active: r.active === true, lastGeneratedMonth: opt(r.last_generated_month) })),
     salesOrders: salesOrders.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), customerId: s(r.customer_id), customerOrderNumber: s(r.customer_order_number), deliveryDate: s(r.delivery_date), status: s(r.status) as DB["salesOrders"][0]["status"], advanceReceived: n(r.advance_received), advanceAdjusted: n(r.advance_adjusted), invoicedTaxable: n(r.invoiced_taxable), closeReason: opt(r.close_reason), createdBy: opt(r.created_by), firmId: opt(r.firm_id), firmSnapshot: (r.firm_snapshot as DB["salesOrders"][0]["firmSnapshot"]) ?? undefined, lines: soL.get(s(r.id)) ?? [] })),
@@ -1071,6 +1085,7 @@ export async function loadRelational(client: Q): Promise<DB> {
     billCorrections: billCorrections.map((r) => ({ id: s(r.id), number: s(r.number), date: s(r.date), dispatchId: opt(r.dispatch_id), voucherId: opt(r.voucher_id), itemId: s(r.item_id), fromGradeId: s(r.from_grade_id), toGradeId: s(r.to_grade_id), qty: n(r.qty), oldRate: n(r.old_rate), newRate: n(r.new_rate), valueDifference: n(r.value_difference), reason: s(r.reason), correctedBy: s(r.corrected_by), journalVoucherId: opt(r.journal_voucher_id), createdBy: opt(r.created_by) })),
     gstr2bLines: gstr2bLines.map((r) => ({ id: s(r.id), supplierGstin: s(r.supplier_gstin), supplierName: s(r.supplier_name), invoiceNumber: s(r.invoice_number), invoiceDate: s(r.invoice_date), taxableValue: n(r.taxable_value), cgst: n(r.cgst), sgst: n(r.sgst), igst: n(r.igst), totalValue: n(r.total_value), importedAt: s(r.imported_at), period: opt(r.period) })),
     forgingOps: forgingOps.map((r) => ({ id: s(r.id), kind: s(r.kind) as DB["forgingOps"][0]["kind"], number: s(r.number), date: s(r.date), status: opt(r.status), itemId: opt(r.item_id), customerId: opt(r.customer_id), supplierId: opt(r.supplier_id), gradeId: opt(r.grade_id), machine: opt(r.machine), operator: opt(r.operator), heatNumber: opt(r.heat_number), dieId: opt(r.die_id), batchNumber: opt(r.batch_number), qty: n(r.qty), qty2: n(r.qty2), weightKg: n(r.weight_kg), amount: n(r.amount), rate: n(r.rate), data: (r.data as Record<string, unknown>) ?? {}, note: s(r.note), createdBy: opt(r.created_by) })),
+    accountingSettings: (factoryMasters[0]?.accounting_settings as DB["accountingSettings"]) ?? { autoPostDrafts: false },
     counters: Object.fromEntries(sequences.map((r) => [s(r.prefix), n(r.last_value)])),
   } as DB);
 }

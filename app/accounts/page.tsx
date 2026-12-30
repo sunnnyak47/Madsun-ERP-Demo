@@ -6,8 +6,9 @@ import { fmtDate, inr, todayISO, type AccountGroup, type DB, type VoucherType } 
 import { Badge, Field } from "@/components/ui";
 import { downloadXLSX } from "@/lib/xlsx";
 import {
-  accName, accountBalances, accountLedger, assetBookValue, balanceSheet,
-  bankMatchSuggestions, cashFlow, dayBook, depreciationForYear, gstSplit,
+  accName, accountBalances, accountLedger, approveAllDrafts, assetBookValue,
+  balanceSheet, bankMatchSuggestions, cashFlow, dayBook, depreciationForYear,
+  draftSummary, gstSplit,
   gstSummary, isInterState, monthEndChecklist, nextVoucherNumber,
   outstanding, parseBankCsv, paymentDue, profitLoss, purchaseInvoiceLines,
   r2, ratioCards, receivableDue, reversalVoucher, salesInvoiceLines,
@@ -61,6 +62,50 @@ export default function AccountsPage() {
         corrections are made through reversals. DEMO data.</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
+      {drafts.length > 0 && (
+        <div className="alert alert-info">
+          <strong>{drafts.length} draft vouchers ({money(draftSummary(db).total)}) are awaiting approval.</strong>{" "}
+          Accounts will update only after approval — ledger, payable, receivable and P&amp;L
+          do not include drafts yet.
+          {isManager && <>{" "}
+            <button type="button" className="btn btn-sm" onClick={() => {
+              const s = draftSummary(db);
+              if (!window.confirm(
+                `Approve all ${s.count} draft vouchers totalling ${money(s.total)}?\n` +
+                "They will post to the ledger, payable/receivable and P&L immediately."))
+                return;
+              const invalid = drafts.filter((v) => validateVoucher(db, v)).map((v) => v.number);
+              run((draft: typeof db) => { approveAllDrafts(draft, "Manager"); },
+                invalid.length
+                  ? `${drafts.length - invalid.length} drafts posted. Skipped (debit/credit mismatch): ${invalid.join(", ")}`
+                  : `All ${drafts.length} draft vouchers approved and posted — accounts are now updated.`);
+            }}>Approve All Drafts</button>
+          </>}
+        </div>
+      )}
+      {isManager && (
+        <div className="card" style={{ margin: "12px 0" }}>
+          <label className="flex" style={{ cursor: "pointer", gap: 10 }}>
+            <input type="checkbox"
+              checked={!!db.accountingSettings?.autoPostDrafts}
+              onChange={(e) => {
+                const on = e.target.checked;
+                if (on && !window.confirm(
+                  "Turn ON auto-post? New auto drafts (GRN, dispatch, forging, stock issue, debit note) " +
+                  "will post immediately without approval, and existing auto drafts will post now."))
+                  return;
+                run((draft: typeof db) => {
+                  draft.accountingSettings = { autoPostDrafts: on };
+                }, on
+                  ? "Auto-post is ON — auto drafts will now post immediately."
+                  : "Auto-post is OFF — drafts will wait for Manager approval.");
+              }} />
+            <span><strong>Auto-post drafts</strong> — when ON, auto-created drafts
+              (GRN, dispatch, forging, stock issue, debit note) post immediately.
+              When OFF (default), the Manager approves each draft first.</span>
+          </label>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
         {TABS.filter((t) => isManager || ["Overview", "Vouchers", "Outstanding"].includes(t))
           .map((t) => (
@@ -171,7 +216,16 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
               <div className="muted">{v.lines.map((l) =>
                 `${accName(db, l.accountId)} ${l.debit ? "Dr " + money(l.debit) : "Cr " + money(l.credit)}`).join(" · ")}</div></td>
             <td>{money(voucherTotal(v))}</td>
-            <td><Badge tone={v.status === "Posted" ? "green" : v.status === "Draft" ? "amber" : "red"}>{v.status}</Badge></td>
+            <td><Badge tone={v.status === "Posted" ? "green" : v.status === "Draft" ? "amber" : "red"}>{v.status}</Badge>
+              {v.billReceived && <div style={{ marginTop: 4 }}>
+                <Badge tone="green">Bill Received{v.refNumber ? ` ${v.refNumber}` : ""}</Badge>
+                {v.refDate && <div className="muted">Bill date {fmtDate(v.refDate)}</div>}
+                {v.refAmount !== undefined && <div className="muted">Bill amount {money(v.refAmount)}</div>}
+              </div>}
+              {v.amountMismatch && <div style={{ marginTop: 4 }}>
+                <Badge tone="red">Amount Mismatch</Badge>
+                <div className="muted">Bill amount does not match the GRN/voucher amount — please check.</div>
+              </div>}</td>
             <td>
               <Link className="btn btn-sm btn-ghost" href={`/print/voucher/${v.id}`}>Voucher Print</Link>
               {v.type === "Payment" && <>

@@ -195,7 +195,7 @@ function build(today: string): DB {
   for (const [c, , category, , , qty, , , kind] of ROWS) {
     const item = byCode(c), lot = lots.get(c)?.[0], kg = lot ? lot.kg : qty;
     if (lot) lot.heat = addHeat(c, kg, "", c.startsWith("EN8") || c.startsWith("C45") ? "s1" : "s2");
-    if (kg) opening(item, kg, kind === "Packing" ? "1205" : kind ? "1204" : category === CON ? "" : "1201", c === "EN9-75" ? day(today, -140) : c === "SCALE" ? day(today, -104) : start);
+    if (kg) opening(item, kg, kind === "Packing" ? "1205" : kind ? "1204" : "1201", c === "EN9-75" ? day(today, -140) : c === "SCALE" ? day(today, -104) : start);
   }
   for (const [key, p] of Object.entries(PARTS)) {
     const item = byCode(p.code);

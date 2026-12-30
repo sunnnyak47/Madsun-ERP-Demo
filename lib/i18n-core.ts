@@ -485,6 +485,19 @@ export const DICT: Record<string, Entry> = {
   "Back to all customers": { hi: "सभी ग्राहकों पर वापस", pa: "ਸਾਰੇ ਗਾਹਕਾਂ 'ਤੇ ਵਾਪਸ" },
   "Open job card": { hi: "जॉब कार्ड खोलें", pa: "ਜੌਬ ਕਾਰਡ ਖੋਲ੍ਹੋ" },
   "No sale in this month": { hi: "इस महीने कोई बिक्री नहीं", pa: "ਇਸ ਮਹੀਨੇ ਕੋਈ ਵਿਕਰੀ ਨਹੀਂ" },
+  // Interconnection fixes (29 Dec 2026)
+  "Approve All Drafts": { hi: "सभी ड्राफ्ट स्वीकृत करें", pa: "ਸਾਰੇ ਡਰਾਫਟ ਮਨਜ਼ੂਰ ਕਰੋ" },
+  "Auto-post drafts": { hi: "ड्राफ्ट ऑटो-पोस्ट", pa: "ਡਰਾਫਟ ਆਟੋ-ਪੋਸਟ" },
+  "Bill Received": { hi: "बिल मिला", pa: "ਬਿੱਲ ਮਿਲਿਆ" },
+  "Mark Bill Received": { hi: "बिल मिला चिह्नित करें" },
+  "Bill Date": { hi: "बिल तिथि", pa: "ਬਿੱਲ ਤਾਰੀਖ" },
+  "Bill Amount": { hi: "बिल राशि", pa: "ਬਿੱਲ ਰਕਮ" },
+  "Amount Mismatch": { hi: "राशि मेल नहीं खाती", pa: "ਰਕਮ ਮੇਲ ਨਹੀਂ ਖਾਂਦੀ" },
+  "Draft Vouchers Awaiting Approval": { hi: "स्वीकृति के लिए ड्राफ्ट वाउचर" },
+  "Approve drafts": { hi: "ड्राफ्ट स्वीकृत करें" },
+  "Material Consumption": { hi: "सामग्री उपभोग" },
+  "Daily stock journal": { hi: "दैनिक स्टॉक जर्नल" },
+  "accounts will update only after approval": { hi: "स्वीकृति के बाद ही हिसाब अपडेट होगा" },
 };
 
 const KEYS = Object.keys(DICT).filter((k) => !DICT[k].exact).sort((a, b) => b.length - a.length);

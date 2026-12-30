@@ -1,6 +1,6 @@
 import type { DB, VoucherLine } from "./types.ts";
 import { todayISO } from "./types.ts";
-import { accByCode, ensureChart, r2 } from "./accounting.ts";
+import { accByCode, autoPostSweep, ensureChart, r2 } from "./accounting.ts";
 import { pushJournalDraft } from "./forging.ts";
 import { dataOf, goodOf, isRunning, jobCards } from "./job-card.ts";
 
@@ -87,5 +87,6 @@ export function runJobAccounts(db: DB, date = todayISO()): string[] {
     if (d.closed === "Cancelled" && !has("JobCancel"))
       out("JobCancel", "cancelled, steel back in store", [["1201", left(), "Raw material back"]]);
   }
+  if (made.length) autoPostSweep(db);
   return made;
 }

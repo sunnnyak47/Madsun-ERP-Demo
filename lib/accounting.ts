@@ -68,7 +68,7 @@ export const DEFAULT_ACCOUNTS: SeedAccount[] = [
   ["5009", "Grade Downgrade / Rejection Loss", "Expense", "Direct Expense"],
   ["5010", "Die Expense / Re-sinking", "Expense", "Direct Expense"],
   ["5011", "Cutting Charges", "Expense", "Direct Expense"],
-  ["5012", "Stores & Consumables", "Expense", "Direct Expense"],
+  ["5012", "Material Consumption / Stores Expense", "Expense", "Direct Expense"],
   ["2601", "Freight Payable", "Liabilities", "Current Liabilities"],
   ["6001", "Rent", "Expense", "Indirect Expense"],
   ["6002", "Salary — Office", "Expense", "Indirect Expense"],
@@ -167,10 +167,11 @@ export function salesInvoiceLines(db: DB, party: Account, taxable: number,
   if (roundOff < 0) lines.push(L(accByCode(db, "6008")!.id, -roundOff, 0, { note: "Round off" }));
   return lines;
 }
-/** Kharida maal kis khaate mein: consumable seedha kharcha, dabbe packing stock, baaki raw stock. */
+/** Maal kis stock khaate mein hai: dabbe packing stock, scrap apna, baaki raw stock.
+ *  Consumable bhi stock hai; uska kharcha issue karne par chadhta hai (StockIssueDaily). */
 export const purchaseAccountOf = (item?: { category: string; forgingKind?: string }) =>
   item?.forgingKind === "Packing" ? "1205" : item?.forgingKind ? "1204"
-    : item?.category === "Consumable" ? "5012" : item?.category === "Finished Good" ? "1203" : "1201";
+    : item?.category === "Finished Good" ? "1203" : "1201";
 /** Purchase invoice lines: Dr Purchase/Stock, Dr GST input, Cr Party. TDS ho to Cr TDS Payable. */
 export function purchaseInvoiceLines(db: DB, party: Account, taxable: number,
   gstRate: number, interState: boolean, opts: { stock?: boolean; tdsRate?: number; account?: string } = {}): VoucherLine[] {
@@ -678,6 +679,72 @@ export function pushDispatchVouchers(db: DB, dsp: Dispatch): Voucher[] {
   return made;
 }
 
+/** Auto bane draft ke source — auto-post setting inhi par lagti hai.
+ *  Manual/Seed draft kabhi apne aap post nahi hota. */
+export const AUTO_DRAFT_SOURCES = new Set([
+  "GRN", "Dispatch", "DispatchCOGS", "ChallanReturn", "Recurring",
+  "Depreciation", "SalesOrder", "RejectionDebitNote", "StockIssueDaily",
+  "ForgingBatch", "Packing", "GradeSale", "GradeSaleCOGS",
+  "RejectionResale", "GradeReturn", "GradeReturnCOGS", "GradeTransfer",
+  "ScrapTransfer", "DieResinking", "FuelEntry", "PowerEntry",
+  "PieceRateWages", "ScrapSale", "HeatTreatment", "Maintenance", "Freight",
+  "JobSteel", "JobCut", "JobTrim", "JobCancel",
+]);
+export const isAutoDraft = (v: Voucher) =>
+  v.status === "Draft" && AUTO_DRAFT_SOURCES.has(v.source ?? "");
+
+/** Draft voucher ka kul hisaab — Approve All button / alert ke liye. */
+export function draftSummary(db: DB) {
+  const drafts = (db.vouchers ?? []).filter((v) => v.status === "Draft");
+  return {
+    count: drafts.length,
+    total: r2(drafts.reduce((s, v) => s + voucherTotal(v), 0)),
+    autoCount: drafts.filter(isAutoDraft).length,
+    oldestDate: drafts.length
+      ? drafts.map((v) => v.date).sort()[0] : undefined,
+  };
+}
+
+/** Saare draft ek saath post karo (Manager action). Galat voucher
+ *  (debit != credit) post nahi hoga — uska number wapas milega. */
+export function approveAllDrafts(db: DB, by = ""): { posted: string[]; skipped: string[] } {
+  const posted: string[] = [], skipped: string[] = [];
+  for (const v of db.vouchers ?? []) {
+    if (v.status !== "Draft") continue;
+    if (validateVoucher(db, v)) { skipped.push(v.number); continue; }
+    v.status = "Posted";
+    if (by) v.postedBy = by;
+    posted.push(v.number);
+  }
+  return { posted, skipped };
+}
+
+/** Supplier jitna bhejta hai utne ka bill deta hai: accept + reject. Reject ka
+ *  paisa debit note se katta hai. Yahan sirf accept ginte to woh do baar katta. */
+const billedQty = (l: DB["grns"][number]["lines"][number]) => l.acceptedQty + (l.rejectedQty || 0);
+
+/** GRN ki kul value (taxable + 18% GST, purchase draft jaisi). */
+export function grnValue(db: DB, grn: DB["grns"][number]): number {
+  const po = db.pos.find((p) => p.id === grn.poId);
+  const taxable = r2(grn.lines.reduce((s, l) => {
+    const poLine = po?.lines.find((x) => x.itemId === l.itemId);
+    const rate = poLine?.rate ?? db.items.find((i) => i.id === l.itemId)?.rate ?? 0;
+    return s + billedQty(l) * rate;
+  }, 0));
+  return roundOffTo(gstSplit(taxable, 18, false).total).rounded;
+}
+
+/** Setting ON ho to pade hue auto draft post ho jayein (forging aur job card ke bhi). */
+export function autoPostSweep(db: DB): string[] {
+  const posted: string[] = [];
+  if (!db.accountingSettings?.autoPostDrafts) return posted;
+  for (const v of db.vouchers) {
+    if (!isAutoDraft(v) || validateVoucher(db, v)) continue;
+    v.status = "Posted"; v.postedBy = "Auto-post"; posted.push(v.number);
+  }
+  return posted;
+}
+
 /**
  * Autonomous accounting drafts (idempotent — dobara chalane par duplicate
  * nahi banta). GRN → Purchase draft, Dispatch(invoiced) → Sales + COGS draft,
@@ -691,8 +758,15 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
   const created: string[] = [];
   const firmState = db.firms?.find((f) => f.isDefault)?.stateCode || "03";
   const itemRate = (id: string) => db.items.find((i) => i.id === id)?.rate ?? 0;
+  const autoPost = !!db.accountingSettings?.autoPostDrafts;
   const push = (v: Voucher) => {
-    if (!validateVoucher(db, v)) { db.vouchers.unshift(v); created.push(v.number); }
+    if (validateVoucher(db, v)) return;
+    // Auto-post setting ON ho to auto draft seedha post — Manager ne
+    // khud ye chuna hai. Default OFF: draft approve ka intezaar karega.
+    if (autoPost && AUTO_DRAFT_SOURCES.has(v.source ?? "")) {
+      v.status = "Posted"; v.postedBy = "Auto-post";
+    }
+    db.vouchers.unshift(v); created.push(v.number);
   };
 
   // 1. GRN → Purchase Invoice draft (stock debit, GST input, creditor credit)
@@ -707,19 +781,33 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     for (const l of grn.lines) {
       const code = purchaseAccountOf(db.items.find((i) => i.id === l.itemId));
       const rate = po.lines.find((x) => x.itemId === l.itemId)?.rate ?? itemRate(l.itemId);
-      byAccount.set(code, (byAccount.get(code) ?? 0) + l.acceptedQty * rate);
+      byAccount.set(code, (byAccount.get(code) ?? 0) + billedQty(l) * rate);
     }
     const goods = [...byAccount].map(([code, v]) => [code, r2(v)] as const).filter(([, v]) => v > 0);
     const taxable = r2(goods.reduce((s, [, v]) => s + v, 0));
     if (taxable <= 0) continue;
-    const bill = purchaseInvoiceLines(db, party, taxable, 18, isInterState(supplier.gst, firmState), { stock: true });
+    const gate = db.gateEntries.find((g) => g.id === grn.gateEntryId);
+    const rejNote = gate?.replacementForRejectionId
+      ? db.rejections.find((r) => r.id === gate.replacementForRejectionId) : undefined;
+    const bill = purchaseInvoiceLines(db, party, taxable, 18,
+      isInterState(supplier.gst, firmState), { stock: true });
+    const lines = [...goods.map(([code, v]) => ({ ...bill[0], accountId: accByCode(db, code)!.id, debit: v })), ...bill.slice(1)];
+    const total = r2(lines.reduce((s, l) => s + l.debit, 0));
     push({
       id: "vch-" + uid(), number: nextVoucherNumber(db, "Purchase Invoice"),
       type: "Purchase Invoice", date: grn.date, partyAccountId: party.id,
-      narration: `Auto: ${grn.number} (${po.number}) — ${supplier.name}${grn.billNumber ? `, bill ${grn.billNumber}` : ""}`,
-      lines: [...goods.map(([code, v]) => ({ ...bill[0], accountId: accByCode(db, code)!.id, debit: v })), ...bill.slice(1)],
+      narration: `Auto: ${grn.number} (${po.number}) — ${supplier.name}` +
+        (grn.billReceived && grn.billNumber ? `, bill ${grn.billNumber}` : "") +
+        (rejNote ? ` — replacement for rejection ${rejNote.number} (debit note alag banta hai)` : ""),
+      lines,
       status: "Draft", source: "GRN", sourceId: grn.id,
       dueDate: addDays(grn.date, party.creditDays ?? 30),
+      refNumber: grn.billReceived ? grn.billNumber : undefined,
+      refDate: grn.billReceived ? (grn.billDate ?? grn.billReceivedDate) : undefined,
+      refAmount: grn.billReceived ? grn.billAmount : undefined,
+      billReceived: !!grn.billReceived,
+      amountMismatch: !!(grn.billReceived && grn.billAmount !== undefined &&
+        Math.abs(grn.billAmount - total) > 1),
     });
   }
 
@@ -764,6 +852,161 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
       status: "Draft", source: "Depreciation", sourceId,
     });
   }
+
+  // 6. QC rejection → Debit Note draft (supplier creditor kam, stock +
+  //    GST input ulta). Replacement aane par uski GRN se purchase draft
+  //    alag banta hai — dono milkar hisaab barabar rehta hai.
+  for (const rej of db.rejections ?? []) {
+    if (hasDraftFor(db, "RejectionDebitNote", rej.id)) continue;
+    const po = db.pos.find((p) => p.id === rej.poId);
+    if (!po) continue;
+    const supplier = db.suppliers.find((s) => s.id === po.supplierId);
+    if (!supplier) continue;
+    const party = ensurePartyAccount(db, "Supplier", supplier.id, supplier.name, supplier.gst);
+    // Purana purchase voucher sirf accept maal ka tha: usme se reject dobara mat kaato.
+    const grn = db.grns.find((x) => x.id === rej.grnId);
+    const booked = grn && db.vouchers.find((v) => v.source === "GRN" && v.sourceId === grn.id);
+    if (grn && booked && grn.lines.some((l) => l.rejectedQty > 0) && voucherTotal(booked) < grnValue(db, grn) - 1) continue;
+    const byAccount = new Map<string, number>();
+    for (const l of rej.lines) {
+      const code = purchaseAccountOf(db.items.find((i) => i.id === l.itemId));
+      const rate = po.lines.find((x) => x.itemId === l.itemId)?.rate ?? itemRate(l.itemId);
+      byAccount.set(code, (byAccount.get(code) ?? 0) + l.qty * rate);
+    }
+    const goods = [...byAccount].map(([code, v]) => [code, r2(v)] as const).filter(([, v]) => v > 0);
+    const taxable = r2(goods.reduce((s, [, v]) => s + v, 0));
+    if (taxable <= 0) continue;
+    const g = gstSplit(taxable, 18, isInterState(supplier.gst, firmState));
+    const { rounded, roundOff } = roundOffTo(g.total);
+    const lines: VoucherLine[] = [L(party.id, rounded, 0),
+      ...goods.map(([code, v]) => L(accByCode(db, code)!.id, 0, v, { gstRate: 18 }))];
+    if (g.cgst) lines.push(L(accByCode(db, "1301")!.id, 0, g.cgst, { gstRate: 18 }));
+    if (g.sgst) lines.push(L(accByCode(db, "1302")!.id, 0, g.sgst, { gstRate: 18 }));
+    if (g.igst) lines.push(L(accByCode(db, "1303")!.id, 0, g.igst, { gstRate: 18 }));
+    if (roundOff > 0) lines.push(L(accByCode(db, "6008")!.id, 0, roundOff, { note: "Round off" }));
+    if (roundOff < 0) lines.push(L(accByCode(db, "6008")!.id, -roundOff, 0, { note: "Round off" }));
+    push({
+      id: "vch-" + uid(), number: nextVoucherNumber(db, "Debit Note"),
+      type: "Debit Note", date: rej.date, partyAccountId: party.id,
+      narration: `Auto debit note: rejection ${rej.number} (${po.number}) — ${supplier.name}` +
+        (rej.debitNoteNumber ? `, recorded debit note ${rej.debitNoteNumber}` : "") +
+        ` — ${rej.lines.map((l) => `${db.items.find((i) => i.id === l.itemId)?.name ?? l.itemId} x ${l.qty} (${l.fault})`).join(", ")}`,
+      lines, status: "Draft", source: "RejectionDebitNote", sourceId: rej.id,
+      refNumber: rej.debitNoteNumber, refDate: rej.debitNoteDate,
+      refAmount: rej.debitNoteAmount,
+      amountMismatch: !!(rej.debitNoteAmount !== undefined && rej.debitNoteAmount > 0 &&
+        Math.abs(rej.debitNoteAmount - rounded) > 1),
+    });
+  }
+
+  // 7. Aam stock issue/return/scrap → din ka EK consolidated journal
+  //    draft (roz ke chhote issue se draft ki bheed nahi). Material
+  //    Issue: Dr WIP Cr Raw Material. Consumable: Dr Consumption Cr Raw.
+  //    Return: ulta. Scrap: Dr Scrap Stock (25% recovery estimate) +
+  //    Dr Rejection Loss (75%) Cr Raw Material.
+  const issueTypes = new Set(["Material Issue", "Consumable Issue",
+    "Return to Store", "Scrap / Wastage"]);
+  const covered = new Set<string>();
+  for (const v of db.vouchers)
+    if (v.source === "StockIssueDaily")
+      for (const id of v.coveredIds ?? []) covered.add(id);
+  const uncovered = (db.movements ?? [])
+    .filter((m) => issueTypes.has(m.type) && !covered.has(m.id));
+  const byDate = new Map<string, typeof uncovered>();
+  for (const m of uncovered) {
+    const list = byDate.get(m.date) ?? [];
+    list.push(m); byDate.set(m.date, list);
+  }
+  const issueLines = (moves: typeof uncovered): VoucherLine[] => {
+    const agg = new Map<string, { debit: number; credit: number }>();
+    const add = (code: string, debit: number, credit: number) => {
+      const cur = agg.get(code) ?? { debit: 0, credit: 0 };
+      cur.debit = r2(cur.debit + debit); cur.credit = r2(cur.credit + credit);
+      agg.set(code, cur);
+    };
+    for (const m of moves) {
+      const value = r2(m.qty * itemRate(m.itemId));
+      if (value <= 0) continue;
+      const stock = purchaseAccountOf(db.items.find((i) => i.id === m.itemId));
+      if (m.type === "Material Issue") { add("1202", value, 0); add(stock, 0, value); }
+      else if (m.type === "Consumable Issue") { add("5012", value, 0); add(stock, 0, value); }
+      else if (m.type === "Return to Store") {
+        add(stock, value, 0);
+        add(m.jobId ? "1202" : "5012", 0, value);
+      } else if (m.type === "Scrap / Wastage") {
+        const recovery = r2(value * 0.25);
+        add("1204", recovery, 0); add("5009", r2(value - recovery), 0); add(stock, 0, value);
+      }
+    }
+    // Ek hi account ke debit/credit net kar do — saaf journal bane.
+    const lines: VoucherLine[] = [];
+    for (const [code, v] of agg) {
+      const net = r2(v.debit - v.credit);
+      if (net > 0) lines.push(L(accByCode(db, code)!.id, net, 0));
+      else if (net < 0) lines.push(L(accByCode(db, code)!.id, 0, -net));
+    }
+    return lines;
+  };
+  for (const [date, moves] of [...byDate.entries()].sort()) {
+    const existingDraft = db.vouchers.find((v) =>
+      v.source === "StockIssueDaily" && v.status === "Draft" && v.date === date);
+    if (existingDraft) {
+      // Usi din ka draft pada hai — naye issue usi mein jud jayein.
+      const allIds = [...(existingDraft.coveredIds ?? []), ...moves.map((m) => m.id)];
+      const allMoves = (db.movements ?? []).filter((m) => allIds.includes(m.id));
+      const lines = issueLines(allMoves);
+      if (lines.length >= 2 && !validateVoucher(db, { ...existingDraft, lines })) {
+        existingDraft.lines = lines;
+        existingDraft.coveredIds = allIds;
+        existingDraft.narration =
+          `Auto daily stock journal ${date}: ${allMoves.map((m) => m.number).join(", ")} ` +
+          `(issue = WIP/consumption, return = reverse, scrap = 25% scrap stock + 75% loss estimate)`;
+        created.push(existingDraft.number);
+      }
+      continue;
+    }
+    const lines = issueLines(moves);
+    if (lines.length < 2) continue;
+    push({
+      id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
+      type: "Journal", date,
+      narration: `Auto daily stock journal ${date}: ${moves.map((m) => m.number).join(", ")} ` +
+        `(issue = WIP/consumption, return = reverse, scrap = 25% scrap stock + 75% loss estimate)`,
+      lines, status: "Draft", source: "StockIssueDaily",
+      sourceId: "day:" + date, coveredIds: moves.map((m) => m.id),
+    });
+  }
+
+  // 8. Bill Received sync — GRN par baad mein bill mark ho to purchase
+  //    draft mein bill number/date/amount jud jaye, farak par flag.
+  //    Posted voucher ki lines/narration nahi badalti (sirf ref badge).
+  for (const grn of db.grns ?? []) {
+    if (!grn.billReceived) continue;
+    const v = db.vouchers.find((x) => x.source === "GRN" && x.sourceId === grn.id);
+    if (!v) continue;
+    const total = voucherTotal(v);
+    const mismatch = !!(grn.billAmount !== undefined &&
+      Math.abs(grn.billAmount - total) > 1);
+    const changed = v.refNumber !== grn.billNumber || !v.billReceived ||
+      v.refAmount !== grn.billAmount || v.amountMismatch !== mismatch;
+    v.refNumber = grn.billNumber;
+    v.refDate = grn.billDate ?? grn.billReceivedDate;
+    v.refAmount = grn.billAmount;
+    v.billReceived = true;
+    v.amountMismatch = mismatch;
+    if (v.status === "Draft" && grn.billNumber) {
+      // Purani mismatch warning hata kar taazi haalat likho — amount
+      // theek karne par warning bhi hatni chahiye.
+      v.narration = v.narration.replace(/ — BILL AMOUNT MISMATCH:[^,]*/, "");
+      if (!v.narration.includes(`bill ${grn.billNumber}`))
+        v.narration += `, bill ${grn.billNumber}`;
+      if (mismatch)
+        v.narration += ` — BILL AMOUNT MISMATCH: bill ${grn.billAmount} vs GRN ${total}`;
+    }
+    if (changed && !created.includes(v.number)) created.push(v.number);
+  }
+
+  for (const n of autoPostSweep(db)) if (!created.includes(n)) created.push(n);
   return created;
 }
 

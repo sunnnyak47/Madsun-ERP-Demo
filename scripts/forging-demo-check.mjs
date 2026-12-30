@@ -31,7 +31,7 @@ function problems(db, today) {
     say(low > -0.01, `${i.code} stock went to ${low}`);
   }
   const worth = (test) => db.items.filter(test).reduce((t, i) => t + stockOf(db, i.id) * i.rate, 0);
-  const pairs = [["1201", worth((i) => i.category === "Raw Material" && !i.forgingKind || i.category === "Bought-Out" && !i.forgingKind)],
+  const pairs = [["1201", worth((i) => i.category !== "Finished Good" && !i.forgingKind)],
     ["1204", worth((i) => i.forgingKind === "Scrap" || i.forgingKind === "Iron Dust")], ["1205", worth((i) => i.forgingKind === "Packing")]];
   // Yahan ki saw/round-off paise ki hoti hai, isliye 50 rupaye tak.
   for (const [code, want] of pairs) say(near(withDrafts(db, code), want, 50), `${code} books ${withDrafts(db, code)} stock ${want}`);

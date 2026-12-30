@@ -307,6 +307,9 @@ function restoreAccounting(prev: DB, next: DB) {
   next.fixedAssets = JSON.parse(JSON.stringify(prev.fixedAssets ?? []));
   next.recurringVouchers = JSON.parse(JSON.stringify(prev.recurringVouchers ?? []));
   next.bankStatementLines = JSON.parse(JSON.stringify(prev.bankStatementLines ?? []));
+  // Auto-post setting sirf Manager badlega.
+  next.accountingSettings = JSON.parse(JSON.stringify(
+    prev.accountingSettings ?? { autoPostDrafts: false }));
 }
 /** Grade/packing config Manager set karta hai; correction/2B Manager-only.
  *  Grade stock + forging batch production entry sab role daal sakte hain. */
@@ -1051,7 +1054,8 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
   const workflowOnly: [string, Record<string, unknown>[], Record<string, unknown>[], string[]][] = [
     ["purchase requisition", prev.prs as never, next.prs as never, ["status", "decidedBy"]],
     ["gate entry", prev.gateEntries as never, next.gateEntries as never, ["status", "qcInspector", "qcRemarks"]],
-    ["GRN", prev.grns as never, next.grns as never, ["billReceived", "billNumber", "billReceivedDate"]],
+    ["GRN", prev.grns as never, next.grns as never,
+      ["billReceived", "billNumber", "billReceivedDate", "billDate", "billAmount"]],
     ["assembly job", prev.assemblyJobs as never, next.assemblyJobs as never, ["status"]],
     ["finished unit", prev.finishedUnits as never, next.finishedUnits as never,
       ["status", "customerId", "dispatchId", "dispatchDate"]],
@@ -1818,6 +1822,18 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (r.debitNoteAmount !== undefined && r.debitNoteAmount < 0)
       return `${r.number}: debit note amount cannot be negative.`;
 
+  // 8b) Supplier bill sanity — bill received ho to number compulsory,
+  // amount negative nahi, bill date sahi format mein.
+  for (const g of next.grns) {
+    if (g.billReceived && !(g.billNumber || "").trim())
+      return `${g.number}: supplier bill number is compulsory when Bill Received is marked.`;
+    if (g.billAmount !== undefined &&
+        (!Number.isFinite(g.billAmount) || g.billAmount < 0))
+      return `${g.number}: bill amount cannot be negative.`;
+    if (g.billDate && !/^\d{4}-\d{2}-\d{2}$/.test(g.billDate))
+      return `${g.number}: bill date is not valid.`;
+  }
+
   // 9) Non-manager cannot set reorder settings on a brand-new item.
   if (role !== "manager") {
     for (const item of next.items) {
@@ -1889,9 +1905,13 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         // Cheque detail (number/date/bank/payee) print ki jaankari hai —
         // posted voucher par bhi bhari ja sakti hai, hisaab nahi badalta.
         const { status: _bs, reversedBy: _br, chequeNumber: _bcn, chequeDate: _bcd,
-          bankName: _bbn, payeeName: _bpn, ...beforeRest } = before;
+          bankName: _bbn, payeeName: _bpn, refNumber: _brn, refDate: _brd,
+          refAmount: _bra, billReceived: _bbr, amountMismatch: _bam,
+          ...beforeRest } = before;
         const { status: _ns, reversedBy: _nr, chequeNumber: _ncn, chequeDate: _ncd,
-          bankName: _nbn, payeeName: _npn, ...nextRest } = v;
+          bankName: _nbn, payeeName: _npn, refNumber: _nrn, refDate: _nrd,
+          refAmount: _nra, billReceived: _nbr, amountMismatch: _nam,
+          ...nextRest } = v;
         if (!same(beforeRest, nextRest))
           return `${v.number}: a posted voucher cannot be edited. Correct it with a reversal voucher.`;
         if (v.status === "Reversed") {

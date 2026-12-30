@@ -22,6 +22,12 @@ export function normalizeDB(db: DB): DB {
    "salesOrders", "grades", "gradeStock", "forgingBatches", "packingRules",
    "billCorrections", "gstr2bLines", "forgingOps"].forEach(arr);
   if (!d.counters || typeof d.counters !== "object") d.counters = {};
+  // Accounting settings: default auto-post OFF (Manager approve kare tab post).
+  if (!d.accountingSettings || typeof d.accountingSettings !== "object")
+    d.accountingSettings = { autoPostDrafts: false };
+  else d.accountingSettings = {
+    autoPostDrafts: !!(d.accountingSettings as { autoPostDrafts?: unknown }).autoPostDrafts,
+  };
   // Machine/operator masters: purane data mein list nahi thi — floor
   // entries aur jobs se naam utha kar master bana do, taaki dropdown
   // khaali na rahe. Naya naam Manager Factory Board se add karega.
