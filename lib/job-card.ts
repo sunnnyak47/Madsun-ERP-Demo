@@ -1,17 +1,18 @@
 import type { DB, Dispatch, ForgingOp, SalesOrder, SalesOrderLine } from "./types.ts";
 import { fmtDate, inr, todayISO } from "./types.ts";
-import { ensureChart, accByCode, r2 } from "./accounting.ts";
+import { r2 } from "./accounting.ts";
 import { orderLineFor } from "./billing.ts";
 import {
   applyPacking, ensureGrades, gradeStockOf, itemStockOf, packingRuleFor,
-  postForgingBatch, pushJournalDraft, r3, recordGradeSale,
+  postForgingBatch, r3, recordGradeSale,
 } from "./forging.ts";
 import {
-  dieStatus, dieSummary, opsOf, recordDieUsage, recordHardnessTest, recordHeatTreatment,
+  dieByCode, dieStatus, dieSummary, opsOf, recordDieUsage, recordHardnessTest, recordHeatTreatment,
   recordWeighbridge, returnHeatTreatment, setHeatTreatmentRate,
 } from "./forging-modules.ts";
-import { heatBalance, heatLots, heatOnlyFail, heatProblem, openFails } from "./lot-hold.ts";
+import { heatBalance, heatLots, heatOnlyFail, heatProblem, LIMITS, openFails } from "./lot-hold.ts";
 import { applyDispatchToOrder, isOpenOrder } from "./sales.ts";
+import { dieProblem, dieState, diesFor, machineProblem, needsDie, openStop, repairsOf, servicesOf, stopHours } from "./shop-floor.ts";
 
 /**
  * Job Card: ek order line ka poora safar, steel se invoice tak.
@@ -28,8 +29,12 @@ export const STAGES: [StageKey, string][] = [
 ];
 export const stageLabel = (k: StageKey | "done") => STAGES.find(([x]) => x === k)?.[1] ?? "Finished";
 
-/** Is se zyada loss ho to wajah likhni padegi. Factory se pakka karke badlein. */
-export const LIMITS = { sawPct: 1.5, burnPct: 3, weighPct: 0.5 };
+export { LIMITS };
+
+/** Reject ki wajah: report isi se banti hai, isliye khula likhna nahi. */
+export const REJECT_REASONS = ["Not filled", "Lap or fold", "Crack", "Die shift", "Wrong size", "Overheated", "Scale pits", "Handling dent", "Other"];
+export const CRACK_METHODS = ["By eye", "MPI (magnetic)", "Dye test"];
+export const SIZE_CHECKS = ["OK", "Not OK", "Not checked"];
 
 type HtEntry = { party: string; due: string; qty: number; op: string; back?: number; why?: string };
 export interface JobData {
@@ -38,10 +43,11 @@ export interface JobData {
   unit: "HRC" | "BHN"; lo: number; hi: number; needHt: boolean;
   mat?: { heat: string; kg: number; cert?: string };
   cut?: { pcs: number; scrap: number; back: number; why?: string };
-  forge?: { good: number; rej: number; machine: string; die: string; operator: string };
+  forge?: { good: number; rej: number; rejWhy?: string; machine: string; die: string; operator: string; why?: string };
   trim?: { scrap: number; why?: string };
   ht?: HtEntry; htOld?: HtEntry[];
-  qc?: { read: number; crack: string; by: string; pass: boolean; test: string };
+  /** read = sabse kam reading, high = sabse zyada. Purane card mein naye khaane khaali hain. */
+  qc?: { read: number; high?: number; tested?: number; crack: string; method?: string; size?: string; rej?: number; rejWhy?: string; by: string; pass: boolean; test: string };
   pack?: { per: number; boxes: number; boxItemId: string; tare: number };
   disp?: { qty: number; vehicle: string; kata: number; km: number; transporter: string; why?: string; dsp: string; inv: string };
   closed?: "Cancelled" | "Rejected" | "Stock"; closeWhy?: string;
@@ -71,7 +77,8 @@ export function stageOf(d: JobData): StageKey | "done" {
 export const isStopped = (d: JobData) => !d.closed && !!d.qc && !d.qc.pass;
 export const isRunning = (op: ForgingOp) => stageOf(dataOf(op)) !== "done";
 /** Abhi kitne achhe piece hain. */
-export const goodOf = (d: JobData, planned: number) =>
+export const goodOf = (d: JobData, planned: number) => inHand(d, planned) - (d.qc?.pass ? d.qc.rej ?? 0 : 0);
+const inHand = (d: JobData, planned: number) =>
   d.ht?.back ?? d.ht?.qty ?? d.htOld?.[d.htOld.length - 1]?.back ?? d.forge?.good ?? planned;
 export const jobStatus = (d: JobData) =>
   d.closed === "Cancelled" ? "Cancelled" : d.closed === "Rejected" ? "Scrapped"
@@ -175,9 +182,9 @@ export function stageDefaults(db: DB, op: ForgingOp): Input {
   if (k === "cut") return { pcs: Math.min(op.qty, Math.floor(d.mat!.kg / d.cutKg)), scrap: "", back: 0, why: "" };
   if (k === "forge") {
     const last = jobCards(db).map(dataOf).find((x) => x.forge && x.rawItemId === d.rawItemId)?.forge;
-    const dies = opsOf(db, "Die").filter((o) => o.itemId === op.itemId);
-    const die = dies.find((o) => !/trim/i.test(String(o.data.name))) ?? dies[0];
-    return { good: d.cut!.pcs, rej: 0, machine: last?.machine ?? db.machines?.[0] ?? "", die: die?.dieId ?? "", operator: last?.operator ?? "" };
+    const die = needsDie(db, op.itemId) ? diesFor(db, op.itemId)[0] : undefined;
+    const machine = [last?.machine, ...(db.machines ?? [])].find((m) => m && !openStop(db, m));
+    return { good: d.cut!.pcs, rej: 0, rejWhy: "", machine: machine ?? "", die: die?.dieId ?? "", operator: last?.operator ?? "", why: "" };
   }
   if (k === "trim") return { scrap: "", why: "" };
   if (k === "ht") {
@@ -185,7 +192,7 @@ export function stageDefaults(db: DB, op: ForgingOp): Input {
     const last = opsOf(db, "HeatTreatment")[0];
     return { party: String(last?.data.partyName ?? ""), rate: last?.rate || "", due: plusDays(3) };
   }
-  if (k === "qc") return { read: "", crack: "No crack", by: "" };
+  if (k === "qc") return { tested: "", read: "", high: "", crack: "", method: "By eye", size: "", rej: 0, rejWhy: "", by: "" };
   if (k === "pack") {
     const rule = packingRuleFor(db, op.itemId!);
     return { per: rule?.piecesPerPack ?? "", boxItemId: rule?.packingItemId ?? "", tare: "" };
@@ -230,7 +237,7 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
       (fail ? `Heat ${heat} failed test ${fail.number}, so it cannot be used.` : "") ||
       (!certOf(db, heat, d.rawItemId) && !text("cert") ? `Heat ${heat} has no mill certificate. Enter the certificate number to use it.` : "");
     if (!o.err && kg < op.qty * d.cutKg - 0.01) o.warn = `This is less steel than ${P(op.qty)} need.`;
-    o.auto = [`Stock: ${N(kg)} kg steel goes out of the store`, `Heat ${heat} stays with this job up to the invoice`];
+    o.auto = [`Stock: ${N(kg)} kg steel goes out of the store`, `Heat ${heat} stays with this job up to the invoice`, "Accounts: a draft entry moves the steel into work in progress"];
   }
   if (k === "cut") {
     if (bad("pcs") || !n("pcs") || !whole("pcs")) return stop("Enter how many billets were cut.");
@@ -249,12 +256,18 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
     const all = n("good") + n("rej"), miss = d.cut!.pcs - all, die = text("die") ? dieStatus(db, text("die")) : null;
     o.rows = [["Billets given", N(d.cut!.pcs)], ["Good + rejected", N(all)], ["Rejection", `${N(all ? n("rej") / all * 100 : 0)}%`]];
     if (die) o.rows.push([`Die ${die.die.dieId}, hits left after this`, N(Math.max(0, die.remainingShots - all))]);
-    if (miss) o.err = miss > 0 ? `${P(miss)} are not accounted for.` : `${N(-miss)} more pieces than billets.`;
+    const blocked = (text("die") && dieProblem(db, text("die"), op.itemId)) || machineProblem(db, text("machine"));
+    const late = servicesOf(db, text("machine")).find((m) => String(m.data.dueDate) < todayISO());
+    if (blocked) o.err = blocked;
+    else if (miss) o.err = miss > 0 ? `${P(miss)} are not accounted for.` : `${N(-miss)} more pieces than billets.`;
     else if (!n("good")) o.err = "There must be at least one good piece.";
+    else if (n("rej") && !REJECT_REASONS.includes(text("rejWhy"))) o.err = "Choose why the pieces were rejected.";
     else if (!text("machine")) o.err = "Choose the machine.";
+    else if (!text("die") && needsDie(db, op.itemId)) o.err = "Choose the die. Its hits are counted from here.";
     else if (!text("operator")) o.err = "Enter the operator's name.";
-    else if (text("die") && !die) o.err = "This die is not in the die list.";
-    else if (die && die.remainingShots < all) o.warn = `Die ${die.die.dieId} runs out ${N(all - die.remainingShots)} hits before this job ends. Plan re-sinking.`;
+    else if (die && die.remainingShots <= 0) { o.needWhy = true; o.warn = `Die ${die.die.dieId} has already finished its life. Send it for repair, or write why it is used again.`; }
+    else if (die && die.remainingShots < all) o.warn = `Die ${die.die.dieId} runs out ${N(all - die.remainingShots)} hits before this job ends. Plan its repair.`;
+    else if (late) o.warn = `${text("machine")} service is late: ${String(late.data.task)}, due ${fmtDate(String(late.data.dueDate))}.`;
     o.auto = [...(die ? [`Die ${die.die.dieId}: ${N(all)} hits are added`] : []), "Rejected pieces are weighed with the scrap in the next step"];
   }
   if (k === "trim") {
@@ -273,7 +286,7 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
     o.rows = [["Pieces to send", N(good)], ["Weight", `${N(good * d.pieceKg)} kg`], ["Due back", fmtDate(text("due"))]];
     if (n("rate")) o.rows.push(["Expected charge", inr(r2(good * d.pieceKg * n("rate")))]);
     o.auto = [`${P(good)} are listed as outside, for the ITC-04 return`, "They are not in sale stock, so nobody can sell them by mistake"];
-    if (n("rate")) o.auto.push("Accounts: a draft entry for the charge is made");
+    if (n("rate")) o.auto.push("This rate is kept, to check the party's bill when it comes");
   }
   if (k === "ht" && d.ht) {
     if (bad("back") || !n("back") || !whole("back")) return stop("Enter how many pieces came back.");
@@ -284,13 +297,24 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
     o.auto = [`${P(n("back"))} are back in the factory`];
   }
   if (k === "qc") {
-    if (bad("read") || !n("read")) return stop("Enter the hardness reading.");
+    if (bad("tested") || !n("tested") || !whole("tested")) return stop("Enter how many pieces were tested.");
+    if (n("tested") > good) return stop(`This lot has only ${P(good)}.`);
+    if (bad("read") || !n("read")) return stop("Enter the lowest hardness reading.");
+    if (bad("high") || !n("high")) return stop("Enter the highest hardness reading.");
+    if (n("high") < n("read")) return stop("The highest reading cannot be below the lowest.");
+    if (!["No crack", "Crack found"].includes(text("crack"))) return stop("Choose the result of the crack check.");
+    if (!CRACK_METHODS.includes(text("method"))) return stop("Choose how cracks were checked.");
+    if (!SIZE_CHECKS.includes(text("size"))) return stop("Choose the result of the size check.");
+    if (bad("rej") || !whole("rej")) return stop("Enter the rejected pieces, or 0.");
+    if (n("rej") && !REJECT_REASONS.includes(text("rejWhy"))) return stop("Choose why the pieces were rejected.");
     if (!text("by")) return stop("Enter who did the test.");
-    const pass = n("read") >= d.lo && n("read") <= d.hi && text("crack") === "No crack";
-    o.rows = [["Hardness must be", `${d.lo} to ${d.hi} ${d.unit}`], ["Reading", `${N(n("read"))} ${d.unit}`],
-      ["Crack check", text("crack")], ["Result", pass ? "Pass" : "Fail"]];
+    const pass = qcPass(d, x), rej = n("rej"), left = good - rej;
+    o.rows = [["Hardness must be", `${d.lo} to ${d.hi} ${d.unit}`], ["Readings", `${N(n("read"))} to ${N(n("high"))} ${d.unit}, ${P(n("tested"))}`],
+      ["Crack check", `${text("crack")}, ${text("method")}`], ["Size check", text("size")],
+      ...(pass ? [["Good pieces", N(left)] as [string, string]] : []), ["Result", pass ? "Pass" : "Fail"]];
+    if (pass && left < 1) return { ...o, err: "No good piece is left. Record the test as failed, then scrap the lot." };
     if (!pass) o.warn = "This lot will be stopped. It cannot be packed, sent or billed until a new test passes.";
-    o.auto = pass ? [`Stock: ${N(good)} finished pieces are added`, "Accounts: a draft entry for steel, scrap and burning loss is made", "Packing opens for this lot"]
+    o.auto = pass ? [`Stock: ${N(left)} finished pieces are added`, ...(rej ? [`Stock: ${P(rej)} rejected, ${N(rej * d.pieceKg)} kg goes to scrap`] : []), "Accounts: a draft entry moves the job from work in progress to finished goods", "Packing opens for this lot"]
       : ["The lot is stopped", "The owner sees it on Today"];
   }
   if (k === "pack") {
@@ -325,6 +349,9 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
   if (o.needWhy && !o.err && !text("why")) o.auto = [];
   return o;
 }
+/** Pass tabhi jab sabse kam aur sabse zyada dono reading limit mein hon. */
+const qcPass = (d: JobData, x: Input) => Number(x.read) >= d.lo && Number(x.high ?? x.read) <= d.hi &&
+  x.crack === "No crack" && x.size !== "Not OK";
 export const whyMissing = (c: Calc, x: Input) => c.needWhy && !String(x.why ?? "").trim();
 
 /* ---------------- Save ---------------- */
@@ -374,7 +401,7 @@ export function saveStage(db: DB, number: string, x: Input, by = ""): string | v
       const r = recordDieUsage(db, { dieCode: text("die"), shots: num("good") + num("rej"), batchNumber: number, createdBy: by });
       if ("error" in r) return r.error;
     }
-    entry = { good: num("good"), rej: num("rej"), machine: text("machine"), die: text("die").toUpperCase(), operator: text("operator") };
+    entry = { good: num("good"), rej: num("rej"), ...(num("rej") ? { rejWhy: text("rejWhy") } : {}), machine: text("machine"), die: text("die").toUpperCase(), operator: text("operator"), ...why };
   }
   if (k === "trim") {
     push(db, number, d.scrapItemId, num("scrap"), 0, `${number} flash and rejected pieces`);
@@ -391,7 +418,7 @@ export function saveStage(db: DB, number: string, x: Input, by = ""): string | v
   } else if (k === "ht") {
     const sent = opsOf(db, "HeatTreatment").find((o) => o.number === d.ht!.op);
     if (!sent) return "The heat treatment entry was not found.";
-    if (!sent.rate && num("rate") > 0) setHeatTreatmentRate(db, sent, num("rate"));
+    if (!sent.rate && num("rate") > 0) setHeatTreatmentRate(sent, num("rate"));
     // Jo kam aaye wo bhi challan mein band hone chahiye, warna hamesha bahar dikhenge.
     const r = returnHeatTreatment(db, { opId: sent.id, returnedQty: d.ht!.qty, returnedWeightKg: r3(num("back") * d.pieceKg), rejectedQty: d.ht!.qty - num("back") });
     if ("error" in r) return r.error;
@@ -402,16 +429,20 @@ export function saveStage(db: DB, number: string, x: Input, by = ""): string | v
     const r = recordHardnessTest(db, {
       itemId: op.itemId!, batchNumber: number, heatNumber: d.mat!.heat, reading: num("read"), unit: d.unit,
       minLimit: d.lo, maxLimit: d.hi, mpiResult: text("crack") === "No crack" ? "Pass" : "Fail", testedBy: text("by"), createdBy: by,
+      high: num("high"), tested: num("tested"), method: text("method"), size: text("size"),
     });
     if ("error" in r) return r.error;
-    entry = { read: num("read"), crack: text("crack"), by: text("by"), pass: r.pass, test: r.op.number };
+    const rej = num("rej");
+    entry = { tested: num("tested"), read: num("read"), high: num("high"), crack: text("crack"), method: text("method"), size: text("size"),
+      rej, ...(rej ? { rejWhy: text("rejWhy") } : {}), by: text("by"), pass: r.pass, test: r.op.number };
     head = r.pass ? "Quality passed" : "Quality failed, lot stopped";
     if (r.pass) {
-      const scrapKg = r3(d.cut!.scrap + d.trim!.scrap);
+      const scrapKg = r3(d.cut!.scrap + d.trim!.scrap), rejKg = r3(rej * d.pieceKg);
+      push(db, number, d.scrapItemId, rejKg, 0, `${number} rejected in quality`);
       const b = postForgingBatch(db, {
         rawItemId: d.rawItemId, issueKg: usedKg(d), outputItemId: op.itemId!,
-        outputs: [{ gradeId: d.gradeId, qty: good, weightKg: r3(good * d.pieceKg) }],
-        scrapItemId: d.scrapItemId, scrapKg, burningLossKg: Math.max(0, r3(usedKg(d) - scrapKg - d.forge!.good * d.pieceKg)),
+        outputs: [{ gradeId: d.gradeId, qty: good - rej, weightKg: r3((good - rej) * d.pieceKg) }],
+        scrapItemId: d.scrapItemId, scrapKg: r3(scrapKg + rejKg), burningLossKg: Math.max(0, r3(usedKg(d) - scrapKg - d.forge!.good * d.pieceKg)),
         confirmVariance: true, applyPackingRule: false, machine: d.forge!.machine, operator: d.forge!.operator,
         heatNumber: d.mat!.heat, dieId: d.forge!.die || undefined, jobCard: number, createdBy: by,
       });
@@ -447,13 +478,17 @@ export function saveStage(db: DB, number: string, x: Input, by = ""): string | v
   commit(op, reduce(d, k, entry), head + (c.needWhy ? `. Reason: ${text("why")}` : ""), c.auto, by);
 }
 
+/** "28 to 31 HRC, no crack" */
+export const failText = (q: NonNullable<JobData["qc"]>, unit: string) =>
+  `${N(q.read)}${q.high && q.high > q.read ? ` to ${N(q.high)}` : ""} ${unit}, ${q.crack.toLowerCase()}${q.size === "Not OK" ? ", size not OK" : ""}`;
+
 /** Fail hua lot dobara heat treatment ko. Purana chakkar history mein rehta hai. */
 export function heatTreatAgain(db: DB, number: string, by = ""): string | void {
   const op = jobByNumber(db, number);
   if (!op) return "Job card not found.";
   const { ht, qc, ...d } = dataOf(op);
   if (!ht || !qc || qc.pass || d.closed) return "Only a failed lot can go for heat treatment again.";
-  commit(op, { ...d, htOld: [...(d.htOld ?? []), ht] }, "Heat treatment again", [`Test ${qc.test} failed at ${qc.read} ${d.unit}`], by);
+  commit(op, { ...d, htOld: [...(d.htOld ?? []), ht] }, "Heat treatment again", [`Test ${qc.test} failed: ${failText(qc, d.unit)}`], by);
 }
 
 /** Kab job band ho sakta hai: khaali = ho sakta hai. */
@@ -472,21 +507,11 @@ export function closeJob(db: DB, number: string, how: NonNullable<JobData["close
   const good = goodOf(d, op.qty), auto: string[] = [];
   if (how === "Cancelled" && d.mat) {
     push(db, number, d.rawItemId, d.mat.kg, 0, `${number} cancelled, steel returned, heat ${d.mat.heat}`);
-    auto.push(`Stock: ${N(d.mat.kg)} kg steel is back in the store`);
+    auto.push(`Stock: ${N(d.mat.kg)} kg steel is back in the store`, "Accounts: its value leaves work in progress");
   }
   if (how === "Rejected") {
     const kg = r3(good * d.pieceKg);
     push(db, number, d.scrapItemId, kg, 0, `${number} failed lot scrapped`);
-    ensureChart(db);
-    const rate = (id: string) => db.items.find((i) => i.id === id)?.rate ?? 0;
-    const steel = r2(usedKg(d) * rate(d.rawItemId));
-    const scrap = Math.min(steel, r2(r3(d.cut!.scrap + d.trim!.scrap + kg) * rate(d.scrapItemId)));
-    const acc = (code: string) => accByCode(db, code)!.id;
-    pushJournalDraft(db, todayISO(), `${number} failed quality and was scrapped: ${reason.trim()}`, [
-      { accountId: acc("1204"), debit: scrap, credit: 0, note: "Scrap stock" },
-      { accountId: acc("5009"), debit: r2(steel - scrap), credit: 0, note: "Rejection loss" },
-      { accountId: acc("1201"), debit: 0, credit: steel, note: "Steel used" },
-    ], "ScrapTransfer", number);
     auto.push(`Stock: ${N(kg)} kg goes to scrap`, "Accounts: a draft entry for the loss is made");
   }
   if (how === "Stock") auto.push(`${P(good)} stay in finished stock and can be sold from Dispatch`);
@@ -510,9 +535,18 @@ export function needsNow(db: DB, today = todayISO()) {
   }
   for (const t of openFails(db)) if (!t.batchNumber || !numbers.has(t.batchNumber)) rows.push({
     key: t.id, text: t.batchNumber ? `Lot ${t.batchNumber} failed test ${t.number}. Its pieces cannot be sold.`
-      : `Heat ${t.heatNumber} failed test ${t.number}. Nothing from it can be sold.`, action: "Test again", href: "/forging", bad: true });
-  for (const s of dieSummary(db)) if (s.usedPct >= 80) rows.push({
-    key: "die" + s.die.dieId, text: `Die ${s.die.dieId} has ${N(s.remainingShots)} hits left.`, action: "See die", href: "/forging", bad: s.usedPct >= 100 });
+      : `Heat ${t.heatNumber} failed test ${t.number}. Nothing from it can be sold.`, action: "Test again", href: `/quality?${t.batchNumber ? `lot=${t.batchNumber}` : `heat=${encodeURIComponent(t.heatNumber ?? "")}`}`, bad: true });
+  for (const m of opsOf(db, "Breakdown").filter((o) => o.status === "Stopped")) rows.push({
+    key: m.id, text: `${m.machine} is stopped for ${N(stopHours(m))} hours: ${String(m.data.reason)}.`, action: "See machine", href: `/machines?machine=${encodeURIComponent(m.machine!)}`, bad: true });
+  for (const m of servicesOf(db)) if (String(m.data.dueDate) <= today) rows.push({
+    key: m.id, text: `${m.machine} service is due: ${String(m.data.task)}.`, action: "See machine", href: `/machines?machine=${encodeURIComponent(m.machine!)}`, bad: false });
+  for (const s of dieSummary(db)) {
+    const code = s.die.dieId!, state = dieState(db, code), out = repairsOf(db, code).find((o) => o.status === "Out"), href = `/machines?die=${encodeURIComponent(code)}`;
+    if (state === "Plan repair" || state === "Life finished") rows.push({
+      key: "die" + code, text: state === "Life finished" ? `Die ${code} has finished its life.` : `Die ${code} has ${N(s.remainingShots)} hits left.`, action: "See die", href, bad: state === "Life finished" });
+    if (out && String(out.data.due) < today) rows.push({
+      key: "die" + code, text: `Die ${code} is ${days(String(out.data.due))} days late from repair at ${String(out.data.party)}.`, action: "See die", href, bad: true });
+  }
   return rows.sort((a, b) => Number(b.bad) - Number(a.bad));
 }
 
@@ -521,10 +555,11 @@ export function steelSplit(op: ForgingOp) {
   const d = dataOf(op);
   if (!d.trim) return null;
   const kg = usedKg(d), good = goodOf(d, op.qty) * d.pieceKg, whole = d.forge!.good * d.pieceKg;
-  const billets = d.cut!.pcs * d.cutKg;
+  const billets = d.cut!.pcs * d.cutKg, rejected = (d.qc?.pass ? d.qc.rej ?? 0 : 0) * d.pieceKg;
   const parts: [string, number][] = [["Good pieces", good], ["Scrap", d.cut!.scrap + d.trim.scrap],
     ["Saw loss", kg - billets - d.cut!.scrap], ["Burning loss", billets - whole - d.trim.scrap]];
-  if (whole > good) parts.push(["Short from heat treatment", whole - good]);
+  if (rejected) parts.push(["Rejected in quality", rejected]);
+  if (whole > good + rejected + 0.001) parts.push(["Short from heat treatment", whole - good - rejected]);
   return { kg, parts: parts.map(([name, v]) => ({ name, kg: r3(Math.max(0, v)), pct: r2(Math.max(0, v) / kg * 100) })) };
 }
 
@@ -543,6 +578,7 @@ function movesOf(d: JobData, planned: number) {
   if (d.mat && d.closed !== "Cancelled") add(d.rawItemId, -d.mat.kg);
   add(d.rawItemId, d.cut?.back ?? 0);
   add(d.scrapItemId, (d.cut?.scrap ?? 0) + (d.trim?.scrap ?? 0));
+  if (d.qc?.pass) add(d.scrapItemId, r3((d.qc.rej ?? 0) * d.pieceKg));
   if (d.closed === "Rejected") add(d.scrapItemId, goodOf(d, planned) * d.pieceKg);
   if (d.pack?.boxItemId) add(d.pack.boxItemId, -d.pack.boxes);
   return m;
@@ -597,6 +633,12 @@ export function jobCardProblem(prev: DB, next: DB, role: string): string | null 
     if (made.length !== (d.qc?.pass ? 1 : 0)) return `${no}: finished pieces do not match the quality result.`;
     if (op.status !== jobStatus(d)) return `${no}: the status does not match its stages.`;
   }
+  // Job card ka test sirf uske Quality stage se: alag se banaya "pass" nahi chalega.
+  const known = new Set((prev.forgingOps ?? []).map((o) => o.id));
+  for (const t of opsOf(next, "HardnessTest")) if (!known.has(t.id) && t.batchNumber) {
+    const j = jobByNumber(next, t.batchNumber);
+    if (j && dataOf(j).qc?.test !== t.number) return `${t.batchNumber}: test this lot from its job card.`;
+  }
   for (const b of next.forgingBatches ?? []) if (b.jobCard && !jobByNumber(next, b.jobCard)) return `${b.number}: job card ${b.jobCard} not found.`;
   return null;
 }
@@ -605,6 +647,11 @@ function linkProblem(prev: DB, next: DB, op: ForgingOp, a: JobData, k: StageKey)
   const d = dataOf(op), good = goodOf(a, op.qty);
   const fresh = (kind: ForgingOp["kind"], number?: string) =>
     !(prev.forgingOps ?? []).some((o) => o.number === number) ? opsOf(next, kind).find((o) => o.number === number) : undefined;
+  if (k === "forge" && d.forge!.die) {
+    const old = new Set((prev.forgingOps ?? []).map((o) => o.id));
+    const hits = opsOf(next, "DieUsage").filter((o) => !old.has(o.id) && o.batchNumber === op.number);
+    if (hits.length !== 1 || hits[0].dieId !== dieByCode(prev, d.forge!.die)?.dieId || hits[0].qty !== d.forge!.good + d.forge!.rej) return "the die hits do not match.";
+  }
   if (k === "ht" && !a.ht) {
     const o = fresh("HeatTreatment", d.ht!.op);
     if (!o || o.qty !== good || d.ht!.qty !== good || o.batchNumber !== op.number) return "the heat treatment entry does not match.";
@@ -612,12 +659,13 @@ function linkProblem(prev: DB, next: DB, op: ForgingOp, a: JobData, k: StageKey)
   if (k === "qc") {
     const t = fresh("HardnessTest", d.qc!.test);
     if (!t || t.batchNumber !== op.number || t.qty !== d.qc!.read || t.status !== (d.qc!.pass ? "Pass" : "Fail") ||
-        t.data.minLimit !== a.lo || t.data.maxLimit !== a.hi || (t.data.mpiResult === "Pass") !== (d.qc!.crack === "No crack"))
+        t.data.minLimit !== a.lo || t.data.maxLimit !== a.hi || t.data.high !== d.qc!.high || t.data.size !== d.qc!.size || d.qc!.pass !== qcPass(a, d.qc as unknown as Input) ||
+        (t.data.mpiResult === "Pass") !== (d.qc!.crack === "No crack"))
       return "the quality test does not match.";
     if (d.qc!.pass) {
       const b = (next.forgingBatches ?? []).find((x) => x.jobCard === op.number);
       if (!b || b.outputItemId !== op.itemId || b.rawItemId !== a.rawItemId || b.heatNumber !== a.mat!.heat ||
-          b.outputs.reduce((s, o) => s + o.qty, 0) !== good || Math.abs(b.issueKg - usedKg(a)) > 0.002)
+          b.outputs.reduce((s, o) => s + o.qty, 0) !== good - (d.qc!.rej ?? 0) || Math.abs(b.issueKg - usedKg(a)) > 0.002)
         return "the finished pieces do not match the job card.";
     }
   }

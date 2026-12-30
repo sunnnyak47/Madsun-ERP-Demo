@@ -3,9 +3,10 @@ import Link from "next/link";
 import { use, useState } from "react";
 import { Badge, Field } from "@/components/ui";
 import { itemStockOf } from "@/lib/forging";
-import { dieSummary, opsOf, recordHeatLot, setHeatTreatmentRate } from "@/lib/forging-modules";
+import { dieStatus, opsOf, recordHeatLot, setHeatTreatmentRate } from "@/lib/forging-modules";
+import { diesFor, machineNames, needsDie, openStop } from "@/lib/shop-floor";
 import {
-  certOf, closeJob, dataOf, goodOf, heatTreatAgain, isStopped, jobByNumber, jobStatus, saveStage, STAGES,
+  certOf, closeJob, CRACK_METHODS, dataOf, failText, goodOf, heatTreatAgain, isStopped, jobByNumber, jobStatus, REJECT_REASONS, saveStage, SIZE_CHECKS, STAGES,
   stageCalc, stageDefaults, stageLabel, stageOf, steelSplit, type Input, type StageKey,
 } from "@/lib/job-card";
 import { heatsFor } from "@/lib/lot-hold";
@@ -24,7 +25,7 @@ const TITLE: Record<StageKey, [string, string]> = {
 const LABEL: Record<string, string> = {
   heat: "Heat number", kg: "Steel given (kg)", cert: "Mill certificate", pcs: "Billets cut", back: "Returned",
   good: "Good pieces", rej: "Rejected pieces", machine: "Machine", die: "Die", operator: "Operator", scrap: "Scrap (kg)",
-  party: "Party", due: "Due back", qty: "Pieces", op: "Entry", read: "Hardness reading", crack: "Crack check", by: "Tested by", test: "Test",
+  party: "Party", due: "Due back", qty: "Pieces", op: "Entry", tested: "Pieces tested", read: "Lowest reading", high: "Highest reading", crack: "Crack check", method: "How cracks were checked", size: "Size check", rejWhy: "Why rejected", by: "Tested by", test: "Test",
   per: "Pieces in one box", boxes: "Boxes", tare: "Empty box (kg)", vehicle: "Vehicle", kata: "Weighbridge (kg)", km: "Distance (km)",
   transporter: "Transporter", dsp: "Dispatch note", inv: "Invoice", why: "Reason",
 };
@@ -49,6 +50,7 @@ export default function JobCardPage({ params }: { params: Promise<{ number: stri
         <h1 style={{ margin: "4px 0" }} data-no-translate>{op.number} {db.items.find((i) => i.id === op.itemId)?.name}</h1>
         <Badge tone={tone(status)}>{status}</Badge>
         {dispatch && role === "manager" && <Link className="btn btn-ghost btn-sm" href={`/print/invoice/${dispatch.id}`}>See invoice</Link>}
+        {d.qc?.pass && role === "manager" && <Link className="btn btn-ghost btn-sm" href={`/print/certificate/${op.number}`}>Test certificate</Link>}
       </div>
       <p className="muted" data-no-translate>{pcs(op.qty)}{customer ? ` for ${customer}` : ""}, order {d.orderNumber}, due {fmtDate(d.due)}{d.mat ? `, heat ${d.mat.heat}` : ""}</p>
       <div className="job-steps" role="group" aria-label="Stages">
@@ -104,13 +106,13 @@ function StageDone({ op, k, onBack }: { op: ForgingOp; k: StageKey; onBack?: () 
         {k === "pack" && entry.boxItemId ? <div><dt>Box</dt><dd>{db.items.find((i) => i.id === entry.boxItemId)?.name}</dd></div> : null}
       </dl>
       {sent && !sent.rate && role !== "store_keeper" && <>
-        <div className="alert alert-info">The heat treatment rate is not entered, so its charge is missing in accounts.</div>
+        <div className="alert alert-info">The heat treatment rate is not entered, so the party's bill cannot be checked.</div>
         <Field label="Rate (₹ per kg)"><input type="number" min="0" step="any" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /></Field>
         {err && <div className="alert alert-error" role="alert">{err}</div>}
         <button className="btn mt" disabled={saving} onClick={() => setErr(act((x) => {
           const o = opsOf(x, "HeatTreatment").find((y) => y.id === sent.id);
           if (!o || !(+rate > 0)) return "Enter the rate.";
-          setHeatTreatmentRate(x, o, +rate);
+          setHeatTreatmentRate(o, +rate);
         }))}>Save rate</button></>}
       {onBack && <button className="btn btn-ghost mt" onClick={onBack}>Back to the current stage</button>}
     </section>
@@ -141,6 +143,8 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
     const e = act((s) => saveStage(s, op.number, x, user?.username));
     setErr(e); setTouched(true);
   };
+  const reason = <Field label="Why rejected"><select value={x.rejWhy} onChange={set("rejWhy")}><option value="">Select</option>
+    {REJECT_REASONS.map((r) => <option key={r}>{r}</option>)}</select></Field>;
   const forms: Record<StageKey, React.ReactNode> = {
     mat: <>
       <Field label="Heat number"><select value={x.heat} onChange={set("heat")}><option value="">Select</option>
@@ -148,12 +152,11 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
       {num("kg", "Steel given (kg)")}
       {x.heat && !certOf(db, String(x.heat), d.rawItemId) ? txt("cert", "Mill certificate number") : null}</>,
     cut: <>{num("pcs", "Billets cut (pieces)")}{num("scrap", "End pieces weighed (kg)")}{num("back", "Good bar returned to store (kg)")}</>,
-    forge: <>{num("good", "Good pieces")}{num("rej", "Rejected pieces")}
+    forge: <>{num("good", "Good pieces")}{num("rej", "Rejected pieces")}{Number(x.rej) > 0 && reason}
       {db.machines?.length ? <Field label="Machine"><select value={x.machine} onChange={set("machine")}><option value="">Select</option>
-        {db.machines.map((m) => <option key={m}>{m}</option>)}</select></Field> : txt("machine", "Machine")}
-      <Field label="Die"><select value={x.die} onChange={set("die")}><option value="">No die</option>
-        {dieSummary(db).filter((s) => !s.die.itemId || s.die.itemId === op.itemId).map((s) =>
-          <option key={s.die.id} value={s.die.dieId}>{s.die.dieId}, {n(s.remainingShots)} hits left</option>)}</select></Field>
+        {machineNames(db).map((m) => <option key={m} value={m}>{m}{openStop(db, m) ? ", stopped" : ""}</option>)}</select></Field> : txt("machine", "Machine")}
+      <Field label="Die"><select value={x.die} onChange={set("die")}><option value="">{needsDie(db, op.itemId) ? "Select" : "No die"}</option>
+        {diesFor(db, op.itemId).map((o) => <option key={o.id} value={o.dieId}>{o.dieId}, {n(dieStatus(db, o.dieId!)!.remainingShots)} hits left</option>)}</select></Field>
       {txt("operator", "Operator", db.operators ?? [])}</>,
     trim: num("scrap", "Scrap weighed: flash and rejected pieces (kg)"),
     ht: back ? <>{num("back", "Pieces received")}
@@ -161,9 +164,11 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
       : <>{txt("party", "Party", [...new Set(opsOf(db, "HeatTreatment").map((o) => String(o.data.partyName)))])}
         {manager && num("rate", "Rate (₹ per kg)")}
         <Field label="Due back"><input type="date" value={x.due} onChange={set("due")} /></Field></>,
-    qc: <>{num("read", `Hardness reading (${d.unit})`)}
-      <Field label="Crack check"><select value={x.crack} onChange={set("crack")}><option>No crack</option><option>Crack found</option></select></Field>
-      {txt("by", "Tested by")}</>,
+    qc: <>{num("tested", "Pieces tested")}{num("read", `Lowest reading (${d.unit})`)}{num("high", `Highest reading (${d.unit})`)}
+      <Field label="Crack check"><select value={x.crack} onChange={set("crack")}><option value="">Select</option><option>No crack</option><option>Crack found</option></select></Field>
+      <Field label="How cracks were checked"><select value={x.method} onChange={set("method")}>{CRACK_METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field>
+      <Field label="Size check with drawing"><select value={x.size} onChange={set("size")}><option value="">Select</option>{SIZE_CHECKS.map((m) => <option key={m}>{m}</option>)}</select></Field>
+      {num("rej", "Rejected pieces")}{Number(x.rej) > 0 && reason}{txt("by", "Tested by")}</>,
     pack: <>{num("per", "Pieces in one box")}
       <Field label="Box"><select value={x.boxItemId} onChange={set("boxItemId")}><option value="">Not from the store</option>
         {db.items.filter((i) => !i.deleted && i.forgingKind === "Packing").map((i) => <option key={i.id} value={i.id}>{i.name}, {n(itemStockOf(db, i.id))} in store</option>)}</select></Field>
@@ -174,8 +179,9 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
   return (
     <section className="card">
       <h2>{title}</h2>
-      {k === "qc" && isStopped(d) && <div className="alert alert-error">Test {d.qc!.test} failed: {d.qc!.read} {d.unit}, {d.qc!.crack.toLowerCase()}. {n(good)} pieces are stopped.</div>}
+      {k === "qc" && isStopped(d) && <div className="alert alert-error">Test {d.qc!.test} failed: {failText(d.qc!, d.unit)}. {n(good)} pieces are stopped.</div>}
       <form onSubmit={(e) => { e.preventDefault(); save(); }} noValidate>
+        {k === "qc" && <p className="muted">If bad pieces were sorted out, enter them as rejected and give the result of the pieces that are left.</p>}
         <div className="form-grid">{forms[k]}</div>
         {c.rows.length > 0 && <dl className="job-facts">{c.rows.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>}
         <div aria-live="polite">

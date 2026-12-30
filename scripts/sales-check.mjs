@@ -186,7 +186,7 @@ const sell = (db, lines, { customer = 0, orderLines = lines, sent = lines, advan
   check("Aadha-aadha dispatch: do bill, kul utna hi, advance ek baar",
     q.dsp.invoice.total === 472 && second.invoice.total === 708 && q.order.invoicedTaxable === 1000 &&
     q.dsp.invoice.advance === 472 && second.invoice.advance === 128 && q.order.advanceAdjusted === 600);
-  check("Invoice number apne aap agla", q.dsp.invoiceNumber === "INV-2026-115" && second.invoiceNumber === "INV-2026-116",
+  check("Invoice number apne aap agla", q.dsp.invoiceNumber === "INV-2026-116" && second.invoiceNumber === "INV-2026-117", // 115 = seed ki scrap bikri
     `${q.dsp.invoiceNumber} ${second.invoiceNumber}`);
 
   const g = base();

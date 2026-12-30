@@ -465,3 +465,30 @@ tbody tr.row-zero:hover td{background:#fdeceb}
 .job-iron-0{background:#0f4c81}.job-iron-1{background:#7c8da0}.job-iron-2{background:#b9c4d0}.job-iron-3{background:#d92d20}.job-iron-4{background:#b54708}
 @media(max-width:1100px){.job-layout{grid-template-columns:minmax(0,1fr)}.job-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:640px){.job-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.job-lane{grid-template-columns:minmax(0,1fr);gap:8px}}
+.bill-work{border:1px solid var(--line);border-radius:8px;margin:0 0 14px;padding:4px 14px}
+.bill-work legend{font-weight:650;padding:0 6px}
+.bill-work label{display:flex;gap:12px;align-items:center;min-height:44px;padding:8px 0;margin:0;font-weight:400;border-bottom:1px solid var(--line);cursor:pointer}
+.bill-work label:last-child{border-bottom:0}
+.bill-work input{width:18px;height:18px;flex:none}
+.bill-work label>span{flex:1;min-width:0}
+.bill-work b{font-variant-numeric:tabular-nums}
+/* Dies, machines, quality */
+.link{background:none;border:0;padding:4px 0;font:inherit;color:var(--brand);cursor:pointer;text-align:left}
+.link:hover{text-decoration:underline}
+.die-use{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.die-bar{display:block;width:96px;height:8px;border-radius:4px;background:#e4e9ef;overflow:hidden;flex:none}
+.die-bar i{display:block;height:100%;background:var(--brand)}.die-bar .die-warn{background:#d98e04}.die-bar .die-bad{background:var(--red)}
+.job-iron-5{background:#7a271a}
+.cert-title{padding:8px 12px 6px;font-weight:700;color:var(--brand2);border-top:1px solid #98a2b3}
+.cert-block .tally-table th{border-top:1px solid #98a2b3;border-bottom-width:1px}
+.cert-block .tally-table td{text-align:center}.cert-block .tally-table td:first-child{text-align:left}
+.cert-chem{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+.cert-doc .tally-notes span:first-child{width:auto}
+@media print{.cert-doc .cert-block,.cert-doc .tally-sign-row{break-inside:avoid}}
+.nowrap{white-space:nowrap}
+/* Profit */
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.loss{color:var(--darkred)}
+.profit-table td{vertical-align:top}
+.profit-total td{border-top:2px solid var(--ink)}
+.profit-table .link{margin:-4px 0}

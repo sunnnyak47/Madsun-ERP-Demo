@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useStore, stockOf, poPendingQty } from "@/lib/store";
 import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
+import { challanBill } from "@/lib/bills";
 import { Badge, StockCell, statusTone } from "@/components/ui";
 
 import { downloadCSV, downloadXLSX } from "@/lib/xlsx";
@@ -57,7 +58,7 @@ export default function Reports() {
     ...db.rejections.filter((r) => !r.debitNoteNumber).map((r) => ({ doc: r.number, date: r.date, party: supplier(db.pos.find((x) => x.id === r.poId)?.supplierId ?? ""), detail: r.lines.map((l) => `${item(l.itemId)?.name} × ${l.qty}`).join(", "), challan: r.challanId ? db.challans.find((c) => c.id === r.challanId)?.number : "Pending" })),
     ...db.purchaseReturns.filter((r) => !r.debitNoteNumber).map((r) => ({ doc: r.number, date: r.date, party: supplier(r.supplierId), detail: r.lines.map((l) => `${item(l.itemId)?.name} × ${l.qty}`).join(", "), challan: r.challanId ? db.challans.find((c) => c.id === r.challanId)?.number : "Pending" })),
   ];
-  const pendingMachining = db.challans.filter((c) => c.purpose === "Job Work" && !c.machiningBillReceived);
+  const pendingMachining = db.challans.filter((c) => c.purpose === "Job Work" && !challanBill(db, c));
 
   const pendingChallans = (db.challans ?? []).filter((c) => c.kind === "Returnable" && c.status !== "Closed");
   const notInvoiced = (db.dispatches ?? []).filter((d) => !d.invoiced);

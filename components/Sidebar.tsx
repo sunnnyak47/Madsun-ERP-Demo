@@ -44,6 +44,8 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
     links: [
       ["/production", "Production (BOM)", "factory"],
       ["/job-cards", "Job Cards", "flame"],
+      ["/machines", "Dies & Machines", "gear"],
+      ["/quality", "Quality", "shield"],
       ["/forging", "Forging — Batch & Grade", "chart"],
       ["/finished", "Finished Goods", "check"],
       ["/sales", "Sales Orders", "list"],
@@ -107,8 +109,10 @@ export default function Sidebar() {
         : [href, label, icon] as [string, string, string]),
   }));
   const accountsGroup = { title: "Accounts", links: [["/accounts", "Accounts", "ledger"]] as [string, string, string][] };
+  // Profit mein rate aur customer dono hain: sirf Manager.
+  const ownerAccounts = { ...accountsGroup, links: [["/profit", "Profit", "trend"] as [string, string, string], ...accountsGroup.links] };
   const groups = user.role === "manager"
-    ? [...baseGroups.slice(0, 4), accountsGroup, { title: "Manager", links: MANAGER_LINKS }, baseGroups[4]]
+    ? [...baseGroups.slice(0, 4), ownerAccounts, { title: "Manager", links: MANAGER_LINKS }, baseGroups[4]]
     : user.role === "purchase"
       ? [...baseGroups.slice(0, 4), accountsGroup, baseGroups[4]]
       : baseGroups;

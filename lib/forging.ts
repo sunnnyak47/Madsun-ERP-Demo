@@ -10,6 +10,7 @@ import {
 import { agreedRate, dispatchBill } from "./billing.ts";
 import { stampFirm } from "./firms.ts";
 import { heatProblem, holdProblem } from "./lot-hold.ts";
+import { dieProblem, machineProblem } from "./shop-floor.ts";
 import { createDispatchInvoice } from "./sales.ts";
 
 /**
@@ -84,15 +85,16 @@ export function addGrade(db: DB, code: string, name: string,
 
 /* ---------------- Grade stock hisaab ---------------- */
 
+/** Value = bache piece x andar aaye maal ki ausat laagat. Bikri ka rate stock ki value nahi ghatata. */
 export function gradeStockOf(db: DB, itemId: string, gradeId: string) {
-  let qty = 0, weightKg = 0, value = 0;
+  let qty = 0, weightKg = 0, inQty = 0, inValue = 0;
   for (const e of db.gradeStock ?? []) {
     if (e.itemId !== itemId || e.gradeId !== gradeId) continue;
     qty = r3(qty + e.qtyIn - e.qtyOut);
     weightKg = r3(weightKg + e.weightInKg - e.weightOutKg);
-    value = r2(value + (e.qtyIn - e.qtyOut) * e.valueRate);
+    inQty += e.qtyIn; inValue += e.qtyIn * e.valueRate;
   }
-  return { qty, weightKg, value };
+  return { qty, weightKg, value: inQty > 0 ? r2(qty * inValue / inQty) : 0 };
 }
 export function gradeStockSummary(db: DB) {
   ensureGrades(db);
@@ -279,6 +281,7 @@ function costOutputs(db: DB, cost: BatchCost, outputs: Omit<ForgingBatch["output
   });
 }
 function batchJournal(db: DB, b: ForgingBatch): Voucher | undefined {
+  if (b.jobCard) return undefined; // job card ka hisaab WIP se: lib/job-accounts.ts
   const raw = db.items.find((i) => i.id === b.rawItemId), out = db.items.find((i) => i.id === b.outputItemId);
   const pieces = b.outputs.reduce((s, o) => s + o.qty, 0);
   return pushJournalDraft(db, b.date,
@@ -295,13 +298,19 @@ function batchJournal(db: DB, b: ForgingBatch): Voucher | undefined {
 }
 /** Store Keeper ko rate nahi dikhte, isliye uske naye batch ki lagat 0 aati
  *  hai. Server asli rate lagakar lagat aur journal draft khud banata hai. */
+/** Job ko steel jis bhaav par diya gaya tha, batch ki lagat usi par. */
+function jobSteelRate(db: DB, card: string, rawItemId: string): number | undefined {
+  const v = (db.vouchers ?? []).find((x) => x.source === "JobSteel" && x.sourceId === card && x.status !== "Reversed");
+  const kg = db.ledger.find((e) => e.docNumber === card && e.itemId === rawItemId && e.qtyOut > 0)?.qtyOut;
+  return v && kg ? v.lines.reduce((s, l) => s + l.debit, 0) / kg : undefined;
+}
 export function priceMaskedBatches(prev: DB, next: DB) {
   const known = new Set((prev.forgingBatches ?? []).map((b) => b.id));
   const rate = (id?: string) => next.items.find((i) => i.id === id)?.rate ?? 0;
   for (const b of next.forgingBatches ?? []) {
     if (known.has(b.id) || b.rawRatePerKg > 0 || !(rate(b.rawItemId) > 0)) continue;
     ensureChart(next);
-    b.rawRatePerKg = rate(b.rawItemId); b.scrapRatePerKg = rate(b.scrapItemId);
+    b.rawRatePerKg = (b.jobCard && jobSteelRate(next, b.jobCard, b.rawItemId)) || rate(b.rawItemId); b.scrapRatePerKg = rate(b.scrapItemId);
     b.dustRatePerKg = rate(b.dustItemId);
     const rule = b.packingQty ? packingRuleFor(next, b.outputItemId) : undefined;
     b.packingCost = r2(b.packingQty * (rule?.ratePerPack || rate(b.packingItemId)));
@@ -349,6 +358,8 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
       return { error: `${raw.name} stock is insufficient: ${input.issueKg} kg required, stock is ${rawAvailable} ${raw.unit}.` };
     const heatErr = heatProblem(db, input.heatNumber, raw.id, input.issueKg);
     if (heatErr) return { error: heatErr };
+    const floor = (input.dieId?.trim() && dieProblem(db, input.dieId.trim(), outputItem.id)) || machineProblem(db, input.machine);
+    if (floor) return { error: floor };
   }
 
   const pieceWeight = outputItem.weightPerPieceKg ?? 0;
@@ -382,7 +393,7 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
   if (rule && packingItem && itemStockOf(db, packingItem.id) < bags)
     return { error: `Bag stock is insufficient: ${bags} bags required (${rule.piecesPerPack} pieces = 1 bag), stock is ${itemStockOf(db, packingItem.id)}.` };
 
-  const rawRate = input.rawRatePerKg ?? raw.rate ?? 0;
+  const rawRate = input.rawRatePerKg ?? ((input.jobCard && jobSteelRate(db, input.jobCard, raw.id)) || raw.rate || 0);
   const scrapRate = input.scrapRatePerKg ?? scrapItem?.rate ?? 0;
   const dustRate = input.dustRatePerKg ?? dustItem?.rate ?? 0;
   const packingCost = rule && packingItem
@@ -963,11 +974,17 @@ export function gstr2bMatch(db: DB): {
         invoiceNumber = gate?.supplierInvoice ?? "";
       }
     }
+    const service = v.source === "ServiceBill" ? (db.forgingOps ?? []).find((o) => o.id === v.sourceId) : undefined;
+    if (service) {
+      if (!(Number(service.data.gstRate) > 0)) continue; // bina GST ka bill 2B mein aata hi nahi
+      invoiceNumber = String(service.data.billNumber);
+    }
     if (!invoiceNumber) {
       const m = v.narration.match(/bill\s+([A-Za-z0-9/-]+)/i);
       invoiceNumber = m?.[1] ?? v.number;
     }
-    const total = r2(v.lines.filter((l) => l.accountId === v.partyAccountId)
+    // TDS katne ke baad ka nahi, bill ka poora total.
+    const total = r2(v.lines.filter((l) => l.accountId === v.partyAccountId || (service && l.accountId === accId(db, "2201")))
       .reduce((s, l) => s + l.credit - l.debit, 0));
     const inputCredit = r2(v.lines
       .filter((l) => ["1301", "1302", "1303"].includes(accById(db, l.accountId)?.code ?? ""))

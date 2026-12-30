@@ -2,7 +2,7 @@
 // Owner Control ke 7 feature ka dummy data bhi yahin verify hota hai:
 // tower, bahar phansa paisa, yield, rate hike, factory board, dead stock, stockout.
 import { seedDB } from "../lib/seed.ts";
-import { NICHE_IDS } from "../lib/niche-presets.ts";
+import { PRESET_IDS as NICHE_IDS } from "../lib/niche-presets.ts";
 import {
   controlTower, dailySummaryText, jobWorkerAgeing, yieldBoard, rateHikes,
   factoryBoard, deadStock, stockoutShield, waLink,

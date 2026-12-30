@@ -17,6 +17,7 @@ import InvoicePanel from "@/components/InvoicePanel";
 import { agreedRate, orderLineFor } from "@/lib/billing";
 import { stampFirm } from "@/lib/firms";
 import { holdProblem } from "@/lib/lot-hold";
+import { dataOf, jobCards } from "@/lib/job-card";
 import { applyPacking, gradeLabel, gradeStockOf } from "@/lib/forging";
 
 export default function DispatchPage() {
@@ -253,6 +254,7 @@ export default function DispatchPage() {
     }), decision === "To Stock" ? "Inspection passed — stock added back."
       : decision === "To Rework" ? "Sent to rework — stock not added." : "Scrapped — stock not added.");
 
+  const jobOf = (dsp: string) => jobCards(db).find((j) => dataOf(j).disp?.dsp === dsp)?.number;
   const notInvoiced = db.dispatches.filter((d) => !d.invoiced);
   const shownDispatches = filter === "not-invoiced" ? notInvoiced : db.dispatches;
 
@@ -387,7 +389,8 @@ export default function DispatchPage() {
                 ? <Badge tone="green">Invoiced {d.invoiceNumber}</Badge>
                 : <Badge tone="amber">Not invoiced</Badge>}
                 {isManager && <span className="flex">{d.invoiced
-                  ? <Link className="btn btn-sm btn-ghost" href={`/print/invoice/${d.id}`}>Print Invoice</Link>
+                  ? <><Link className="btn btn-sm btn-ghost" href={`/print/invoice/${d.id}`}>Print Invoice</Link>
+                    {jobOf(d.number) && <Link className="btn btn-sm btn-ghost" href={`/print/certificate/${jobOf(d.number)}`}>Test certificate</Link>}</>
                   : <button className="btn btn-sm" onClick={() => openPanel(d.id)}>Create Invoice</button>}</span>}</td>
               <td>{d.ewayBillNumber
                 ? <><Badge tone="green">{d.ewayBillNumber}</Badge>

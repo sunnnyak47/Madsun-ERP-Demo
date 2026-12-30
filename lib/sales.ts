@@ -421,11 +421,12 @@ export function ewayCsvRows(db: DB, dispatchId: string): (string | number)[][] |
   return rows;
 }
 
-/** Validity khatam hone wale / bina e-way bill wale dispatch. */
+/** Bina e-way bill wale dispatch, aur jinki validity aaj-kal khatam hai. Purane
+ *  pahunch chuke maal ka bill hamesha ke liye yahan nahi rehta. */
 export function ewayAlerts(db: DB, today = todayISO()) {
   const missing = db.dispatches.filter((d) => ewayNeeded(db, d));
   const expiring = db.dispatches.filter((d) =>
     d.ewayBillNumber && d.ewayValidTill &&
-    daysBetween(today, d.ewayValidTill) <= 1);
+    daysBetween(today, d.ewayValidTill) <= 1 && daysBetween(d.ewayValidTill, today) <= 1);
   return { missing, expiring };
 }

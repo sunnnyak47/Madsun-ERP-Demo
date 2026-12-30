@@ -13,6 +13,9 @@ const up = (s?: string) => (s ?? "").trim().toUpperCase();
 const seq = (o: ForgingOp) => Number(/(\d+)$/.exec(o.number)?.[1] ?? 0);
 const ops = (db: DB, kind: ForgingOp["kind"]) => (db.forgingOps ?? []).filter((o) => o.kind === kind);
 
+/** Job card par loss ki limit (%). Is se zyada ho to wajah likhni padegi. Factory se pakka karke badlein. */
+export const LIMITS = { sawPct: 1.5, burnPct: 3, weighPct: 0.5 };
+
 /* ---------- Heat ---------- */
 
 export const heatLots = (db: DB, heat: string, itemId?: string) =>
@@ -57,7 +60,8 @@ const latest = (list: ForgingOp[]) =>
   list.reduce<ForgingOp | undefined>((a, b) => (!a || seq(b) > seq(a) ? b : a), undefined);
 const tests = (db: DB) => ops(db, "HardnessTest");
 export const testPasses = (t: ForgingOp) =>
-  t.qty >= Number(t.data.minLimit) && t.qty <= Number(t.data.maxLimit) && t.data.mpiResult !== "Fail";
+  t.qty >= Number(t.data.minLimit) && Number(t.data.high ?? t.qty) <= Number(t.data.maxLimit) &&
+  t.qty <= Number(t.data.high ?? t.qty) && t.data.mpiResult !== "Fail" && t.data.size !== "Not OK";
 
 export const latestLotTest = (db: DB, lot: string) => latest(tests(db).filter((t) => t.batchNumber === lot));
 /** Lot ka aakhri test fail hai to wo test, warna undefined. */

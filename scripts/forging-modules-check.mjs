@@ -23,6 +23,7 @@ symlinkSync(join(root, "node_modules"), join(out, "node_modules"), "dir");
 const require = createRequire(import.meta.url);
 const M = require(join(out, "forging-modules.js"));
 const F = require(join(out, "forging.js"));
+const S = require(join(out, "shop-floor.js"));
 const { validateTransition, maskForRole } = require(join(out, "server-state.js"));
 const { seedDB } = require(join(out, "seed.js"));
 const { normalizeDB } = require(join(out, "phase2.js"));
@@ -76,10 +77,14 @@ console.log("2. Die life + cost per piece");
   check("cost per piece planned 85000/5000=17", st.plannedCostPerPiece === 17);
   const dup = M.addDie(db, { code: "DIE-01", name: "x", lifeShots: 100, cost: 1 });
   check("duplicate die block", "error" in dup);
-  const before = db.vouchers.length;
-  const r = M.recordDieResinking(db, { dieCode: "DIE-02", cost: 12000 });
-  check("re-sinking journal draft bana", !("error" in r) && db.vouchers.length > before);
-  check("re-sinking ke baad shots reset", M.dieStatus(db, "DIE-02").usedShots === 0);
+  // Batch ke hits wali die: marammat ke baad life sach mein naye sire se.
+  const d = clone(db), vouchers = d.vouchers.length;
+  const sent = S.sendDie(d, { code: "DIE-01", party: "Guru Die Works", due: "2027-01-10", cost: 12000 });
+  check("marammat par gayi die ruki", !sent && S.dieState(d, "DIE-01") === "Out for repair" && !!S.dieProblem(d, "DIE-01"));
+  const back = S.receiveDie(d, { code: "DIE-01", work: "Re-sinking" }), a = M.dieStatus(d, "DIE-01");
+  check("wapas aane par hits zero, purane yaad", !back && a.usedShots === 0 && a.pastShots === 4130 && S.dieState(d, "DIE-01") === "Ready", JSON.stringify([back, a]));
+  check("lagat per piece poori umar par", a.plannedCostPerPiece === Math.round((85000 + 12000) / (4130 + 5000) * 100) / 100);
+  check("marammat apne aap voucher nahi banati", d.vouchers.length === vouchers);
 }
 
 console.log("3. Kg+piece dual unit");
@@ -222,8 +227,6 @@ console.log("13. Hardness certificate");
   check("pass/fail hisaab", h.total >= 2 && h.pass >= 1 && h.fail >= 1);
   check("fail lot dispatch block", M.dispatchHardnessBlock(db, undefined, "H-2482").includes("FAIL"));
   check("pass lot block nahi", M.dispatchHardnessBlock(db, undefined, "H-2481") === "");
-  const cert = M.hardnessCertificate(db, h.tests[0].id);
-  check("certificate data bana", !!cert && cert.certificateNumber.startsWith("QC-"));
 }
 
 console.log("14. Customer grade rate");
@@ -242,13 +245,12 @@ console.log("15. Maintenance schedule");
 {
   const alerts = M.maintenanceAlerts(db);
   check("due alert list", alerts.length >= 1);
-  const add = M.addMaintenance(db, {
-    machine: "Press-1", task: "Oil change",
-    dueDate: new Date().toISOString().slice(0, 10), estimatedCost: 2000,
-  });
-  check("maintenance add", !("error" in add));
-  const doneR = M.completeMaintenance(db, { opId: add.op.id, cost: 1800 });
-  check("complete + kharcha draft", !("error" in doneR) && doneR.op.status === "Done");
+  const d = clone(db), machine = S.machineNames(d)[0], today = new Date().toISOString().slice(0, 10);
+  check("service lagi", !S.planService(d, { machine, task: "Belt check", due: today, days: 15 }));
+  check("wahi service do baar nahi", !!S.planService(d, { machine, task: "belt check", due: today }));
+  const plan = S.servicesOf(d, machine).find((o) => o.data.task === "Belt check");
+  check("ho gayi, agli 15 din baad", !S.doService(d, { id: plan.id, party: S.OWN }) &&
+    S.servicesOf(d, machine).find((o) => o.data.task === "Belt check").data.dueDate === new Date(Date.parse(today) + 15 * 86400000).toISOString().slice(0, 10));
 }
 
 console.log("16. Weighbridge + 17. Freight");

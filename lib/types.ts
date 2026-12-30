@@ -360,7 +360,7 @@ export type ForgingOpKind =
   "FuelEntry" | "PowerEntry" | "PieceRatePayment" | "ScrapSale" |
   "HeatTreatment" | "HardnessTest" | "CustomerGradeRate" |
   "Maintenance" | "Weighbridge" | "Freight" | "Tool" | "ToolIssue" |
-  "ExportPacking" | "PpapDoc" | "JobCard";
+  "ExportPacking" | "PpapDoc" | "JobCard" | "ServiceBill" | "Breakdown";
 /** Forging modules ka ek record — kind se module pehchana jata hai,
  *  data mein module ke khaas fields. Rate/cost Store Keeper ko mask. */
 export interface ForgingOp {
@@ -402,4 +402,8 @@ export const COMPANY = {
 };
 export const inr = (n: number) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const fmtDate = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+/** Sirf demo data banate waqt: us din ki tareekh jis din ka kaam likha ja raha hai. */
+let demoDay = "";
+export const setDemoDay = (day: string) => { demoDay = day; };
+export const demoDayNow = () => demoDay;
+export const todayISO = () => demoDay || new Date().toISOString().slice(0, 10);

@@ -68,6 +68,7 @@ export const DEFAULT_ACCOUNTS: SeedAccount[] = [
   ["5009", "Grade Downgrade / Rejection Loss", "Expense", "Direct Expense"],
   ["5010", "Die Expense / Re-sinking", "Expense", "Direct Expense"],
   ["5011", "Cutting Charges", "Expense", "Direct Expense"],
+  ["5012", "Stores & Consumables", "Expense", "Direct Expense"],
   ["2601", "Freight Payable", "Liabilities", "Current Liabilities"],
   ["6001", "Rent", "Expense", "Indirect Expense"],
   ["6002", "Salary — Office", "Expense", "Indirect Expense"],
@@ -166,14 +167,18 @@ export function salesInvoiceLines(db: DB, party: Account, taxable: number,
   if (roundOff < 0) lines.push(L(accByCode(db, "6008")!.id, -roundOff, 0, { note: "Round off" }));
   return lines;
 }
+/** Kharida maal kis khaate mein: consumable seedha kharcha, dabbe packing stock, baaki raw stock. */
+export const purchaseAccountOf = (item?: { category: string; forgingKind?: string }) =>
+  item?.forgingKind === "Packing" ? "1205" : item?.forgingKind ? "1204"
+    : item?.category === "Consumable" ? "5012" : item?.category === "Finished Good" ? "1203" : "1201";
 /** Purchase invoice lines: Dr Purchase/Stock, Dr GST input, Cr Party. TDS ho to Cr TDS Payable. */
 export function purchaseInvoiceLines(db: DB, party: Account, taxable: number,
-  gstRate: number, interState: boolean, opts: { stock?: boolean; tdsRate?: number } = {}): VoucherLine[] {
+  gstRate: number, interState: boolean, opts: { stock?: boolean; tdsRate?: number; account?: string } = {}): VoucherLine[] {
   const g = gstSplit(taxable, gstRate, interState);
   const tds = opts.tdsRate ? tdsOn(g.taxable, opts.tdsRate) : 0;
   const { rounded, roundOff } = roundOffTo(r2(g.total - tds));
   const lines: VoucherLine[] = [
-    L(accByCode(db, opts.stock ? "1201" : "5001")!.id, g.taxable, 0, { gstRate }),
+    L(accByCode(db, opts.account ?? (opts.stock ? "1201" : "5001"))!.id, g.taxable, 0, { gstRate }),
   ];
   if (g.cgst) lines.push(L(accByCode(db, "1301")!.id, g.cgst, 0, { gstRate }));
   if (g.sgst) lines.push(L(accByCode(db, "1302")!.id, g.sgst, 0, { gstRate }));
@@ -400,9 +405,10 @@ const bucketOf = (days: number): keyof OutstandingRow["buckets"] =>
  * FIFO se sabse purane bill par pehle kat-ti hai. Ageing bill ki date se.
  */
 export function outstanding(db: DB, kind: "receivable" | "payable", today = todayISO()): OutstandingRow[] {
-  const partyType = kind === "receivable" ? "Customer" : "Supplier";
+  // Job worker ka bill bhi dena hai: wo bhi payable mein.
+  const types = kind === "receivable" ? ["Customer"] : ["Supplier", "Job Worker"];
   const rows: OutstandingRow[] = [];
-  for (const acc of (db.accounts ?? []).filter((a) => a.partyType === partyType && !a.deleted)) {
+  for (const acc of (db.accounts ?? []).filter((a) => types.includes(a.partyType ?? "") && !a.deleted)) {
     const vouchers = (db.vouchers ?? [])
       .filter((v) => v.status !== "Draft" && v.partyAccountId === acc.id)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -481,11 +487,14 @@ export function ratioCards(db: DB, today = todayISO()) {
   const purchases = r2((db.vouchers ?? [])
     .filter((v) => v.status !== "Draft" && v.type === "Purchase Invoice")
     .reduce((sum, v) => sum + voucherTotal(v), 0));
+  // Jitne din ka hisaab hai utne hi din se: teen mahine ki sale ko saal ka mat maano.
+  const first = (db.vouchers ?? []).reduce((d, v) => (v.status !== "Draft" && v.date < d ? v.date : d), today);
+  const days = Math.max(30, daysBetween(first, today) + 1);
   return {
     grossMarginPct: pl.grossMarginPct, netMarginPct: pl.netMarginPct,
     currentRatio: currentLiabilities > 0 ? r2(currentAssets / currentLiabilities) : 0,
-    debtorDays: pl.sales > 0 ? Math.round(recv / pl.sales * 365) : 0,
-    creditorDays: purchases > 0 ? Math.round(pay / purchases * 365) : 0,
+    debtorDays: pl.sales > 0 ? Math.round(recv / pl.sales * days) : 0,
+    creditorDays: purchases > 0 ? Math.round(pay / purchases * days) : 0,
     cash: balanceOf(db, "1001"), bank: balanceOf(db, "1002"),
     receivable: recv, payable: pay,
   };
@@ -599,6 +608,18 @@ export const DISPATCH_SALE_SOURCES = ["Dispatch", "GradeSale", "RejectionResale"
 export const saleVoucherFor = (db: DB, dispatchId: string) => (db.vouchers ?? []).find((v) =>
   v.sourceId === dispatchId && DISPATCH_SALE_SOURCES.includes(v.source ?? ""));
 
+const scrapKind = (db: DB, itemId: string) =>
+  ["Scrap", "Iron Dust"].includes(db.items.find((i) => i.id === itemId)?.forgingKind ?? "");
+/** Ek piece ki lagat. Job card se bane maal ki asli lagat uske batch se, isi heat ki. */
+function unitCost(db: DB, l: Dispatch["lines"][0]): number {
+  const made = l.heatNumber ? (db.forgingBatches ?? []).filter((b) => b.jobCard && b.heatNumber === l.heatNumber && b.outputItemId === l.itemId)
+    .flatMap((b) => b.outputs).filter((o) => o.gradeId === l.gradeId) : [];
+  const qty = made.reduce((s, o) => s + o.qty, 0), value = made.reduce((s, o) => s + o.value, 0);
+  if (qty > 0 && value > 0) return value / qty;
+  return (db.grades ?? []).find((g) => g.id === l.gradeId)?.valueRate
+    || db.items.find((i) => i.id === l.itemId)?.rate || 0;
+}
+
 /** Tax invoice ka Sales Invoice voucher: rate-wise lines, rejection grade alag account. */
 function dispatchSaleVoucher(db: DB, dsp: Dispatch): Voucher | null {
   const customer = db.customers.find((c) => c.id === dsp.customerId);
@@ -607,13 +628,14 @@ function dispatchSaleVoucher(db: DB, dsp: Dispatch): Voucher | null {
   if (missingRates.length || inv.total <= 0) return null; // rate ka andaaza nahi lagate
   const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
   const acc = (code: string) => accByCode(db, code)!.id;
+  const isScrap = (itemId: string) => scrapKind(db, itemId);
   const isRejection = (gradeId?: string) => !!(db.grades ?? []).find((g) => g.id === gradeId)?.isRejection;
   const lines: VoucherLine[] = [];
   if (inv.total > inv.advance) lines.push(L(party.id, inv.total - inv.advance, 0));
   if (inv.advance > 0) lines.push(L(acc("2501"), inv.advance, 0, { note: "Advance adjusted" }));
   const groups = new Map<string, { code: string; gstRate: number; taxable: number; cgst: number; sgst: number; igst: number }>();
   for (const l of inv.lines) {
-    const code = isRejection(l.gradeId) ? "4005" : "4001";
+    const code = isScrap(l.itemId) ? "4003" : isRejection(l.gradeId) ? "4005" : "4001";
     const g = groups.get(`${code}|${l.gstRate}`) ?? { code, gstRate: l.gstRate, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
     for (const k of ["taxable", "cgst", "sgst", "igst"] as const) g[k] = r2(g[k] + l[k]);
     groups.set(`${code}|${l.gstRate}`, g);
@@ -641,14 +663,16 @@ export function pushDispatchVouchers(db: DB, dsp: Dispatch): Voucher[] {
   };
   if (!saleVoucherFor(db, dsp.id)) push(dispatchSaleVoucher(db, dsp));
   const hasCogs = ["DispatchCOGS", "GradeSaleCOGS"].some((s) => hasDraftFor(db, s, dsp.id));
-  const cogs = r2(dsp.lines.reduce((s, l) => s + l.qty * (
-    (db.grades ?? []).find((g) => g.id === l.gradeId)?.valueRate
-    || db.items.find((i) => i.id === l.itemId)?.rate || 0), 0));
+  const costOf = (scrap: boolean) => r2(dsp.lines.filter((l) => scrapKind(db, l.itemId) === scrap)
+    .reduce((s, l) => s + l.qty * unitCost(db, l), 0));
+  const finished = costOf(false), scrap = costOf(true), cogs = r2(finished + scrap);
   if (!hasCogs && cogs > 0) push({
     id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
     type: "Journal", date: dsp.invoicedDate ?? dsp.date,
-    narration: `Auto COGS: ${dsp.number} — finished goods cost`,
-    lines: [L(accByCode(db, "5002")!.id, cogs, 0), L(accByCode(db, "1203")!.id, 0, cogs)],
+    narration: `Auto COGS: ${dsp.number} — ${finished ? "finished goods" : "scrap"} cost`,
+    lines: [L(accByCode(db, "5002")!.id, cogs, 0),
+      ...(finished ? [L(accByCode(db, "1203")!.id, 0, finished)] : []),
+      ...(scrap ? [L(accByCode(db, "1204")!.id, 0, scrap)] : [])],
     status: "Draft", source: "DispatchCOGS", sourceId: dsp.id,
   });
   return made;
@@ -657,7 +681,7 @@ export function pushDispatchVouchers(db: DB, dsp: Dispatch): Voucher[] {
 /**
  * Autonomous accounting drafts (idempotent — dobara chalane par duplicate
  * nahi banta). GRN → Purchase draft, Dispatch(invoiced) → Sales + COGS draft,
- * Challan return → job-work accrual, Recurring → monthly draft,
+ * Recurring → monthly draft (job work ka kharcha bill aane par, lib/bills.ts),
  * Fixed asset → saal ka depreciation draft. Manager approve kare tab post.
  * Returns naye draft numbers.
  */
@@ -679,16 +703,21 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     const supplier = db.suppliers.find((s) => s.id === po.supplierId);
     if (!supplier) continue;
     const party = ensurePartyAccount(db, "Supplier", supplier.id, supplier.name, supplier.gst);
-    const taxable = r2(grn.lines.reduce((s, l) => {
-      const poLine = po.lines.find((x) => x.itemId === l.itemId);
-      return s + l.acceptedQty * (poLine?.rate ?? itemRate(l.itemId));
-    }, 0));
+    const byAccount = new Map<string, number>();
+    for (const l of grn.lines) {
+      const code = purchaseAccountOf(db.items.find((i) => i.id === l.itemId));
+      const rate = po.lines.find((x) => x.itemId === l.itemId)?.rate ?? itemRate(l.itemId);
+      byAccount.set(code, (byAccount.get(code) ?? 0) + l.acceptedQty * rate);
+    }
+    const goods = [...byAccount].map(([code, v]) => [code, r2(v)] as const).filter(([, v]) => v > 0);
+    const taxable = r2(goods.reduce((s, [, v]) => s + v, 0));
     if (taxable <= 0) continue;
+    const bill = purchaseInvoiceLines(db, party, taxable, 18, isInterState(supplier.gst, firmState), { stock: true });
     push({
       id: "vch-" + uid(), number: nextVoucherNumber(db, "Purchase Invoice"),
       type: "Purchase Invoice", date: grn.date, partyAccountId: party.id,
       narration: `Auto: ${grn.number} (${po.number}) — ${supplier.name}${grn.billNumber ? `, bill ${grn.billNumber}` : ""}`,
-      lines: purchaseInvoiceLines(db, party, taxable, 18, isInterState(supplier.gst, firmState), { stock: true }),
+      lines: [...goods.map(([code, v]) => ({ ...bill[0], accountId: accByCode(db, code)!.id, debit: v })), ...bill.slice(1)],
       status: "Draft", source: "GRN", sourceId: grn.id,
       dueDate: addDays(grn.date, party.creditDays ?? 30),
     });
@@ -698,33 +727,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
   for (const dsp of db.dispatches ?? [])
     if (dsp.invoiced) created.push(...pushDispatchVouchers(db, dsp).map((v) => v.number));
 
-  // 3. Challan return → job-work charges accrual draft
-  for (const ret of db.challanReturns ?? []) {
-    if (hasDraftFor(db, "ChallanReturn", ret.id)) continue;
-    const challan = db.challans.find((c) => c.id === ret.challanId);
-    if (!challan || challan.purpose !== "Job Work") continue;
-    const party = ensurePartyAccount(db, "Job Worker", "jw-" + challan.partyName, challan.partyName);
-    // Job-work charge estimate: material value ka 8% (Manager draft mein badal sakta hai)
-    const charges = r2(ret.lines.reduce((s, l) =>
-      s + l.acceptedQty * itemRate(l.returnItemId ?? l.itemId), 0) * 0.08);
-    if (charges <= 0) continue;
-    const g = gstSplit(charges, 18, false);
-    push({
-      id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
-      type: "Journal", date: ret.date, partyAccountId: party.id,
-      narration: `Auto accrual: ${ret.number} (${challan.number}) job-work charges — ${challan.partyName} (estimate, confirm when the bill arrives)`,
-      lines: [
-        L(accByCode(db, "5003")!.id, g.taxable, 0, { gstRate: 18 }),
-        L(accByCode(db, "1301")!.id, g.cgst, 0, { gstRate: 18 }),
-        L(accByCode(db, "1302")!.id, g.sgst, 0, { gstRate: 18 }),
-        L(party.id, 0, g.total),
-      ],
-      status: "Draft", source: "ChallanReturn", sourceId: ret.id,
-      dueDate: addDays(ret.date, 15),
-    });
-  }
-
-  // 4. Recurring vouchers — mahine ka draft (rent, salary...)
+  // 3. Recurring vouchers — mahine ka draft (rent, salary...)
   const month = today.slice(0, 7);
   for (const rec of db.recurringVouchers ?? []) {
     if (!rec.active || rec.lastGeneratedMonth === month) continue;
@@ -741,7 +744,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     rec.lastGeneratedMonth = month;
   }
 
-  // 5. Depreciation — saal poora hone par draft
+  // 4. Depreciation — saal poora hone par draft
   for (const asset of db.fixedAssets ?? []) {
     if (asset.deleted) continue;
     const years = Math.floor(daysBetween(asset.purchaseDate, today) / 365);

@@ -11,6 +11,9 @@ import { seedDB } from "./seed";
 import { getPool } from "./db";
 import { normalizeDB, runAutoPR } from "./phase2";
 import { runAccountingAuto, validateVoucher } from "./accounting";
+import { billProblem } from "./bills";
+import { floorProblem } from "./shop-floor";
+import { runJobAccounts } from "./job-accounts";
 import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
@@ -129,7 +132,7 @@ export async function loadState(): Promise<ServerState> {
     await client.query("BEGIN");
     const { db, version } = await currentState(client);
     const beforeAutoPR: DB = JSON.parse(JSON.stringify(db));
-    const created = [...runAutoPR(db), ...runAccountingAuto(db)];
+    const created = [...runAutoPR(db), ...runAccountingAuto(db), ...runJobAccounts(db)];
     let v = version;
     if (created.length) {
       fixCounters(db);
@@ -214,8 +217,8 @@ export function maskForRole(db: DB, role: Role): DB {
     for (const o of copy.forgingOps ?? []) { o.amount = 0; o.rate = 0; }
   }
   {
-    // Customer grade rate Manager-only (customer data wala niyam).
-    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate");
+    // Customer ka rate aur party ke bill Manager-only.
+    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind));
   }
   if (role === "store_keeper") {
     copy.accounts = []; copy.vouchers = []; copy.fixedAssets = [];
@@ -230,6 +233,8 @@ export function maskForRole(db: DB, role: Role): DB {
   }
   return copy;
 }
+
+const MANAGER_OPS = new Set(["CustomerGradeRate", "ServiceBill"]);
 
 function restoreCustomers(prev: DB, next: DB) {
   next.customers = JSON.parse(JSON.stringify(prev.customers));
@@ -284,9 +289,8 @@ function restoreSalesOrders(prev: DB, next: DB) {
 const FORGING_DRAFT_SOURCES = new Set([
   "ForgingBatch", "Packing", "GradeSale", "GradeSaleCOGS",
   "RejectionResale", "GradeReturn", "GradeReturnCOGS",
-  "GradeTransfer", "ScrapTransfer", "DieResinking",
-  "FuelEntry", "PowerEntry", "PieceRateWages", "ScrapSale",
-  "HeatTreatment", "Maintenance", "Freight",
+  "GradeTransfer", "ScrapTransfer",
+  "PieceRateWages", "Freight",
 ]);
 function restoreAccounting(prev: DB, next: DB) {
   next.accounts = JSON.parse(JSON.stringify(prev.accounts ?? []));
@@ -322,11 +326,11 @@ function restoreForgingConfig(prev: DB, next: DB) {
       b.outputs = JSON.parse(JSON.stringify(old.outputs));
     }
   }
-  // Customer grade rate Manager-only — non-manager save par restore.
-  const prevRateOps = (prev.forgingOps ?? []).filter((o) => o.kind === "CustomerGradeRate");
+  // Manager-only entries — non-manager save par restore.
+  const prevRateOps = (prev.forgingOps ?? []).filter((o) => MANAGER_OPS.has(o.kind));
   next.forgingOps = [
     ...JSON.parse(JSON.stringify(prevRateOps)),
-    ...(next.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate"),
+    ...(next.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind)),
   ];
   const prevOp = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
   for (const o of next.forgingOps ?? []) {
@@ -392,6 +396,7 @@ export async function saveState(
       }
       runAutoPR(next);
       runAccountingAuto(next);
+      runJobAccounts(next);
     } else {
       const problem = validateTransition(next, next, role);
       if (problem) {
@@ -1015,7 +1020,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
   for (const [label, before, after] of collections) {
     const afterIds = new Set(after.map((x) => x.id));
     for (const old of before)
-      if (!afterIds.has(old.id))
+      if (!afterIds.has(old.id) &&
+          // Draft khaate mein nahi gina jaata: Manager use hata sakta hai.
+          !(label === "voucher" && role === "manager" && (old as { status?: string }).status === "Draft"))
         return `A ${label} cannot be deleted. Deactivate it or post a reversal/cancel entry instead.`;
     const seen = new Set<string>();
     for (const x of after) {
@@ -2026,7 +2033,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (!heatLots(next, heat, itemId!).length) return `${doc}: heat ${heat} is not registered for this steel.`;
         if (heatBalance(next, heat, itemId!) < -0.01) return `${doc}: heat ${heat} does not have this much steel left.`;
       }
-      const problem = jobCardProblem(prev, next, role);
+      const problem = jobCardProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role);
       if (problem) return problem;
     }
   }
