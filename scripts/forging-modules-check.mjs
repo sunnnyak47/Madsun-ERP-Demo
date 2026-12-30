@@ -5,8 +5,9 @@ import { mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } fr
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const out = mkdtempSync(join(tmpdir(), "madsun-forging-modules-"));
 spawnSync("npx", ["tsc",
   "lib/server-state.ts", "lib/forging-modules.ts", "lib/owner-control.ts",

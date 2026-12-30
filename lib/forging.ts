@@ -5,8 +5,11 @@ import type {
 import { todayISO } from "./types.ts";
 import {
   accByCode, accById, ensureChart, ensurePartyAccount, gstSplit,
-  isInterState, nextVoucherNumber, r2, validateVoucher,
+  isInterState, nextVoucherNumber, r2, saleVoucherFor, validateVoucher,
 } from "./accounting.ts";
+import { agreedRate, dispatchBill } from "./billing.ts";
+import { stampFirm } from "./firms.ts";
+import { createDispatchInvoice } from "./sales.ts";
 
 /**
  * Forging Pack (29 Dec 2026) — client ke confirmed points:
@@ -432,7 +435,8 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     return { error: `${grade.name} stock is insufficient: ${input.qty} required, grade stock is ${gradeStock.qty} ${item.unit}.` };
   if (itemStockOf(db, item.id) < input.qty)
     return { error: `${item.name} total stock is insufficient.` };
-  const rate = input.rate ?? (grade.saleRate > 0 ? grade.saleRate : item.rate * 1.4);
+  const rate = input.rate ?? agreedRate(db, customer.id, item.id, grade.id);
+  if (!(rate > 0)) return { error: `Enter the sale rate — ${grade.name} has no sale rate set.` };
   const gstRate = input.gstRate ?? item.gstRate ?? 18;
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
 
@@ -464,36 +468,13 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     invoiced: false, salesOrderId: input.salesOrderId,
     createdBy: input.createdBy,
   };
+  stampFirm(db, dispatch);
   db.dispatches.unshift(dispatch);
 
-  // Sales invoice draft — rejection grade ka paisa alag account mein dikhe.
-  const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
-  const firmState = db.firms?.find((f) => f.isDefault)?.stateCode || "03";
-  const g = gstSplit(input.qty * rate, gstRate, isInterState(customer.gst, firmState));
-  const salesAcc = grade.isRejection ? "4005" : "4001";
-  const invoiceLines: VoucherLine[] = [
-    L(party.id, Math.round(g.total), 0, `${grade.name} sale ${number}`),
-    L(accId(db, salesAcc), 0, g.taxable, `${item.code} ${grade.code} grade`),
-  ];
-  if (g.cgst) invoiceLines.push(L(accId(db, "2101"), 0, g.cgst));
-  if (g.sgst) invoiceLines.push(L(accId(db, "2102"), 0, g.sgst));
-  if (g.igst) invoiceLines.push(L(accId(db, "2103"), 0, g.igst));
-  const roundOff = r2(Math.round(g.total) - g.total);
-  if (roundOff > 0) invoiceLines.push(L(accId(db, "6008"), 0, roundOff, "Round off"));
-  if (roundOff < 0) invoiceLines.push(L(accId(db, "6008"), -roundOff, 0, "Round off"));
-  const invoice: Voucher = {
-    id: "vch-" + uid(), number: nextVoucherNumber(db, "Sales Invoice"),
-    type: "Sales Invoice", date, partyAccountId: party.id,
-    narration: `${number} ${grade.name} — ${item.name} × ${input.qty} — ${customer.name}`,
-    lines: invoiceLines, status: "Draft",
-    source: grade.isRejection ? "RejectionResale" : "GradeSale", sourceId: dispatch.id,
-  };
-  if (!validateVoucher(db, invoice)) db.vouchers.unshift(invoice);
-  const cogs = r2(input.qty * (grade.valueRate || item.rate || 0));
-  if (cogs > 0) pushJournalDraft(db, date,
-    `COGS ${number} — ${grade.name} ${item.name} cost`,
-    [L(accId(db, "5002"), cogs, 0), L(accId(db, "1203"), 0, cogs)],
-    "GradeSaleCOGS", dispatch.id);
+  // Tax invoice usi ek raaste se — number, GST, voucher draft sab wahin.
+  const billed = createDispatchInvoice(db, dispatch.id, { date });
+  if ("error" in billed) return billed;
+  const invoice = billed.voucher;
   return { dispatch, invoice, bags: packing.bags };
 }
 
@@ -687,7 +668,10 @@ export function correctBillGrade(db: DB, input: {
   if (toStock.qty < input.qty)
     return { error: `${to.name} stock is ${toStock.qty}, correction is for ${input.qty} — check the grade stock first.` };
 
-  const oldRate = line.rate ?? from.saleRate ?? item.rate;
+  // Bill mein jo rate laga tha wahi purana rate hai.
+  const billedLine = dispatch.invoice?.lines.find((l) =>
+    l.itemId === item.id && (l.gradeId ?? "") === (line.gradeId ?? ""));
+  const oldRate = line.rate ?? billedLine?.rate ?? from.saleRate ?? item.rate;
   const newRate = to.saleRate > 0 ? to.saleRate : oldRate;
   const valueDifference = r2(input.qty * (newRate - oldRate));
   const number = nextNum(db, "BCOR");
@@ -718,16 +702,16 @@ export function correctBillGrade(db: DB, input: {
     note: `${number} bill correction ${dispatch.number}: actual goods were ${to.code} grade — ${input.reason}`,
     createdBy: input.correctedBy,
   });
-  // Accounting adjustment draft: rate farak + GST farak party par.
+  // Accounting adjustment draft: rate farak + GST farak party par. Bill bana hi
+  // nahi to journal nahi — aage ka invoice khud sahi rate se banega.
   let journal: Voucher | undefined;
-  if (valueDifference !== 0) {
+  if (valueDifference !== 0 && (dispatch.invoiced || saleVoucherFor(db, dispatch.id))) {
     const customer = db.customers.find((c) => c.id === dispatch.customerId);
     const party = customer
       ? ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst) : null;
     const gstRate = line.gstRate ?? item.gstRate ?? 18;
-    const firmState = db.firms?.find((f) => f.isDefault)?.stateCode || "03";
     const g = gstSplit(Math.abs(valueDifference), gstRate,
-      isInterState(customer?.gst, firmState));
+      dispatchBill(db, dispatch).invoice.interState);
     const salesAcc = to.isRejection ? "4005" : "4001";
     const lines: VoucherLine[] = [];
     if (valueDifference > 0) {

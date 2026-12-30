@@ -34,7 +34,7 @@ export default function PrintDispatch({ params }: { params: Promise<{ id: string
           ["Dispatch No.", d.number], ["Dated", fmtDate(d.date)],
           ["Customer Order No.", d.orderNumber], ["Dispatched Through", d.transporter || "-"],
           ["LR No.", d.lrNumber || "-"], ["Vehicle No.", d.vehicle || "-"],
-          ["Tax Invoice", d.invoiced ? `Raised ${d.invoiceNumber ?? ""}` : "To be raised (Accounts)"],
+          ["Tax Invoice", d.invoiced ? `Raised ${d.invoiceNumber ?? ""}` : "Not raised yet"],
           ["Prepared By", d.createdBy ? `@${d.createdBy}` : "-"],
         ]}
         lines={d.lines.map((l) => ({
@@ -44,7 +44,7 @@ export default function PrintDispatch({ params }: { params: Promise<{ id: string
         }))}
         showRate={false}
         totalLabel="Total Quantity Dispatched"
-        notes={["Proof of sale for Accounts — tax invoice and e-way bill are raised in accounts software."]}
+        notes={["This is a dispatch note, not a tax invoice."]}
         printedBy={user?.username}
         extraSignatures={["Driver / Receiver"]}
       >

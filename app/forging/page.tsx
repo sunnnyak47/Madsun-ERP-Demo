@@ -84,7 +84,7 @@ export default function ForgingPage() {
       vehicle: s.vehicle, transporter: s.transporter, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Sale recorded — dispatch created, stock deducted from the same grade, bag counting on the dispatch, sales invoice draft in Accounts.");
+  }), "Sale recorded — dispatch created, stock deducted from the same grade, bag counting on the dispatch, tax invoice created (print it from the Dispatch page), voucher draft in Accounts.");
   const [ret, setRet] = useState({ qty: "", reason: "" });
   const saveReturn = () => done(act((d) => {
     if (!isManager) return "Only the Manager records sales returns.";

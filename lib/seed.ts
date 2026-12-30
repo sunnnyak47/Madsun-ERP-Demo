@@ -1,6 +1,7 @@
 import type { DB, Item, LedgerEntry } from "./types";
 import { NICHE_PRESETS, defaultNiche, type NicheId } from "./niche-presets.ts";
 import { seedAccounting, runAccountingAuto } from "./accounting.ts";
+import { dispatchBill } from "./billing.ts";
 import { seedForging } from "./forging.ts";
 import { seedForgingModules } from "./forging-modules.ts";
 
@@ -366,6 +367,8 @@ export function seedDB(niche: NicheId = defaultNiche()): DB {
     grades: [], gradeStock: [], forgingBatches: [], packingRules: [],
     billCorrections: [], gstr2bLines: [], forgingOps: [],
   };
+  // Jo dispatch demo mein billed hai uska jama hua tax invoice.
+  for (const d of db.dispatches) if (d.invoiced) d.invoice = dispatchBill(db, d).invoice;
   // Full accounting dummy hisaab + autonomous drafts (GRN/dispatch/challan).
   seedAccounting(db);
   // Forging pack demo: 700 kg batch, A/B/C grades, packing, GSTR-2B.

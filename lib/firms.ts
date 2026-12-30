@@ -47,7 +47,7 @@ export const snapshotOf = (firm: Firm): FirmSnapshot => ({
   gstin: firm.gstin,
   state: firm.state, stateCode: firm.stateCode, pan: firm.pan,
   phone: firm.phone, email: firm.email,
-  bankDetails: firm.bankDetails, terms: firm.terms,
+  bankDetails: firm.bankDetails, terms: firm.terms, pincode: firm.pincode,
 });
 
 /** Firm details to print for a document: its own snapshot first (old bills

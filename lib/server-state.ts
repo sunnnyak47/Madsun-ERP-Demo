@@ -7,6 +7,7 @@ import { seedDB } from "./seed";
 import { getPool } from "./db";
 import { normalizeDB, runAutoPR } from "./phase2";
 import { runAccountingAuto, validateVoucher } from "./accounting";
+import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
   relationalCounts, stateCounts, syncRelational,
@@ -190,6 +191,8 @@ export function maskForRole(db: DB, role: Role): DB {
   // accounts dikhte hain — sales, P&L, bank balance nahi.
   // Sales order mein customer + rate + advance hai — Manager-only.
   copy.salesOrders = [];
+  // Tax invoice ki copy mein customer + rate dono hain.
+  for (const d of copy.dispatches) delete d.invoice;
   // Forging: bill correction + GSTR-2B Manager-only. Store Keeper ko
   // grade rate / batch cost nahi dikhta (rate masking wala niyam).
   copy.billCorrections = [];
@@ -267,6 +270,11 @@ function customerTamperCheck(prev: DB, next: DB, role: Role): string | null {
 }
 /** Non-manager save par accounting server se restore — browser se hisaab nahi badlega. */
 function restoreSalesOrders(prev: DB, next: DB) {
+  const invoices = new Map(prev.dispatches.map((d) => [d.id, d.invoice]));
+  for (const d of next.dispatches) {
+    if (invoices.get(d.id)) d.invoice = JSON.parse(JSON.stringify(invoices.get(d.id)));
+    else delete d.invoice;
+  }
   next.salesOrders = JSON.parse(JSON.stringify(prev.salesOrders ?? []));
 }
 const FORGING_DRAFT_SOURCES = new Set([
@@ -1062,8 +1070,17 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     const newCorr = (next.billCorrections ?? []).filter((c) => !prevCorr.has(c.id));
     for (const old of prev.dispatches) {
       const cur = map.get(old.id)!;
-      const allowed = ["invoiced", "invoiceNumber", "invoicedDate",
-        "ewayBillNumber", "ewayValidTill", "ewayDistanceKm", "transporterId"];
+      const billing = ["invoiced", "invoiceNumber", "invoicedDate", "invoice"];
+      const bill = (d: typeof old) => billing.map((k) => (d as unknown as Record<string, unknown>)[k] ?? null);
+      if (!same(bill(old), bill(cur))) {
+        if (old.invoiced)
+          return `${old.number}: tax invoice ${old.invoiceNumber ?? ""} is already raised and cannot be changed.`;
+        if (role !== "manager") return "Only the Manager can create a tax invoice.";
+      }
+      const allowed = [...billing,
+        "ewayBillNumber", "ewayValidTill", "ewayDistanceKm", "transporterId",
+        // Gaadi/transporter e-way bill banne tak Manager theek kar sakta hai.
+        ...(role === "manager" && !old.ewayBillNumber ? ["vehicle", "transporter", "lrNumber"] : [])];
       if (same(strip(old as never, allowed), strip(cur as never, allowed))) continue;
       const corr = newCorr.find((c) => c.dispatchId === old.id);
       if (!corr || role !== "manager" || !corr.reason?.trim())
@@ -1081,6 +1098,10 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (Math.abs((after.get(itemId) ?? 0) - qty) > 1e-9)
           return `${old.number}: in a bill correction the total qty cannot change, only the grade.`;
     }
+  }
+  {
+    const problem = newInvoiceProblem(prev, next);
+    if (problem) return problem;
   }
   // PO: status/received aage badhta hai. Manager reason ke saath cancel,
   // short-close ya amend (qty/rate/expected date) kar sakta hai — har

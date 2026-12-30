@@ -124,7 +124,7 @@ Sidebar **🧾 Accounts** — professional double-entry hisaab:
   (FIFO allocation), ratio cards (gross/net margin, current ratio,
   debtor/creditor days). Excel export + print.
 - **Autonomous drafts (Manager approve kare tab post):** GRN → Purchase
-  draft, Dispatch invoiced → Sales + COGS draft, Challan return → job-work
+  draft, Tax invoice → Sales + COGS draft, Challan return → job-work
   accrual, Recurring (rent/salary) monthly draft, Fixed asset depreciation
   (WDV/SLM) saal ka draft. Supplier payment-due Owner Control tower mein.
 - **Bank Rec:** statement CSV import, amount+date match suggestion.
@@ -142,9 +142,13 @@ Sidebar **🧾 Accounts** — professional double-entry hisaab:
   Partially Dispatched / Completed / Cancelled / Rejected (reason
   compulsory). Dispatch order se link — kitna gaya, kitna bacha, order qty
   se zyada dispatch server rokta hai. Delivery overdue Owner Control mein
-  laal row. Order se Sales Invoice draft (Accounts link) advance adjust
+  laal row. Order ke har dispatch ka GST tax invoice, advance adjust
   ke saath. Customer-wise pending order report + dashboard order-book card.
-- **E-way bill export (tarika 1):** dispatch se NIC portal bulk-upload
+- **GST tax invoice:** Dispatch page par ek dispatch = ek invoice. Rate/GST
+  order ya dispatch line se (andaaza nahi), number apne aap, CGST+SGST ya
+  IGST state se, HSN summary, 3 copy print. Voucher, print aur e-way teeno
+  `lib/billing.ts` ke ek hi hisaab se; bana hua invoice badalta nahi.
+- **E-way bill export (tarika 1):** tax invoice se NIC portal bulk-upload
   **JSON** + **Excel** taiyaar — supply/doc, from/to GSTIN-name-address-
   pincode, item HSN/qty/unit/taxable/GST split, total, transporter,
   vehicle, distance. **Generation portal (ewaybillgst.gov.in) par hota

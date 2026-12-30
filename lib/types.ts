@@ -26,7 +26,9 @@ export interface Item {
   forgingKind?: "Scrap" | "Iron Dust" | "Packing";
 }
 export interface Supplier { id: string; name: string; gst: string; address: string; phone: string; email: string; whatsapp?: string; deleted?: boolean; }
-export interface Customer { id: string; name: string; gst: string; address: string; phone: string; email: string; deleted?: boolean; pincode?: string; }
+export interface Customer { id: string; name: string; gst: string; address: string; phone: string; email: string; deleted?: boolean; pincode?: string;
+  /** GSTIN na ho tab state yahan se — IGST ya CGST+SGST isi se tay hota hai. */
+  stateCode?: string; }
 export interface Job {
   id: string; code: string; name: string; customer: string;
   status: "Open" | "In Progress" | "Completed"; deleted?: boolean; firmId?: string;
@@ -164,10 +166,27 @@ export interface DispatchLine {
   /** Packing: kitni bori/box lage, kul wazan kg. */
   packingQty?: number; packingItemId?: string; weightKg?: number; heatNumber?: string;
 }
+/** Tax invoice ki jami hui copy — banne ke baad kabhi nahi badalti. */
+export interface TaxInvoiceLine {
+  itemId: string; code: string; name: string; hsn: string;
+  qty: number; unit: string; rate: number; gstRate: number;
+  gradeId?: string; gradeName?: string;
+  taxable: number; cgst: number; sgst: number; igst: number;
+}
+export interface TaxInvoice {
+  firm: FirmSnapshot;
+  customer: { name: string; address: string; gst: string; phone: string; pincode?: string; stateCode: string };
+  interState: boolean; lines: TaxInvoiceLine[];
+  taxable: number; cgst: number; sgst: number; igst: number;
+  roundOff: number; total: number;
+  /** Order ka advance jo is bill mein kata. */
+  advance: number;
+}
 export interface Dispatch extends FirmRef {
   id: string; number: string; date: string; customerId: string; orderNumber: string;
   lines: DispatchLine[]; transporter: string; lrNumber: string; vehicle: string;
   invoiced: boolean; invoiceNumber?: string; invoicedDate?: string; createdBy?: string;
+  invoice?: TaxInvoice;
   salesOrderId?: string;
   /** E-way bill (portal par generate hota hai — number yahan likho). */
   ewayBillNumber?: string; ewayValidTill?: string; ewayDistanceKm?: number;

@@ -9,7 +9,7 @@ import { stampFirm } from "@/lib/firms";
 import {
   advanceBalance, isOpenOrder, orderBook, orderDispatchedTaxable,
   orderOverdueDays, orderPendingTaxable, orderTaxable,
-  salesInvoiceDraftFromOrder,
+  invoiceOrderDispatches, uninvoicedDispatches,
 } from "@/lib/sales";
 
 /**
@@ -44,7 +44,8 @@ export default function SalesPage() {
       const key = l.itemId + "|" + (l.gradeId || "");
       if (seen.has(key)) return "The same item appears twice in the same grade — combine the quantities into one line.";
       seen.add(key);
-      if (+l.rate < 0) return "Rate cannot be negative.";
+      if (!(+l.rate > 0)) return `Enter the rate for ${d.items.find((i) => i.id === l.itemId)?.name ?? "the item"}.`;
+      if (+l.gstRate < 0 || +l.gstRate > 40) return "GST % must be between 0 and 40.";
     }
     const order = {
       id: uid(), number: nextNumber(d, "SO"), date: todayISO(),
@@ -52,8 +53,8 @@ export default function SalesPage() {
       deliveryDate: f.deliveryDate,
       lines: valid.map((l) => ({
         itemId: l.itemId, qty: +l.qty,
-        rate: +l.rate || Math.round((d.items.find((i) => i.id === l.itemId)?.rate ?? 0) * 1.4),
-        gstRate: +l.gstRate || 18, dispatchedQty: 0,
+        rate: +l.rate,
+        gstRate: l.gstRate === "" ? d.items.find((i) => i.id === l.itemId)?.gstRate ?? 18 : +l.gstRate, dispatchedQty: 0,
         gradeId: l.gradeId || undefined,
       })),
       status: "Pending" as const,
@@ -82,11 +83,11 @@ export default function SalesPage() {
   const invoiceDraft = (id: string) => {
     let note = "";
     const e = act((d) => {
-      const r = salesInvoiceDraftFromOrder(d, id);
+      const r = invoiceOrderDispatches(d, id);
       if ("error" in r) return r.error;
-      note = `Sales invoice draft ${r.voucher.number} created` +
+      note = `Tax invoice ${r.dispatches.map((x) => x.invoiceNumber).join(", ")} created` +
         (r.advanceAdjusted > 0 ? `, advance of ${inr(r.advanceAdjusted)} adjusted` : "") +
-        " — approve it on the Accounts page.";
+        " — print it from the Dispatch page and approve the draft in Accounts.";
     });
     setErr(e); setMsg(e ? null : note);
   };
@@ -148,7 +149,7 @@ export default function SalesPage() {
               <option value="">Select item…</option>
               {db.items.filter((x) => !x.deleted).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
             <Field label="Qty"><input type="number" inputMode="decimal" min="0" value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} /></Field>
-            <Field label="Rate (₹, excl. GST)"><input type="number" inputMode="decimal" min="0" value={l.rate} onChange={(e) => setLine(i, "rate", e.target.value)} placeholder="blank = item rate +40%" /></Field>
+            <Field label="Rate (₹, excl. GST) *"><input type="number" inputMode="decimal" min="0" value={l.rate} onChange={(e) => setLine(i, "rate", e.target.value)} placeholder="agreed rate" /></Field>
             <Field label="GST %"><input type="number" inputMode="decimal" min="0" value={l.gstRate} onChange={(e) => setLine(i, "gstRate", e.target.value)} /></Field>
             <Field label="Grade (A/B/C)"><select value={l.gradeId} onChange={(e) => setLine(i, "gradeId", e.target.value)}>
               <option value="">No grade</option>
@@ -180,8 +181,8 @@ export default function SalesPage() {
                   {o.closeReason && <div className="muted">{o.closeReason}</div>}</td>
                 <td><span className="flex">
                   {isOpenOrder(o) && <Link className="btn btn-sm" href="/dispatch">Dispatch</Link>}
-                  {orderDispatchedTaxable(o) > (o.invoicedTaxable || 0) && isOpenOrder(o) || (o.status === "Completed" && orderDispatchedTaxable(o) > (o.invoicedTaxable || 0))
-                    ? <button className="btn btn-sm btn-ghost" onClick={() => invoiceDraft(o.id)}>Invoice draft</button> : null}
+                  {uninvoicedDispatches(db, o.id).length > 0 &&
+                    <button className="btn btn-sm btn-ghost" onClick={() => invoiceDraft(o.id)}>Create Invoice</button>}
                   {isOpenOrder(o) && <button className="btn btn-sm btn-ghost" onClick={() => addAdvance(o.id)}>Advance +</button>}
                   {isOpenOrder(o) && <button className="btn btn-sm btn-danger" onClick={() => closeOrder(o.id, "Rejected")}>Reject</button>}
                   {isOpenOrder(o) && <button className="btn btn-sm btn-ghost" onClick={() => closeOrder(o.id, "Cancelled")}>Cancel</button>}

@@ -13,6 +13,8 @@ import PhotoAttach from "@/components/PhotoAttach";
 import { useFilterParam, useQueryParam, scrollToId } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
 import FirmSelect from "@/components/FirmSelect";
+import InvoicePanel from "@/components/InvoicePanel";
+import { agreedRate, orderLineFor } from "@/lib/billing";
 import { stampFirm } from "@/lib/firms";
 import { applyPacking, gradeLabel, gradeStockOf } from "@/lib/forging";
 
@@ -40,7 +42,20 @@ export default function DispatchPage() {
   const toggleSerial = (s: string) =>
     setSerials(serials.includes(s) ? serials.filter((x) => x !== s) : [...serials, s]);
 
-  const createDispatch = () => done(act((d) => {
+  /* Bina order ka rate: item ke hisaab se, grade ka tay rate pehle se bhara. */
+  const [rates, setRates] = useState<Record<string, string>>({});
+  const order = (db.salesOrders ?? []).find((o) => o.id === f.salesOrderId);
+  const suggested = (itemId: string, gradeId?: string) => agreedRate(db, f.customerId, itemId, gradeId) || "";
+  const rateFor = (itemId: string, gradeId?: string) => +(rates[itemId] ?? suggested(itemId, gradeId)) || 0;
+  const picked = [
+    ...new Set(serials.map((s) => db.finishedUnits.find((u) => u.serial === s)?.itemId ?? "")),
+  ].filter(Boolean).map((itemId) => ({ itemId, gradeId: undefined as string | undefined }));
+  if (spare.itemId && !picked.some((p) => p.itemId === spare.itemId))
+    picked.push({ itemId: spare.itemId, gradeId: spare.gradeId || undefined });
+  const needRate = picked.filter((p) => !orderLineFor(order, p));
+
+  const createDispatch = () => {
+    const e = act((d) => {
     if (!isManager) return "Only the Manager creates dispatch notes (the Manager selects the customer).";
     const cust = d.customers.find((c) => c.id === f.customerId);
     if (!cust) return "Select the customer.";
@@ -106,15 +121,16 @@ export default function DispatchPage() {
       const u = d.finishedUnits.find((x) => x.serial === s)!;
       u.status = "Dispatched"; u.customerId = cust.id; u.dispatchId = id; u.dispatchDate = todayISO();
     }
+    // Rate order se; bina order ke Manager ka bhara hua. Andaaza nahi.
+    const pricedLines = lines.map((l) => {
+      const ordered = orderLineFor(order, l);
+      return { ...l,
+        rate: ordered?.rate ?? rateFor(l.itemId, l.gradeId),
+        gstRate: ordered?.gstRate ?? d.items.find((i) => i.id === l.itemId)?.gstRate ?? 18 };
+    });
+    const noRate = pricedLines.find((l) => !(l.rate > 0));
+    if (noRate) return `Enter the sale rate for ${item(noRate.itemId)?.name}.`;
     // Sales order se link: pending se zyada dispatch block, hisaab khud badhega.
-    const pricedLines = lines.map((l) => ({
-      ...l,
-      rate: order?.lines.find((x) => x.itemId === l.itemId && (x.gradeId ?? "") === (l.gradeId ?? ""))?.rate
-        ?? order?.lines.find((x) => x.itemId === l.itemId)?.rate
-        ?? Math.round((d.items.find((i) => i.id === l.itemId)?.rate ?? 0) * 1.4),
-      gstRate: order?.lines.find((x) => x.itemId === l.itemId)?.gstRate
-        ?? d.items.find((i) => i.id === l.itemId)?.gstRate ?? 18,
-    }));
     if (order) {
       const problem = applyDispatchToOrder(order, pricedLines);
       if (problem) return problem;
@@ -134,18 +150,17 @@ export default function DispatchPage() {
       ? d.finishedUnits.find((x) => x.serial === serials[0])?.firmId : undefined;
     stampFirm(d, dispatch, f.firmId || unitFirm);
     d.dispatches.unshift(dispatch);
-  }), "Dispatch note created — finished stock reduced. Copy goes to Accounts to raise the tax invoice.");
-  const clearDispatch = () => { setSerials([]); setSpare({ itemId: "", qty: "", gradeId: "" }); };
-
-  const markInvoiced = (id: string) => {
-    const inv = window.prompt("Tax invoice number (from Accounts software):");
-    if (!inv) return;
-    done(act((d) => {
-      const dsp = d.dispatches.find((x) => x.id === id);
-      if (!dsp) return "Dispatch not found.";
-      dsp.invoiced = true; dsp.invoiceNumber = inv; dsp.invoicedDate = todayISO();
-    }), "Marked invoiced. It will leave the dispatched-not-invoiced report.");
+    });
+    done(e, "Dispatch note created — finished stock reduced. Now click Create Invoice in the list below.");
+    if (e) return; // galti par form bhara rahe
+    setSerials([]); setSpare({ itemId: "", qty: "", gradeId: "" }); setRates({});
+    setF({ customerId: "", orderNumber: "", transporter: "", lrNumber: "", vehicle: "", firmId: "",
+      salesOrderId: "", ewayDistanceKm: "", transporterId: "" });
   };
+
+  /* Tax invoice + transport panel */
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const openPanel = (id: string) => { setPanelId(id); setTimeout(() => scrollToId("invoice-panel"), 0); };
 
   /* E-way bill: data yahan taiyaar, generation NIC portal par.
      Full-auto (GSP API) custom hai — jhootha daava nahi. */
@@ -157,7 +172,9 @@ export default function DispatchPage() {
   const exportEwayJson = (id: string, number: string) => {
     const json = ewayPortalJson(db, id);
     const data = ewayDataForDispatch(db, id);
-    if (!json || !data) { setErr("E-way data could not be prepared — check the dispatch."); return; }
+    if (!json || !data) {
+      setMsg(null); setErr(`E-way file not created. ${data?.errors.join(" ") ?? "Dispatch not found."}`); return;
+    }
     downloadText(`eway-${number}.json`, json, "application/json");
     setErr(null);
     setMsg(`E-way JSON downloaded — log in to ewaybillgst.gov.in and bulk-upload it; the bill will be generated there.` +
@@ -172,12 +189,14 @@ export default function DispatchPage() {
   const markEway = (id: string) => {
     const num = window.prompt("E-way bill number (generated on the portal):");
     if (!num?.trim()) return;
+    if (!/^\d{12}$/.test(num.replace(/\s/g, ""))) { setMsg(null); setErr("An e-way bill number has 12 digits — check it and enter it again."); return; }
     const valid = window.prompt("Validity date (YYYY-MM-DD):", todayISO());
     if (!valid) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(valid.trim())) { setMsg(null); setErr("Enter the validity date as YYYY-MM-DD."); return; }
     done(act((d) => {
       const dsp = d.dispatches.find((x) => x.id === id);
       if (!dsp) return "Dispatch not found.";
-      dsp.ewayBillNumber = num.trim(); dsp.ewayValidTill = valid.trim();
+      dsp.ewayBillNumber = num.replace(/\s/g, ""); dsp.ewayValidTill = valid.trim();
     }), "E-way bill number saved. An alert will appear in Owner Control before the validity expires.");
   };
 
@@ -236,15 +255,15 @@ export default function DispatchPage() {
   return (
     <>
       <h1>Dispatch &amp; Sales Return</h1>
-      <p className="sub">The dispatch note is proof of sale. <b>The e-way bill is not generated here</b> — data is prepared from the dispatch for
-        JSON/Excel download, and the bill is generated by uploading it on the NIC portal (ewaybillgst.gov.in). One-click fully automatic e-way bill generation is a custom feature.
+      <p className="sub">The dispatch note is proof of sale. Create the GST tax invoice from the same row, then print it and download the e-way file. <b>The e-way bill is not generated here</b> — the file
+        carries the invoice figures, and the bill is generated by uploading it on the NIC portal (ewaybillgst.gov.in). One-click fully automatic e-way bill generation is a custom feature.
         An e-way bill is mandatory for dispatches above ₹50,000.</p>
       {err && <div className="alert alert-error">{err}</div>}{msg && <div className="alert alert-ok">{msg}</div>}
       {filter === "not-invoiced" && <FilterBanner title="Dispatched, Not Invoiced (pending dispatch)" count={shownDispatches.length} onClear={() => setFilter("")} />}
       {presetSerial && isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is selected for dispatch — enter the customer and order number to create the dispatch note.</div>}
       {presetSerial && !isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is ready for dispatch — the Manager will create the dispatch note.</div>}
 
-      {!isManager && <div className="alert alert-info">Dispatch notes and sales returns are created by the <b>Manager</b>. You can view the dispatch list, attach photos, mark invoices and give sales-return inspection decisions.</div>}
+      {!isManager && <div className="alert alert-info">Dispatch notes and sales returns are created by the <b>Manager</b>. You can view the dispatch list, attach photos and give sales-return inspection decisions.</div>}
       {isManager && <div className="grid grid-2">
         <section className="card" id="dispatch-form">
           <h2>New Dispatch Note</h2>
@@ -291,8 +310,11 @@ export default function DispatchPage() {
               {(db.grades ?? []).filter((g) => !g.deleted).map((g) => <option key={g.id} value={g.id}>
                 {g.name}{spare.itemId ? ` (grade stock ${gradeStockOf(db, spare.itemId, g.id).qty})` : ""}</option>)}
             </select></Field>
+            {needRate.map((p) => <Field key={p.itemId} label={`Sale Rate — ${item(p.itemId)?.name} (₹, excl. GST) *`}>
+              <input type="number" inputMode="decimal" min="0" step="0.01" value={rates[p.itemId] ?? suggested(p.itemId, p.gradeId)}
+                onChange={(e) => setRates({ ...rates, [p.itemId]: e.target.value })} /></Field>)}
           </div>
-          <button className="btn" disabled={saving} onClick={() => { createDispatch(); clearDispatch(); }}>{saving ? "Please wait…" : "Create Dispatch Note"}</button>
+          <button className="btn" disabled={saving} onClick={createDispatch}>{saving ? "Please wait…" : "Create Dispatch Note"}</button>
         </section>
 
         <section className="card">
@@ -343,6 +365,9 @@ export default function DispatchPage() {
         </section>
       )}
 
+      {isManager && panelId && <InvoicePanel key={panelId} dispatchId={panelId}
+        onClose={() => setPanelId(null)} onDone={done} />}
+
       <section className="card mt" id="dispatch-list">
         <h2>Dispatch notes {notInvoiced.length > 0 && `— ${notInvoiced.length} not yet invoiced`}</h2>
         <div className="table-wrap"><table>
@@ -356,7 +381,10 @@ export default function DispatchPage() {
               <td>{d.transporter}<div className="muted">LR {d.lrNumber} · {d.vehicle}</div></td>
               <td>{d.invoiced
                 ? <Badge tone="green">Invoiced {d.invoiceNumber}</Badge>
-                : <Badge tone="amber">Not invoiced</Badge>}</td>
+                : <Badge tone="amber">Not invoiced</Badge>}
+                {isManager && <span className="flex">{d.invoiced
+                  ? <Link className="btn btn-sm btn-ghost" href={`/print/invoice/${d.id}`}>Print Invoice</Link>
+                  : <button className="btn btn-sm" onClick={() => openPanel(d.id)}>Create Invoice</button>}</span>}</td>
               <td>{d.ewayBillNumber
                 ? <><Badge tone="green">{d.ewayBillNumber}</Badge>
                     <div className="muted">valid till {d.ewayValidTill ? fmtDate(d.ewayValidTill) : "-"}</div></>
@@ -364,13 +392,15 @@ export default function DispatchPage() {
                   ? <><Badge tone="red">E-way bill required</Badge>
                       <div className="muted">value {inr(Math.round(dispatchValue(db, d)))} — above ₹50,000</div></>
                   : <span className="muted">value {inr(Math.round(dispatchValue(db, d)))}</span>}
-                {isManager && <span className="flex">
+                {isManager && d.invoiced && <span className="flex">
                   <button className="btn btn-sm btn-ghost" onClick={() => exportEwayJson(d.id, d.number)}>E-way JSON</button>
                   <button className="btn btn-sm btn-ghost" onClick={() => exportEwayExcel(d.id, d.number)}>Excel</button>
-                  {!d.ewayBillNumber && <button className="btn btn-sm" onClick={() => markEway(d.id)}>Enter Bill No.</button>}
+                  {!d.ewayBillNumber && <>
+                    <button className="btn btn-sm btn-ghost" onClick={() => openPanel(d.id)}>Vehicle / Distance</button>
+                    <button className="btn btn-sm" onClick={() => markEway(d.id)}>Enter Bill No.</button></>}
                 </span>}</td>
               <td><PhotoAttach docType="dispatch" docId={d.id} label="Dispatch photo" />
-                {!d.invoiced && <button className="btn btn-sm" onClick={() => markInvoiced(d.id)}>Mark Invoiced</button>}</td></tr>))}
+              </td></tr>))}
           </tbody></table></div>
         {shownDispatches.length === 0 && <p className="muted mt">{filter === "not-invoiced" ? "No dispatch is pending invoicing — all are invoiced." : "No dispatch yet. Create the first dispatch note above."}</p>}
       </section>

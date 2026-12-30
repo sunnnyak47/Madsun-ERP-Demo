@@ -13,6 +13,7 @@ import {
   r2, ratioCards, receivableDue, reversalVoucher, salesInvoiceLines,
   tdsOn, trialBalance, validateVoucher, voucherTotal,
 } from "@/lib/accounting";
+import { deleteDraftVoucher } from "@/lib/sales";
 
 const TABS = ["Overview", "Vouchers", "New Voucher", "Ledger", "Reports",
   "Outstanding", "Chart of Accounts", "Bank Rec", "Assets & Recurring"] as const;
@@ -165,9 +166,9 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
                   if (problem) return problem;
                   x.status = "Posted";
                 }, `${v.number} posted.`)}>Approve / Post</button>{" "}
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {
-                  draft.vouchers = draft.vouchers.filter((y) => y.id !== v.id);
-                }, `${v.number} draft deleted.`)}>Delete draft</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) =>
+                  deleteDraftVoucher(draft, v.id) ?? undefined,
+                  v.source === "Dispatch" ? `${v.number} deleted — a fresh draft is made from the tax invoice.` : `${v.number} draft deleted.`)}>Delete draft</button>
               </>}
               {v.status === "Posted" && (
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {

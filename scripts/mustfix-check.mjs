@@ -7,8 +7,9 @@ import { mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFil
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const out = mkdtempSync(join(tmpdir(), "madsun-mustfix-"));
 // tsc emit kar deta hai; seed.ts ke .ts-extension import par type error
 // aata hai jo runtime ko nahi rokta — asli type check `npx tsc --noEmit` hai.

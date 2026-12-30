@@ -49,7 +49,7 @@ export default function Help() {
             <li>Print or email the PO to the supplier. Partial delivery is allowed — multiple GRNs can be made against one PO.</li>
             <li>Follow up overdue POs from the Dashboard.</li>
             <li>When the supplier bill arrives, mark <b>Bill Received</b> on the GRN with the bill number.</li>
-            <li>When the dispatch invoice is made, mark it <b>Invoiced</b>.</li>
+            <li>The Manager creates the tax invoice from the dispatch row; the bill rate comes from the sales order.</li>
           </ol>
           <h3>Reports (for Accounts)</h3>
           <ul>
@@ -118,7 +118,7 @@ export default function Help() {
         <ul>
           <li>On <b>Store Keeper and Purchase</b> logins there is no Customers tab — the page is named <b>Suppliers &amp; Jobs</b>. This is a rule, not a mistake.</li>
           <li>Customer names do not appear in the Job/Machine list — always issue material against the <b>job number</b>.</li>
-          <li>The <b>Manager</b> creates dispatch notes and sales returns. The Store Keeper can view the dispatch list and photos, mark invoices, and record inspection decisions.</li>
+          <li>The <b>Manager</b> creates dispatch notes and sales returns. The Store Keeper can view the dispatch list and photos and record inspection decisions.</li>
         </ul>
       </section>
 
