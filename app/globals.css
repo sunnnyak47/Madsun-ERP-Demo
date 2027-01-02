@@ -745,3 +745,6 @@ input[type=checkbox],input[type=radio]{accent-color:var(--brand)}
 /* Job card: kharab piece ka hissa */
 .job-sort { border: 1px solid var(--line, #d8dee6); border-radius: 8px; padding: 4px 14px 14px; margin: 16px 0 0; min-width: 0; }
 .job-sort legend { padding: 0 6px; font-weight: 600; }
+
+/* Badi screen par koi tab chhupe nahi: jagah kam ho to doosri line mein. */
+@media (min-width: 900px) { .tabs { flex-wrap: wrap; overflow-x: visible; } }
