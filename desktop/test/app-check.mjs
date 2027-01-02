@@ -4,7 +4,7 @@
  */
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +13,8 @@ import { promisify } from "node:util";
 import { _electron } from "playwright-core";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, "../.."), win32 = process.platform === "win32";
-const exe = process.env.MADSUN_EXE, out = path.resolve(process.env.MADSUN_OUT || os.tmpdir());
+let exe = process.env.MADSUN_EXE;
+const out = path.resolve(process.env.MADSUN_OUT || os.tmpdir());
 mkdirSync(out, { recursive: true });
 const base = mkdtempSync(path.join(os.tmpdir(), "madsun test ")); // naam mein space jaan-boojh kar
 const H = "http://127.0.0.1:47615", wait = (ms) => new Promise((r) => setTimeout(r, ms)), started = Date.now();
@@ -206,7 +207,10 @@ async function main() {
   ok("'Close the app' par band", await Promise.race([exit, wait(40000).then(() => false)]));
 
   // Windows par user ka naam Hindi mein ho to folder bhi waisa hota hai
-  try { const h = dataDir("सनी"); ({ app, win } = await open(h, /setup/)); ok("Hindi naam wala folder", true); await app.close(); }
+  try {
+    const h = dataDir("सनी"), there = path.join(base, "ਐਪ");
+    if (win32) { cpSync(appRoot, there, { recursive: true }); exe = path.join(there, path.basename(exe)); }
+    ({ app, win } = await open(h, /setup/)); ok("Hindi naam wala folder", true); await app.close(); }
   catch (e) { ok("Hindi naam wala folder", false, String(e).slice(0, 200)); for (const [p] of ours()) try { process.kill(p, "SIGKILL"); } catch { /* gaya */ } }
   console.log(failed ? `${failed} FAIL` : "SAB PASS"); process.exit(failed ? 1 : 0);
 }

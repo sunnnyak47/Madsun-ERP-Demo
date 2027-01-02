@@ -1,7 +1,7 @@
 "use strict";
 /** App ke andar ka PostgreSQL: pehli baar banata hai, phir kholta aur band karta hai. */
 const { execFile } = require("node:child_process");
-const { randomBytes } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
@@ -17,12 +17,31 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+/**
+ * Windows par PostgreSQL Hindi/Punjabi naam wale folder nahi khol sakta (user ka naam hi waisa ho to sab kuch usi mein hai).
+ * Isliye ProgramData mein English naam ka junction, jo asli folder par hi jaata hai. Data aur uski permission wahin rehti hai.
+ */
+function plainPath(real) {
+  if (process.platform !== "win32" || /^[\x20-\x7e]*$/.test(real)) return real;
+  const home = path.join(process.env.ProgramData || "C:\\ProgramData", "MadsunERP");
+  const link = path.join(home, createHash("sha256").update(real.toLowerCase()).digest("hex").slice(0, 16));
+  const same = () => { try { return fs.realpathSync.native(link).toLowerCase() === fs.realpathSync.native(real).toLowerCase(); } catch { return false; } };
+  if (same()) return link;
+  fs.mkdirSync(home, { recursive: true });
+  try { if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link); } catch { /* pehle se nahi tha */ }
+  fs.symlinkSync(real, link, "junction");
+  if (!same()) throw new Error("The path to the data folder could not be prepared.");
+  return link;
+}
+
 const tail = (f) => { try { return fs.readFileSync(f, "utf8").slice(-1500).trim(); } catch { return ""; } };
 
 class Database {
   constructor({ binDir, dataDir }) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    binDir = path.join(plainPath(path.dirname(binDir)), path.basename(binDir));
+    dataDir = plainPath(dataDir);
     this.bin = (n) => path.join(binDir, exe(n));
-    this.root = dataDir;
     this.dir = path.join(dataDir, "database");
     this.secret = path.join(dataDir, "database.key");
     this.log = path.join(dataDir, "logs", "database.log");
@@ -43,7 +62,8 @@ class Database {
       "timezone = 'UTC'", "log_timezone = 'UTC'", "log_min_messages = warning", "shared_buffers = 128MB",
       // Bijli chali jaye to bhi save hui entry disk par pakki ho.
       "fsync = on", "synchronous_commit = on", "full_page_writes = on",
-      ...(process.platform === "linux" ? [] : ["wal_sync_method = fsync_writethrough"]), "",
+      // Mac par sirf fsync_writethrough, Windows par fsync (FlushFileBuffers) disk ki apni cache bhi khaali karwata hai.
+      ...({ darwin: ["wal_sync_method = fsync_writethrough"], win32: ["wal_sync_method = fsync"] }[process.platform] ?? []), "",
     ].join("\n"));
     // Windows par antivirus nayi files ko kuch pal pakad leta hai.
     for (let i = 0; ; i++) {

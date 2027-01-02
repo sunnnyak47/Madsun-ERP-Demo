@@ -11,13 +11,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   database: # app banaye bina, sirf database: 1 minute mein pata chal jaata hai
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm install --prefix "$env:RUNNER_TEMP/pg" "@embedded-postgres/windows-x64@17.12.0-beta.19" --no-audit --no-fund
+      - run: npm install --force --prefix "$env:RUNNER_TEMP/pg" "@embedded-postgres/windows-x64@17.12.0-beta.19" --no-audit --no-fund
       - run: node desktop/test/database-check.mjs "$env:RUNNER_TEMP/pg/node_modules/@embedded-postgres/windows-x64/native/bin"
   build:
     runs-on: windows-2025
