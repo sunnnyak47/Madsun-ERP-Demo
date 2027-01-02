@@ -3,23 +3,26 @@ import type { Category } from "./types";
 /**
  * Niche presets for the Madsun Factory ERP demo.
  * Ek hi demo software hai — niche badalna matlab sirf ye preset badalna.
- * Auto parts default hai; cycle parts / fasteners demo dene se pehle
+ * Forging default hai (lib/seed-forging.ts); baaki demo dene se pehle
  * Sidebar mein niche chun kar "Reset demo" dabao, ya DEMO_NICHE env set karo.
  * Saara data dummy hai — kisi asli factory ka naam/GST/data nahi.
  */
-export type NicheId = "auto-parts" | "cycle-parts" | "fasteners";
-export const NICHE_IDS: NicheId[] = ["auto-parts", "cycle-parts", "fasteners"];
+export type PresetId = "auto-parts" | "cycle-parts" | "fasteners";
+export type NicheId = "forging" | PresetId;
+export const PRESET_IDS: PresetId[] = ["auto-parts", "cycle-parts", "fasteners"];
+export const NICHE_IDS: NicheId[] = ["forging", ...PRESET_IDS];
 export const NICHE_LABEL: Record<NicheId, string> = {
+  "forging": "Forging",
   "auto-parts": "Auto Parts",
   "cycle-parts": "Cycle Parts",
   "fasteners": "Fasteners",
 };
 export function isNicheId(v: unknown): v is NicheId {
-  return v === "auto-parts" || v === "cycle-parts" || v === "fasteners";
+  return NICHE_IDS.includes(v as NicheId);
 }
 export function defaultNiche(): NicheId {
   const v = process.env.NEXT_PUBLIC_DEMO_NICHE || process.env.DEMO_NICHE;
-  return isNicheId(v) ? v : "auto-parts";
+  return isNicheId(v) ? v : "forging";
 }
 
 /** [code, name, category, unit, rate, openingStock, reorderLevel] */
@@ -47,7 +50,7 @@ const R = "Raw Material" as Category, B = "Bought-Out" as Category,
   C = "Consumable" as Category, S = "Semi-Finished" as Category,
   F = "Finished Good" as Category;
 
-export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
+export const NICHE_PRESETS: Record<PresetId, NichePreset> = {
   "auto-parts": {
     id: "auto-parts", label: "Auto Parts",
     firmName: "Sharma Auto Components (Demo)",

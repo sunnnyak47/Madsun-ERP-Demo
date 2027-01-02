@@ -1,10 +1,14 @@
-import type { DB, ForgingOp, ForgingOpKind, Voucher, VoucherLine } from "./types.ts";
+import type { DB, Dispatch, ForgingOp, ForgingOpKind, Item, Voucher, VoucherLine } from "./types.ts";
 import { todayISO } from "./types.ts";
 import {
-  accByCode, ensureChart, ensurePartyAccount, gstSplit, isInterState,
-  nextVoucherNumber, r2, validateVoucher,
+  accByCode, ensureChart, nextVoucherNumber, r2, validateVoucher,
 } from "./accounting.ts";
 import { ensureGrades, gradeStockOf, itemStockOf, r3 } from "./forging.ts";
+import { challanBill, workCost } from "./bills.ts";
+import { planService, servicesOf } from "./shop-floor.ts";
+import { stampFirm } from "./firms.ts";
+import { createDispatchInvoice } from "./sales.ts";
+import { heatBalance, heatOnlyFail, heatProblem, lotFail, LIMITS } from "./lot-hold.ts";
 
 /**
  * Forging 21 Modules (29 Dec 2026 — Sunny: "poori list hi banao").
@@ -32,7 +36,7 @@ export function ensureForgingOps(db: DB) {
 }
 export const opsOf = (db: DB, kind: ForgingOpKind) =>
   (db.forgingOps ?? []).filter((o) => o.kind === kind);
-function addOp(db: DB, op: Omit<ForgingOp, "id" | "number"> & { prefix: string }): ForgingOp {
+export function addOp(db: DB, op: Omit<ForgingOp, "id" | "number"> & { prefix: string }): ForgingOp {
   ensureForgingOps(db);
   const { prefix, ...rest } = op;
   const rec: ForgingOp = { ...rest, id: "fop-" + uid(), number: nextNum(db, prefix) };
@@ -111,7 +115,7 @@ export function heatTraceability(db: DB, heatNumber: string) {
       })));
   return {
     heatNumber: heat, lots, receivedKg, cuttings, batches, issueKg,
-    balanceKg: r3(receivedKg - issueKg),
+    balanceKg: r3([...new Set(lots.map((l) => l.itemId!))].reduce((s, id) => s + heatBalance(db, heat, id), 0)),
     goodPieces, rejectionPieces,
     yieldPct: issueKg > 0 ? r2(batches.reduce((s, b) =>
       s + b.outputs.reduce((x, o) => x + o.weightKg, 0), 0) / issueKg * 100) : 0,
@@ -144,7 +148,7 @@ export function addDie(db: DB, input: {
     itemId: input.itemId, dieId: input.code.trim().toUpperCase(),
     qty: input.lifeShots, qty2: input.currentShots ?? 0, weightKg: 0,
     amount: r2(input.cost), rate: 0,
-    data: { code: input.code.trim().toUpperCase(), name: input.name.trim(), resinkingCost: 0, resinkings: 0 },
+    data: { code: input.code.trim().toUpperCase(), name: input.name.trim() },
     note: `Die ${input.code} — life ${input.lifeShots} shots`,
     createdBy: input.createdBy,
   });
@@ -171,54 +175,27 @@ export function recordDieUsage(db: DB, input: {
 export function dieStatus(db: DB, dieCode: string) {
   const die = dieByCode(db, dieCode);
   if (!die) return null;
-  const usedShots = die.qty2 + opsOf(db, "DieUsage")
-    .filter((o) => o.dieId === die.dieId).reduce((s, o) => s + o.qty, 0);
+  // Marammat se pehle ke hits life mein nahi ginte, par lagat mein ginte hain.
+  const usage = opsOf(db, "DieUsage").filter((o) => o.dieId === die.dieId);
+  const sum = (old: boolean) => usage.filter((o) => !!o.data.beforeResinking === old).reduce((s, o) => s + o.qty, 0);
+  const usedShots = die.qty2 + sum(false), pastShots = dnum(die.data.oldShots) + sum(true);
   const lifeShots = die.qty;
   const remaining = Math.max(0, lifeShots - usedShots);
   const usedPct = lifeShots > 0 ? r2(usedShots / lifeShots * 100) : 0;
-  const totalCost = r2(die.amount + dnum(die.data.resinkingCost));
+  const repairCost = r2(dnum(die.data.resinkingCost) + opsOf(db, "DieResinking")
+    .filter((o) => o.dieId === die.dieId && o.data.party).reduce((s, o) => s + workCost(db, o), 0));
+  const totalCost = r2(die.amount + repairCost);
   return {
-    die, usedShots, lifeShots, remainingShots: remaining, usedPct,
+    die, usedShots, pastShots, lifeShots, remainingShots: remaining, usedPct, repairCost,
     alert: usedPct >= 100 ? "Die life over — re-sinking required immediately"
       : usedPct >= 80 ? "Die life 80% used — plan re-sinking" : "",
     totalCost,
-    costPerPiece: usedShots > 0 ? r2(totalCost / usedShots) : 0,
-    plannedCostPerPiece: lifeShots > 0 ? r2(totalCost / lifeShots) : 0,
+    costPerPiece: usedShots + pastShots > 0 ? r2(totalCost / (usedShots + pastShots)) : 0,
+    plannedCostPerPiece: lifeShots > 0 ? r2(totalCost / (pastShots + lifeShots)) : 0,
   };
 }
 export const dieSummary = (db: DB) =>
   opsOf(db, "Die").map((d) => dieStatus(db, d.dieId!)!).filter(Boolean);
-/** Re-sinking: kharcha accounting draft mein, life reset (naya cycle). */
-export function recordDieResinking(db: DB, input: {
-  date?: string; dieCode: string; cost: number; newLifeShots?: number; createdBy?: string;
-}): { op: ForgingOp } | { error: string } {
-  const die = dieByCode(db, input.dieCode);
-  if (!die) return { error: "Die not found." };
-  if (!(input.cost > 0)) return { error: "Enter the re-sinking cost." };
-  const date = input.date ?? todayISO();
-  die.data = {
-    ...die.data,
-    resinkingCost: r2(dnum(die.data.resinkingCost) + input.cost),
-    resinkings: dnum(die.data.resinkings) + 1,
-  };
-  die.qty2 = 0;
-  if (input.newLifeShots && input.newLifeShots > 0) die.qty = input.newLifeShots;
-  // Purane shots naye cycle mein na ginein — usage par cycle mark.
-  for (const u of opsOf(db, "DieUsage").filter((o) => o.dieId === die.dieId))
-    u.data = { ...u.data, beforeResinking: true };
-  const op = addOp(db, {
-    prefix: "DRES", kind: "DieResinking", date, dieId: die.dieId,
-    qty: 0, qty2: 0, weightKg: 0, amount: r2(input.cost), rate: 0,
-    data: {}, note: `Die ${die.dieId} re-sinking ₹${input.cost}`,
-    createdBy: input.createdBy,
-  });
-  journalDraft(db, date, `Die re-sinking ${die.dieId} — ₹${input.cost}`,
-    [L(accId(db, "5010"), input.cost, 0, "Die expense"),
-     L(accId(db, "1002"), 0, input.cost, "Payment from bank")],
-    "DieResinking", op.number);
-  return { op };
-}
-
 /* ============ 3. Kg + Piece Dual Unit ============ */
 
 export function setDualUnit(db: DB, itemId: string, input: {
@@ -259,15 +236,16 @@ export const dualUnitSummary = (db: DB) => db.items
 
 /* ============ 4. Burning Loss % Report ============ */
 
+/** Job card ke batch mein saw loss bhi juda hota hai, isliye uski limit wahi jo card par lagti hai. */
 export function burningLossReport(db: DB, targetPct = 2.5) {
-  const batches = db.forgingBatches ?? [];
+  const batches = db.forgingBatches ?? [], jobTargetPct = LIMITS.sawPct + LIMITS.burnPct;
   const row = (b: (typeof batches)[number]) => ({
     batchNumber: b.number, date: b.date, machine: b.machine ?? "-",
     operator: b.operator ?? "-", shift: b.shift ?? "-",
     issueKg: b.issueKg, burningKg: b.burningLossKg,
     burningPct: b.issueKg > 0 ? r2(b.burningLossKg / b.issueKg * 100) : 0,
     lossValue: r2(b.burningLossKg * b.rawRatePerKg),
-    overTarget: b.issueKg > 0 && b.burningLossKg / b.issueKg * 100 > targetPct,
+    overTarget: b.issueKg > 0 && b.burningLossKg / b.issueKg * 100 > (b.jobCard ? jobTargetPct : targetPct),
   });
   const rows = batches.map(row);
   const group = (key: "machine" | "operator" | "shift") => {
@@ -288,7 +266,7 @@ export function burningLossReport(db: DB, targetPct = 2.5) {
   const totalIssue = r3(rows.reduce((s, r) => s + r.issueKg, 0));
   const totalBurning = r3(rows.reduce((s, r) => s + r.burningKg, 0));
   return {
-    targetPct, rows,
+    targetPct, jobTargetPct, rows,
     byMachine: group("machine"), byOperator: group("operator"), byShift: group("shift"),
     totalIssueKg: totalIssue, totalBurningKg: totalBurning,
     overallPct: totalIssue > 0 ? r2(totalBurning / totalIssue * 100) : 0,
@@ -337,6 +315,10 @@ export function recordBilletCutting(db: DB, input: {
     : itemStockOf(db, bar.id) * (bar.weightPerPieceKg ?? 0);
   if (barStockKg < calc.totalBarKg)
     return { error: `${bar.name} stock is insufficient: ${calc.totalBarKg} kg required, ${r3(barStockKg)} kg available.` };
+  if (input.heatNumber?.trim()) {
+    const heatErr = heatProblem(db, input.heatNumber, bar.id, calc.totalBarKg);
+    if (heatErr) return { error: heatErr };
+  }
   const date = input.date ?? todayISO();
   const op = addOp(db, {
     prefix: "CUT", kind: "BilletCutting", date, itemId: billet.id,
@@ -386,9 +368,7 @@ export function recordFuelEntry(db: DB, input: {
     note: `${input.fuelType} ${input.litres} litre — ${input.productionKg} kg production`,
     createdBy: input.createdBy,
   });
-  journalDraft(db, date, `Furnace fuel ${op.number} — ${input.fuelType} ₹${cost}`,
-    [L(accId(db, "5005"), cost, 0, "Power & Fuel"),
-     L(accId(db, "1002"), 0, cost, "Bank")], "FuelEntry", op.number);
+  // Khaate mein yahan se kuch nahi: kharcha mahine ke bill se ek baar chadhta hai (lib/bills.ts).
   return {
     op,
     fuelPerKg: r3(input.litres / input.productionKg),
@@ -432,9 +412,6 @@ export function recordPowerEntry(db: DB, input: {
     note: `Power ${units} unit — ${input.productionKg} kg`,
     createdBy: input.createdBy,
   });
-  journalDraft(db, date, `Power ${op.number} — ${units} unit ₹${cost}`,
-    [L(accId(db, "5005"), cost, 0, "Power & Fuel"),
-     L(accId(db, "1002"), 0, cost, "Bank")], "PowerEntry", op.number);
   return { op, units, unitPerKg: r3(units / input.productionKg) };
 }
 export function powerReport(db: DB) {
@@ -509,62 +486,54 @@ export function pieceRateWagesDraft(db: DB, month: string, createdBy?: string) {
 
 /* ============ 8. Scrap Sale Hisaab ============ */
 
+/** Scrap ki bikri bhi aam dispatch hai: ek dispatch, ek GST invoice, wahi print aur e-way. */
 export function recordScrapSale(db: DB, input: {
   date?: string; scrapItemId: string; customerId: string; qtyKg: number;
-  ratePerKg: number; gstRate?: number; vehicle?: string; createdBy?: string;
-}): { op: ForgingOp; invoice?: Voucher } | { error: string } {
+  ratePerKg: number; gstRate?: number; vehicle?: string; transporter?: string; distanceKm?: number; createdBy?: string;
+}): { dispatch: Dispatch; invoice?: Voucher } | { error: string } {
   const scrap = itemOf(db, input.scrapItemId);
   const customer = db.customers.find((c) => c.id === input.customerId);
-  if (!scrap) return { error: "Scrap item not found." };
-  if (!customer) return { error: "Customer/party not found." };
-  if (!(input.qtyKg > 0)) return { error: "Enter scrap qty (kg)." };
+  if (!scrap || !isScrap(scrap)) return { error: "Select the scrap item." };
+  if (!customer) return { error: "Select the buyer." };
+  if (!(input.qtyKg > 0)) return { error: "Enter the scrap weight in kg." };
+  if (!(input.ratePerKg > 0)) return { error: "Enter the rate per kg." };
   const available = itemStockOf(db, scrap.id);
-  if (available < input.qtyKg)
-    return { error: `Scrap stock is insufficient: ${input.qtyKg} kg required, ${available} kg available.` };
-  const date = input.date ?? todayISO();
-  const op = addOp(db, {
-    prefix: "SSALE", kind: "ScrapSale", date, itemId: scrap.id,
-    customerId: customer.id, qty: input.qtyKg, qty2: 0, weightKg: input.qtyKg,
-    amount: r2(input.qtyKg * input.ratePerKg), rate: input.ratePerKg,
-    data: { vehicle: input.vehicle ?? "" },
-    note: `Scrap sale ${input.qtyKg} kg @ ₹${input.ratePerKg} — ${customer.name}`,
-    createdBy: input.createdBy,
-  });
-  ledger(db, date, scrap.id, op.number, "Scrap Sale", 0, input.qtyKg,
-    `${op.number} scrap bika — ${customer.name}`);
-  ensureChart(db);
-  const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
-  const firmState = db.firms?.find((f) => f.isDefault)?.stateCode || "03";
-  const g = gstSplit(op.amount, input.gstRate ?? scrap.gstRate ?? 18,
-    isInterState(customer.gst, firmState));
-  const lines: VoucherLine[] = [
-    L(party.id, Math.round(g.total), 0, `Scrap sale ${op.number}`),
-    L(accId(db, "4003"), 0, g.taxable, "Scrap Sales"),
-  ];
-  if (g.cgst) lines.push(L(accId(db, "2101"), 0, g.cgst));
-  if (g.sgst) lines.push(L(accId(db, "2102"), 0, g.sgst));
-  if (g.igst) lines.push(L(accId(db, "2103"), 0, g.igst));
-  const roundOff = r2(Math.round(g.total) - g.total);
-  if (roundOff > 0) lines.push(L(accId(db, "6008"), 0, roundOff, "Round off"));
-  if (roundOff < 0) lines.push(L(accId(db, "6008"), -roundOff, 0, "Round off"));
-  const invoice: Voucher = {
-    id: "vch-" + uid(), number: nextVoucherNumber(db, "Sales Invoice"),
-    type: "Sales Invoice", date, partyAccountId: party.id,
-    narration: `${op.number} scrap sale ${input.qtyKg} kg — ${customer.name}`,
-    lines, status: "Draft", source: "ScrapSale", sourceId: op.id,
+  if (available < input.qtyKg) return { error: `Only ${available} kg of ${scrap.name} is in stock.` };
+  const date = input.date ?? todayISO(), number = nextNum(db, "DSP");
+  const dispatch: Dispatch = {
+    id: "dsp-" + uid(), number, date, customerId: customer.id, orderNumber: number,
+    lines: [{ itemId: scrap.id, qty: r3(input.qtyKg), serials: [], rate: r2(input.ratePerKg),
+      gstRate: input.gstRate ?? scrap.gstRate ?? 18, weightKg: r3(input.qtyKg) }],
+    transporter: input.transporter?.trim() || "-", lrNumber: "-", vehicle: input.vehicle?.trim().toUpperCase() || "-",
+    invoiced: false, ewayDistanceKm: input.distanceKm || undefined, createdBy: input.createdBy,
   };
-  if (!validateVoucher(db, invoice)) db.vouchers.unshift(invoice);
-  return { op, invoice };
+  stampFirm(db, dispatch);
+  db.dispatches.unshift(dispatch);
+  ledger(db, date, scrap.id, number, "Dispatch", 0, input.qtyKg, `${customer.name} · scrap sale`);
+  const billed = createDispatchInvoice(db, dispatch.id, { date });
+  if ("error" in billed) return billed;
+  return { dispatch, invoice: billed.voucher };
 }
+const isScrap = (i?: Item) => i?.forgingKind === "Scrap" || i?.forgingKind === "Iron Dust";
 /** Scrap bana vs bika vs stock — farak bada ho to chori flag. */
 export function scrapSaleReport(db: DB) {
-  const sales = opsOf(db, "ScrapSale");
-  const soldKg = r3(sales.reduce((s, o) => s + o.qty, 0));
+  // Dispatch screen se bika scrap bhi yahin gina jaata hai.
+  const sales = [
+    ...db.dispatches.flatMap((d) => d.lines.filter((l) => isScrap(itemOf(db, l.itemId))).map((l) => ({
+      number: d.number, date: d.date, kg: l.qty, amount: r2(l.qty * (l.rate ?? 0)), customerId: d.customerId,
+      dispatchId: d.id as string | undefined, invoiceNumber: d.invoiceNumber }))),
+    ...opsOf(db, "ScrapSale").map((o) => ({ number: o.number, date: o.date, kg: o.qty, amount: o.amount,
+      customerId: o.customerId, dispatchId: undefined, invoiceNumber: undefined })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const soldKg = r3(sales.reduce((s, o) => s + o.kg, 0));
   const income = r2(sales.reduce((s, o) => s + o.amount, 0));
-  const generatedKg = r3((db.forgingBatches ?? []).reduce((s, b) => s + b.scrapKg + b.dustKg, 0)
+  const scrapItems = db.items.filter(isScrap), ids = new Set(scrapItems.map((i) => i.id));
+  // Job card ka scrap stock entry se gino: chalte job ka scrap abhi batch mein nahi hota.
+  const cards = new Set(opsOf(db, "JobCard").map((o) => o.number));
+  const generatedKg = r3((db.forgingBatches ?? []).filter((b) => !b.jobCard).reduce((s, b) => s + b.scrapKg + b.dustKg, 0)
+    + db.ledger.filter((e) => cards.has(e.docNumber) && ids.has(e.itemId)).reduce((s, e) => s + e.qtyIn, 0)
     + opsOf(db, "BilletCutting").reduce((s, o) =>
       s + dnum(o.data.remnantKg) + dnum(o.data.cuttingLossKg), 0));
-  const scrapItems = db.items.filter((i) => i.forgingKind === "Scrap" || i.forgingKind === "Iron Dust");
   const stockKg = r3(scrapItems.reduce((s, i) => s + itemStockOf(db, i.id), 0));
   const unexplainedKg = r3(generatedKg - soldKg);
   return {
@@ -612,16 +581,22 @@ export function downtimeReport(db: DB) {
 export function recordHeatTreatment(db: DB, input: {
   date?: string; partyName: string; itemId: string; qty: number; weightKg: number;
   process: string; ratePerKg: number; expectedReturnDate: string;
-  heatNumber?: string; createdBy?: string;
+  heatNumber?: string; jobCard?: string; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
   if (!input.partyName?.trim()) return { error: "Enter the heat treatment party name." };
   if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.qty > 0) || !(input.weightKg > 0)) return { error: "Enter both qty and weight." };
   const date = input.date ?? todayISO();
   const charges = r2(input.weightKg * input.ratePerKg);
+  if (!input.jobCard) {
+    const outside = opsOf(db, "HeatTreatment").filter((o) => o.itemId === input.itemId && !o.batchNumber)
+      .reduce((s, o) => s + o.qty - dnum(o.data.returnedQty), 0);
+    const free = r3(itemStockOf(db, input.itemId) - outside);
+    if (input.qty > free) return { error: `Only ${Math.max(0, free)} pieces are in the factory, ${input.qty} cannot be sent.` };
+  }
   const op = addOp(db, {
     prefix: "HT", kind: "HeatTreatment", date, status: "Sent",
-    itemId: input.itemId, heatNumber: input.heatNumber?.trim().toUpperCase(),
+    itemId: input.itemId, heatNumber: input.heatNumber?.trim().toUpperCase(), batchNumber: input.jobCard,
     qty: input.qty, qty2: 0, weightKg: input.weightKg,
     amount: charges, rate: input.ratePerKg,
     data: {
@@ -632,11 +607,21 @@ export function recordHeatTreatment(db: DB, input: {
     note: `${input.process} — ${input.qty} pc / ${input.weightKg} kg to ${input.partyName}`,
     createdBy: input.createdBy,
   });
-  journalDraft(db, date, `Heat treatment charges accrual ${op.number} — ${input.partyName}`,
-    [L(accId(db, "5003"), charges, 0, "Job-work charges"),
-     L(accId(db, "2401"), 0, charges, "Job-work payable")],
-    "HeatTreatment", op.number);
   return { op };
+}
+/** Store Keeper ke bheje maal par usi party ka pichhla rate server lagata hai. */
+export function priceMaskedHeatTreatment(prev: DB, next: DB) {
+  const known = new Set((prev.forgingOps ?? []).map((o) => o.id));
+  for (const op of opsOf(next, "HeatTreatment")) {
+    if (known.has(op.id) || op.rate) continue;
+    const last = opsOf(prev, "HeatTreatment").find((o) => o.rate > 0 &&
+      dstr(o.data.partyName).toLowerCase() === dstr(op.data.partyName).toLowerCase());
+    if (last) setHeatTreatmentRate(op, last.rate);
+  }
+}
+/** Store Keeper rate nahi jaanta: maal wapas aate waqt Manager rate bhar de. */
+export function setHeatTreatmentRate(op: ForgingOp, ratePerKg: number) {
+  op.rate = ratePerKg; op.amount = r2(op.weightKg * ratePerKg);
 }
 export function returnHeatTreatment(db: DB, input: {
   opId: string; returnedQty: number; returnedWeightKg: number; rejectedQty?: number;
@@ -683,7 +668,7 @@ export function itc04Report(db: DB, period?: string) {
       returnedQty: c.lines.reduce((s, l) => s + l.returnedQty, 0),
       pendingQty: c.lines.reduce((s, l) => s + l.qty - l.returnedQty - l.scrappedQty, 0),
       expectedReturnDate: c.expectedReturnDate, overdueDays: 0,
-      charges: c.machiningBillAmount ?? 0,
+      charges: challanBill(db, c)?.amount ?? 0,
     }));
   const all = [...rows, ...challanRows];
   return {
@@ -699,12 +684,16 @@ export function recordHardnessTest(db: DB, input: {
   date?: string; itemId: string; batchNumber?: string; heatNumber?: string;
   reading: number; unit: "HRC" | "BHN"; minLimit: number; maxLimit: number;
   mpiResult?: "Pass" | "Fail" | "Not Done"; testedBy?: string; createdBy?: string;
+  /** Sabse zyada reading, kitne piece jaanche, crack kaise dekha, drawing se naap. */
+  high?: number; tested?: number; method?: string; size?: string;
 }): { op: ForgingOp; pass: boolean } | { error: string } {
   if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.reading > 0) || !(input.maxLimit > input.minLimit))
     return { error: "Enter a valid hardness reading and limits." };
-  const pass = input.reading >= input.minLimit && input.reading <= input.maxLimit
-    && input.mpiResult !== "Fail";
+  const high = input.high ?? input.reading;
+  if (high < input.reading) return { error: "The highest reading cannot be below the lowest." };
+  const pass = input.reading >= input.minLimit && high <= input.maxLimit
+    && input.mpiResult !== "Fail" && input.size !== "Not OK";
   const op = addOp(db, {
     prefix: "QC", kind: "HardnessTest", date: input.date ?? todayISO(),
     status: pass ? "Pass" : "Fail", itemId: input.itemId,
@@ -713,8 +702,10 @@ export function recordHardnessTest(db: DB, input: {
     data: {
       unit: input.unit, minLimit: input.minLimit, maxLimit: input.maxLimit,
       mpiResult: input.mpiResult ?? "Not Done", testedBy: input.testedBy ?? "",
+      ...(input.high !== undefined ? { high: input.high } : {}), ...(input.tested ? { tested: input.tested } : {}),
+      ...(input.method ? { method: input.method } : {}), ...(input.size ? { size: input.size } : {}),
     },
-    note: `Hardness ${input.reading} ${input.unit} (limit ${input.minLimit}-${input.maxLimit}) — ${pass ? "PASS" : "FAIL"}`,
+    note: `Hardness ${input.reading}${high > input.reading ? ` to ${high}` : ""} ${input.unit} (limit ${input.minLimit}-${input.maxLimit}) — ${pass ? "PASS" : "FAIL"}`,
     createdBy: input.createdBy,
   });
   return { op, pass };
@@ -729,30 +720,11 @@ export function hardnessReport(db: DB) {
 }
 /** Fail lot dispatch block: batch/heat ka aakhri test fail ho to roko. */
 export function dispatchHardnessBlock(db: DB, batchNumber?: string, heatNumber?: string) {
-  const tests = opsOf(db, "HardnessTest").filter((t) =>
-    (batchNumber && t.batchNumber === batchNumber) ||
-    (heatNumber && t.heatNumber === heatNumber.toUpperCase()));
-  if (!tests.length) return "";
-  const failed = tests.find((t) => t.status === "Fail");
+  const failed = lotFail(db, batchNumber) ?? heatOnlyFail(db, heatNumber);
   return failed
     ? `Hardness FAIL (${failed.number}: ${failed.note}) — this lot cannot be dispatched, clear quality first.`
     : "";
 }
-export function hardnessCertificate(db: DB, opId: string) {
-  const t = opsOf(db, "HardnessTest").find((o) => o.id === opId);
-  if (!t) return null;
-  const item = itemOf(db, t.itemId);
-  return {
-    certificateNumber: t.number, date: t.date,
-    itemCode: item?.code ?? "-", itemName: item?.name ?? "-",
-    batchNumber: t.batchNumber ?? "-", heatNumber: t.heatNumber ?? "-",
-    reading: t.qty, unit: dstr(t.data.unit),
-    limit: `${dnum(t.data.minLimit)} - ${dnum(t.data.maxLimit)} ${dstr(t.data.unit)}`,
-    mpiResult: dstr(t.data.mpiResult), result: t.status,
-    testedBy: dstr(t.data.testedBy),
-  };
-}
-
 /* ============ 14. Customer-wise Grade Rate ============ */
 
 export function setCustomerGradeRate(db: DB, input: {
@@ -785,55 +757,13 @@ export function customerGradeRate(db: DB, customerId: string, itemId: string, gr
   return grade?.saleRate ?? 0;
 }
 
-/* ============ 15. Maintenance Schedule ============ */
+/* ============ 15. Maintenance Schedule: lib/shop-floor.ts ============ */
 
-export function addMaintenance(db: DB, input: {
-  machine: string; task: string; dueDate: string; dueShots?: number;
-  estimatedCost?: number; createdBy?: string;
-}): { op: ForgingOp } | { error: string } {
-  if (!input.machine?.trim() || !input.task?.trim() || !input.dueDate)
-    return { error: "Machine, task and due date are compulsory." };
-  const op = addOp(db, {
-    prefix: "MAINT", kind: "Maintenance", date: todayISO(), status: "Due",
-    machine: input.machine.trim(), qty: input.dueShots ?? 0, qty2: 0, weightKg: 0,
-    amount: r2(input.estimatedCost ?? 0), rate: 0,
-    data: { task: input.task.trim(), dueDate: input.dueDate },
-    note: `${input.machine} — ${input.task}, due ${input.dueDate}`,
-    createdBy: input.createdBy,
-  });
-  return { op };
-}
-export function completeMaintenance(db: DB, input: {
-  opId: string; cost: number; downtimeHours?: number; nextDueDate?: string;
-}): { op: ForgingOp } | { error: string } {
-  const op = opsOf(db, "Maintenance").find((o) => o.id === input.opId);
-  if (!op) return { error: "Maintenance record not found." };
-  if (op.status === "Done") return { error: "This maintenance is already done." };
-  op.status = "Done";
-  op.amount = r2(input.cost);
-  op.data = {
-    ...op.data, completedAt: todayISO(),
-    downtimeHours: input.downtimeHours ?? 0,
-  };
-  if (input.cost > 0) journalDraft(db, todayISO(),
-    `Maintenance ${op.number} — ${op.machine} ${dstr(op.data.task)}`,
-    [L(accId(db, "6006"), input.cost, 0, "Repairs & Maintenance"),
-     L(accId(db, "1002"), 0, input.cost, "Bank")], "Maintenance", op.number);
-  if (input.nextDueDate)
-    addMaintenance(db, {
-      machine: op.machine ?? "", task: dstr(op.data.task),
-      dueDate: input.nextDueDate, dueShots: op.qty,
-    });
-  return { op };
-}
 export function maintenanceAlerts(db: DB, today = todayISO()) {
-  return opsOf(db, "Maintenance")
-    .filter((o) => o.status !== "Done")
-    .map((o) => ({
-      op: o, dueDate: dstr(o.data.dueDate),
-      daysLeft: Math.floor((Date.parse(dstr(o.data.dueDate)) - Date.parse(today)) / 86400000),
-    }))
-    .sort((a, b) => a.daysLeft - b.daysLeft);
+  return servicesOf(db).map((o) => ({
+    op: o, dueDate: dstr(o.data.dueDate),
+    daysLeft: Math.floor((Date.parse(dstr(o.data.dueDate)) - Date.parse(today)) / 86400000),
+  }));
 }
 
 /* ============ 16. Weighbridge Slip ============ */
@@ -1248,6 +1178,7 @@ export function seedForgingModules(db: DB) {
     pieces: batch?.outputs.reduce((s, o) => s + o.qty, 0) ?? 230,
     machine: batch?.machine,
   });
+  const goods = db.dispatches[0]?.number; // scrap ki bikri se pehle wala maal ka dispatch
   // 8 Scrap sale
   if (scrap && customer && itemStockOf(db, scrap.id) > 120)
     recordScrapSale(db, {
@@ -1268,7 +1199,7 @@ export function seedForgingModules(db: DB) {
     mpiResult: "Pass", testedBy: "QC Demo",
   });
   recordHardnessTest(db, {
-    itemId: output.id, batchNumber: batch?.number, heatNumber: "H-2482",
+    itemId: output.id, heatNumber: "H-2482",
     reading: 31, unit: "HRC", minLimit: 35, maxLimit: 42,
     mpiResult: "Pass", testedBy: "QC Demo",
   });
@@ -1280,24 +1211,17 @@ export function seedForgingModules(db: DB) {
       rate: aGrade.saleRate || 700,
     });
   // 15 Maintenance
-  addMaintenance(db, {
-    machine: db.machines?.[0] ?? "Hammer-1", task: "Hammer oil + guide check",
-    dueDate: today, estimatedCost: 4500,
-  });
-  addMaintenance(db, {
-    machine: "Furnace-1", task: "Burner cleaning",
-    dueDate: new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 10),
-    estimatedCost: 3000,
-  });
+  if (!db.machines?.length) db.machines = ["Hammer-1"];
+  planService(db, { machine: db.machines[0], task: "Oil and guide check", due: today, days: 30 });
   // 16 Weighbridge
   recordWeighbridge(db, {
     vehicle: "PB10-DEMO-1234", grossKg: 8420, tareKg: 3120,
     invoiceWeightKg: 5280, partyName: customer?.name,
-    docNumber: db.dispatches[0]?.number,
+    docNumber: goods,
   });
   // 17 Freight
   recordFreight(db, {
-    transporter: "Demo Transport Co.", dispatchNumber: db.dispatches[0]?.number,
+    transporter: "Demo Transport Co.", dispatchNumber: goods,
     weightKg: 5300, freightAmount: 9500, tdsRate: 1, paidBy: "Us",
   });
   // 18 Tool room

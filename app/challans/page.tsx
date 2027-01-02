@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore, uid, nextNumber, addLedger, stockOf } from "@/lib/store";
 import { challanPending } from "@/lib/phase2";
+import { challanBill } from "@/lib/bills";
 import { fmtDate, inr, todayISO } from "@/lib/types";
 import { Badge, Field, statusTone } from "@/components/ui";
 import PhotoAttach from "@/components/PhotoAttach";
@@ -280,17 +281,12 @@ export default function Challans() {
                   {c.kind === "Returnable" && c.status !== "Closed" && role !== "purchase" &&
                     <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => { setR({ ...r, challanId: c.id }); scrollToId("challan-return"); setMsg(`${c.number} selected — enter the accepted/scrapped quantity in Material Received Back above.`); }}>Receive Back</button></div>}
                   <div style={{ marginTop: 6 }}><PhotoAttach docType="challan" docId={c.id} label="Challan/return photo" /></div>
-                  {c.purpose === "Job Work" && <div className="muted">{c.machiningBillReceived
-                    ? `Machining bill ${c.machiningBillNumber} · ${inr(c.machiningBillAmount ?? 0)}`
-                    : <span className="stock-low">Machining bill pending</span>}
-                    {!c.machiningBillReceived && <button className="btn btn-sm btn-ghost" onClick={() => {
-                      const num = window.prompt("Machining bill number:"); if (!num) return;
-                      const amt = window.prompt("Bill amount (₹):", "0");
-                      done(act((d) => { const ch = d.challans.find((y) => y.id === c.id); if (!ch) return "Not found.";
-                        ch.machiningBillNumber = num; ch.machiningBillAmount = +(amt || 0);
-                        ch.machiningBillDate = todayISO(); ch.machiningBillReceived = true; }),
-                        "Machining bill recorded against challan.");
-                    }}>Record Bill</button>}</div>}
+                  {c.purpose === "Job Work" && <div className="muted">{(() => {
+                    const bill = challanBill(db, c);
+                    if (bill) return `Bill ${bill.number}${role === "manager" ? `, ${inr(bill.amount)}` : ""}`;
+                    return <><span className="stock-low">Bill not entered</span>{" "}
+                      {role === "manager" && c.lines.some((l) => l.returnedQty > 0) && <Link className="btn btn-sm btn-ghost" href="/accounts?tab=Bills">Enter bill</Link>}</>;
+                  })()}</div>}
                   {c.rejectionId && <div className="muted">Rejection return: {db.rejections.find((r) => r.id === c.rejectionId)?.number}</div>}
                 </td></tr>))}
             </tbody></table></div>

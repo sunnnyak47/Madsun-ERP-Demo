@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = decodeURIComponent(new URL("..", import.meta.url).pathname);
 const out = mkdtempSync(join(tmpdir(), "madsun-interconnection-"));
 spawnSync("npx", ["tsc",
   "lib/server-state.ts", "lib/accounting.ts", "lib/owner-control.ts",
@@ -264,6 +264,43 @@ console.log("5. Daily consolidated stock journal");
   check("Return: stock Dr, WIP Cr (ulta)",
     !!rv && line(db2, rv, "1201")?.debit === 10 * item.rate &&
     line(db2, rv, "1202")?.credit === 10 * item.rate);
+}
+
+console.log("6. Rejection aur consumable ka paisa do baar nahi");
+{
+  const po4 = base().pos.find((p) => p.id === "po4"), rate = po4.lines.find((l) => l.itemId === "i1")?.rate ?? base().items.find((i) => i.id === "i1").rate;
+  const bill = (qty) => Math.round(qty * rate * 1.18);
+  const owed = (db, ids) => db.vouchers.filter((v) => ids.includes(v.sourceId)).flatMap((v) => v.lines.map((l) => [v, l]))
+    .filter(([v, l]) => l.accountId === v.partyAccountId).reduce((t, [, l]) => t + l.credit - l.debit, 0);
+  const receive = (db) => {
+    db.grns.push({ id: "grn-r", number: "GRN-R", date: "2026-12-29", poId: "po4", gateEntryId: "gate-r", billReceived: false, lines: [{ itemId: "i1", acceptedQty: 90, rejectedQty: 10 }] });
+    db.rejections.push({ id: "rej-r", number: "REJ-R", date: "2026-12-29", grnId: "grn-r", poId: "po4", lines: [{ itemId: "i1", qty: 10, fault: "Crack" }] });
+  };
+  const db = base(); receive(db); A.runAccountingAuto(db);
+  check("100 aaye, 10 reject: supplier ko 90 ka paisa", Math.abs(owed(db, ["grn-r", "rej-r"]) - bill(90)) <= 2, `${owed(db, ["grn-r", "rej-r"])} vs ${bill(90)}`);
+  const grn = db.grns.find((g) => g.id === "grn-r"); grn.billReceived = true; grn.billNumber = "B-100"; grn.billAmount = bill(100); A.runAccountingAuto(db);
+  check("supplier ka poore 100 ka bill mismatch nahi", db.vouchers.find((v) => v.sourceId === "grn-r").amountMismatch === false);
+  db.grns.push({ id: "grn-r2", number: "GRN-R2", date: "2026-12-30", poId: "po4", gateEntryId: "gate-r2", billReceived: false, lines: [{ itemId: "i1", acceptedQty: 10, rejectedQty: 0 }] });
+  A.runAccountingAuto(db);
+  check("replacement ke baad poore 100 ka paisa", Math.abs(owed(db, ["grn-r", "rej-r", "grn-r2"]) - bill(100)) <= 2, `${owed(db, ["grn-r", "rej-r", "grn-r2"])} vs ${bill(100)}`);
+  // Purana voucher jo sirf accept maal ka bana tha
+  const old = base(); receive(old); const rej = old.rejections.pop(); old.grns.find((g) => g.id === "grn-r").lines[0].rejectedQty = 0; A.runAccountingAuto(old);
+  old.grns.find((g) => g.id === "grn-r").lines[0].rejectedQty = 10; old.rejections.push(rej); A.runAccountingAuto(old);
+  check("purane GRN voucher se reject dobara nahi katta", !old.vouchers.some((v) => v.sourceId === "rej-r") && Math.abs(owed(old, ["grn-r"]) - bill(90)) <= 2);
+}
+{
+  const db = base(), con = db.items.find((i) => i.category === "Consumable"), po = db.pos[0];
+  db.grns.push({ id: "grn-c", number: "GRN-C", date: "2027-02-01", poId: po.id, gateEntryId: "gate-c", billReceived: false, lines: [{ itemId: con.id, acceptedQty: 4, rejectedQty: 0 }] });
+  A.runAccountingAuto(db);
+  const buy = db.vouchers.find((v) => v.sourceId === "grn-c");
+  check("consumable kharidna stock hai, kharcha nahi", !!line(db, buy, "1201")?.debit && !line(db, buy, "5012"));
+  db.movements.push({ id: "mov-c", number: "ISS-C", date: "2027-02-02", type: "Consumable Issue", itemId: con.id, qty: 4 });
+  const pack = { ...con, id: "pack-x", code: "PACK-X", forgingKind: "Packing", rate: 20 }; db.items.push(pack);
+  db.movements.push({ id: "mov-p", number: "ISS-P", date: "2027-02-03", type: "Consumable Issue", itemId: "pack-x", qty: 5 });
+  A.runAccountingAuto(db);
+  const use = db.vouchers.find((v) => v.source === "StockIssueDaily" && v.date === "2027-02-02"), box = db.vouchers.find((v) => v.source === "StockIssueDaily" && v.date === "2027-02-03");
+  check("kharcha issue par, ek hi baar", line(db, use, "5012")?.debit === A.r2(4 * con.rate));
+  check("dabbe apne packing stock se nikalte hain", line(db, box, "1205")?.credit === 100 && !line(db, box, "1201"));
 }
 
 console.log(`\nInterconnection: ${pass} pass, ${fail} fail`);

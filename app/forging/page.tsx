@@ -4,6 +4,7 @@ import { useStore } from "@/lib/store";
 import { fmtDate, inr, todayISO } from "@/lib/types";
 import { Badge, Field } from "@/components/ui";
 import ForgingModules from "@/components/ForgingModules";
+import { diesFor } from "@/lib/shop-floor";
 import {
   addGrade, bomForgingCalc, correctBillGrade, gradeLabel, gradeStockOf,
   gradeStockSummary, gstr2bMatch, importGstr2b, itemStockOf,
@@ -84,7 +85,7 @@ export default function ForgingPage() {
       vehicle: s.vehicle, transporter: s.transporter, createdBy: user?.username,
     });
     if ("error" in r) return r.error;
-  }), "Sale recorded — dispatch created, stock deducted from the same grade, bag counting on the dispatch, sales invoice draft in Accounts.");
+  }), "Sale recorded — dispatch created, stock deducted from the same grade, bag counting on the dispatch, tax invoice created (print it from the Dispatch page), voucher draft in Accounts.");
   const [ret, setRet] = useState({ qty: "", reason: "" });
   const saveReturn = () => done(act((d) => {
     if (!isManager) return "Only the Manager records sales returns.";
@@ -232,7 +233,7 @@ export default function ForgingPage() {
             <input type="number" value={p.issueKg}
               onChange={(e) => setP({ ...p, issueKg: e.target.value })} /></Field>
           <Field label="Output item (pieces produced)">
-            <select value={p.outputItemId} onChange={(e) => setP({ ...p, outputItemId: e.target.value })}>
+            <select value={p.outputItemId} onChange={(e) => setP({ ...p, outputItemId: e.target.value, dieId: "" })}>
               <option value="">Select</option>
               {outputItems.map((i) => <option key={i.id} value={i.id}>
                 {i.code} — {i.name}{i.weightPerPieceKg ? ` (${i.weightPerPieceKg} kg/pc)` : " (enter kg/pc in item master)"}</option>)}
@@ -270,8 +271,8 @@ export default function ForgingPage() {
             <input value={p.heatNumber} placeholder="H-2481"
               onChange={(e) => setP({ ...p, heatNumber: e.target.value })} /></Field>
           <Field label="Die code (shots increase automatically)">
-            <input value={p.dieId} placeholder="DIE-01"
-              onChange={(e) => setP({ ...p, dieId: e.target.value })} /></Field>
+            <select value={p.dieId} onChange={(e) => setP({ ...p, dieId: e.target.value })}><option value="">No die</option>
+              {diesFor(db, p.outputItemId).map((o) => <option key={o.id} value={o.dieId}>{o.dieId}, {String(o.data.name)}</option>)}</select></Field>
           <Field label="Shift">
             <select value={p.shift} onChange={(e) => setP({ ...p, shift: e.target.value })}>
               <option>Day</option><option>Night</option>

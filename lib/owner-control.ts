@@ -1,9 +1,11 @@
+import { openFails } from "./lot-hold.ts";
+import { dieState, stopHours } from "./shop-floor.ts";
 import type { DB, Item } from "./types.ts";
 import { fmtDate, inr, isOpenPO, todayISO } from "./types.ts";
 import { draftSummary, paymentDue } from "./accounting.ts";
 import { dispatchValue, ewayAlerts, orderBook, orderOverdueDays, orderPendingTaxable } from "./sales.ts";
 import {
-  burningLossReport, dieSummary, hardnessReport, maintenanceAlerts,
+  burningLossReport, dieSummary, maintenanceAlerts, opsOf,
 } from "./forging-modules.ts";
 
 /**
@@ -494,13 +496,20 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
   });
 
   // Forging 21 modules alerts: die life, maintenance, hardness fail, burning.
-  const dieAlerts = dieSummary(db).filter((d) => d.usedPct >= 80);
+  const dieAlerts = dieSummary(db).filter((d) => ["Plan repair", "Life finished"].includes(dieState(db, d.die.dieId!)));
   if (dieAlerts.length) rows.push({
     key: "die-life",
     title: `Die life ending — ${dieAlerts.length} dies at 80%+ use`,
     detail: dieAlerts.map((d) => `${d.die.dieId} ${d.usedPct}% (${d.remainingShots} shots left)`).join(" · "),
-    value: null, days: 0, href: "/forging", action: "Plan re-sinking",
+    value: null, days: 0, href: "/machines", action: "Plan repair",
     tone: dieAlerts.some((d) => d.usedPct >= 100) ? "red" : "amber",
+  });
+  const stops = opsOf(db, "Breakdown").filter((o) => o.status === "Stopped");
+  if (stops.length) rows.push({
+    key: "machine-stopped",
+    title: `Machine stopped — ${stops.length}`,
+    detail: stops.map((o) => `${o.machine}: ${String(o.data.reason)} (${stopHours(o)} hours)`).join(" · "),
+    value: null, days: Math.floor(Math.max(...stops.map((o) => stopHours(o))) / 24), href: "/machines", action: "See machine", tone: "red",
   });
   const maintDue = maintenanceAlerts(db, today).filter((m) => m.daysLeft <= 3);
   if (maintDue.length) rows.push({
@@ -509,16 +518,16 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     detail: maintDue.map((m) => `${m.op.machine} ${String(m.op.data.task ?? "")} (${m.daysLeft <= 0 ? "due now" : m.daysLeft + " days"})`).join(" · "),
     value: maintDue.reduce((sum, m) => sum + m.op.amount, 0),
     days: Math.max(0, ...maintDue.map((m) => -m.daysLeft)),
-    href: "/forging", action: "View maintenance",
+    href: "/machines", action: "View service",
     tone: maintDue.some((m) => m.daysLeft <= 0) ? "red" : "amber",
   });
-  const hardness = hardnessReport(db);
-  if (hardness.fail > 0) rows.push({
+  const fails = openFails(db);
+  if (fails.length) rows.push({
     key: "hardness-fail",
-    title: `Hardness FAIL — ${hardness.fail} lot dispatch block`,
-    detail: hardness.tests.filter((t) => t.status === "Fail")
+    title: `Hardness FAIL — ${fails.length} lot dispatch block`,
+    detail: fails
       .map((t) => `${t.number} ${t.note}`).join(" · "),
-    value: null, days: 0, href: "/forging", action: "View quality", tone: "red",
+    value: null, days: 0, href: "/quality", action: "View quality", tone: "red",
   });
   const burning = burningLossReport(db);
   if (burning.overTargetCount > 0) rows.push({

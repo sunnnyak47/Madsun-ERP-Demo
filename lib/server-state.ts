@@ -1,3 +1,7 @@
+import { gradeStockOf, itemStockOf, priceMaskedBatches } from "./forging.ts";
+import { priceMaskedHeatTreatment } from "./forging-modules.ts";
+import { jobCardProblem } from "./job-card.ts";
+import { heatBalance, heatLots, heatOnlyFail, holdProblem, testPasses } from "./lot-hold.ts";
 import type { Pool, PoolClient } from "pg";
 import { createHash, randomUUID } from "crypto";
 import type { DB, Role } from "./types";
@@ -6,7 +10,11 @@ import { planImport, type ImportPlan, type SheetRows } from "./import";
 import { seedDB } from "./seed";
 import { getPool } from "./db";
 import { normalizeDB, runAutoPR } from "./phase2";
-import { AUTO_DRAFT_SOURCES, runAccountingAuto, validateVoucher } from "./accounting";
+import { runAccountingAuto, validateVoucher } from "./accounting";
+import { billProblem } from "./bills";
+import { floorProblem } from "./shop-floor";
+import { runJobAccounts } from "./job-accounts";
+import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
   relationalCounts, stateCounts, syncRelational,
@@ -124,7 +132,7 @@ export async function loadState(): Promise<ServerState> {
     await client.query("BEGIN");
     const { db, version } = await currentState(client);
     const beforeAutoPR: DB = JSON.parse(JSON.stringify(db));
-    const created = [...runAutoPR(db), ...runAccountingAuto(db)];
+    const created = [...runAutoPR(db), ...runAccountingAuto(db), ...runJobAccounts(db)];
     let v = version;
     if (created.length) {
       fixCounters(db);
@@ -190,6 +198,8 @@ export function maskForRole(db: DB, role: Role): DB {
   // accounts dikhte hain — sales, P&L, bank balance nahi.
   // Sales order mein customer + rate + advance hai — Manager-only.
   copy.salesOrders = [];
+  // Tax invoice ki copy mein customer + rate dono hain.
+  for (const d of copy.dispatches) delete d.invoice;
   // Forging: bill correction + GSTR-2B Manager-only. Store Keeper ko
   // grade rate / batch cost nahi dikhta (rate masking wala niyam).
   copy.billCorrections = [];
@@ -207,8 +217,8 @@ export function maskForRole(db: DB, role: Role): DB {
     for (const o of copy.forgingOps ?? []) { o.amount = 0; o.rate = 0; }
   }
   {
-    // Customer grade rate Manager-only (customer data wala niyam).
-    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate");
+    // Customer ka rate aur party ke bill Manager-only.
+    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind));
   }
   if (role === "store_keeper") {
     copy.accounts = []; copy.vouchers = []; copy.fixedAssets = [];
@@ -223,6 +233,8 @@ export function maskForRole(db: DB, role: Role): DB {
   }
   return copy;
 }
+
+const MANAGER_OPS = new Set(["CustomerGradeRate", "ServiceBill"]);
 
 function restoreCustomers(prev: DB, next: DB) {
   next.customers = JSON.parse(JSON.stringify(prev.customers));
@@ -267,11 +279,19 @@ function customerTamperCheck(prev: DB, next: DB, role: Role): string | null {
 }
 /** Non-manager save par accounting server se restore — browser se hisaab nahi badlega. */
 function restoreSalesOrders(prev: DB, next: DB) {
+  const invoices = new Map(prev.dispatches.map((d) => [d.id, d.invoice]));
+  for (const d of next.dispatches) {
+    if (invoices.get(d.id)) d.invoice = JSON.parse(JSON.stringify(invoices.get(d.id)));
+    else delete d.invoice;
+  }
   next.salesOrders = JSON.parse(JSON.stringify(prev.salesOrders ?? []));
 }
-// Auto draft sources (forging + accounting interconnection) — non-manager
-// save par naye auto draft restore mein udne nahi chahiye.
-const FORGING_DRAFT_SOURCES = AUTO_DRAFT_SOURCES;
+const FORGING_DRAFT_SOURCES = new Set([
+  "ForgingBatch", "Packing", "GradeSale", "GradeSaleCOGS",
+  "RejectionResale", "GradeReturn", "GradeReturnCOGS",
+  "GradeTransfer", "ScrapTransfer",
+  "PieceRateWages", "Freight",
+]);
 function restoreAccounting(prev: DB, next: DB) {
   next.accounts = JSON.parse(JSON.stringify(prev.accounts ?? []));
   // Forging production store keeper bhi daal sakta hai — uske auto
@@ -309,11 +329,11 @@ function restoreForgingConfig(prev: DB, next: DB) {
       b.outputs = JSON.parse(JSON.stringify(old.outputs));
     }
   }
-  // Customer grade rate Manager-only — non-manager save par restore.
-  const prevRateOps = (prev.forgingOps ?? []).filter((o) => o.kind === "CustomerGradeRate");
+  // Manager-only entries — non-manager save par restore.
+  const prevRateOps = (prev.forgingOps ?? []).filter((o) => MANAGER_OPS.has(o.kind));
   next.forgingOps = [
     ...JSON.parse(JSON.stringify(prevRateOps)),
-    ...(next.forgingOps ?? []).filter((o) => o.kind !== "CustomerGradeRate"),
+    ...(next.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind)),
   ];
   const prevOp = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
   for (const o of next.forgingOps ?? []) {
@@ -369,7 +389,7 @@ export async function saveState(
       }
       if (role !== "manager") { restoreCustomers(prev, next); restoreAccounting(prev, next); restoreSalesOrders(prev, next); restoreForgingConfig(prev, next); }
     }
-    if (role === "store_keeper" && !reset) restoreRates(prev, next);
+    if (role === "store_keeper" && !reset) { restoreRates(prev, next); priceMaskedBatches(prev, next); priceMaskedHeatTreatment(prev, next); }
     if (!reset && actor) stampActor(prev, next, actor);
     if (!reset) {
       const problem = validateTransition(prev, next, role);
@@ -379,6 +399,7 @@ export async function saveState(
       }
       runAutoPR(next);
       runAccountingAuto(next);
+      runJobAccounts(next);
     } else {
       const problem = validateTransition(next, next, role);
       if (problem) {
@@ -1002,7 +1023,9 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
   for (const [label, before, after] of collections) {
     const afterIds = new Set(after.map((x) => x.id));
     for (const old of before)
-      if (!afterIds.has(old.id))
+      if (!afterIds.has(old.id) &&
+          // Draft khaate mein nahi gina jaata: Manager use hata sakta hai.
+          !(label === "voucher" && role === "manager" && (old as { status?: string }).status === "Draft"))
         return `A ${label} cannot be deleted. Deactivate it or post a reversal/cancel entry instead.`;
     const seen = new Set<string>();
     for (const x of after) {
@@ -1062,8 +1085,17 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     const newCorr = (next.billCorrections ?? []).filter((c) => !prevCorr.has(c.id));
     for (const old of prev.dispatches) {
       const cur = map.get(old.id)!;
-      const allowed = ["invoiced", "invoiceNumber", "invoicedDate",
-        "ewayBillNumber", "ewayValidTill", "ewayDistanceKm", "transporterId"];
+      const billing = ["invoiced", "invoiceNumber", "invoicedDate", "invoice"];
+      const bill = (d: typeof old) => billing.map((k) => (d as unknown as Record<string, unknown>)[k] ?? null);
+      if (!same(bill(old), bill(cur))) {
+        if (old.invoiced)
+          return `${old.number}: tax invoice ${old.invoiceNumber ?? ""} is already raised and cannot be changed.`;
+        if (role !== "manager") return "Only the Manager can create a tax invoice.";
+      }
+      const allowed = [...billing,
+        "ewayBillNumber", "ewayValidTill", "ewayDistanceKm", "transporterId",
+        // Gaadi/transporter e-way bill banne tak Manager theek kar sakta hai.
+        ...(role === "manager" && !old.ewayBillNumber ? ["vehicle", "transporter", "lrNumber"] : [])];
       if (same(strip(old as never, allowed), strip(cur as never, allowed))) continue;
       const corr = newCorr.find((c) => c.dispatchId === old.id);
       if (!corr || role !== "manager" || !corr.reason?.trim())
@@ -1081,6 +1113,10 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (Math.abs((after.get(itemId) ?? 0) - qty) > 1e-9)
           return `${old.number}: in a bill correction the total qty cannot change, only the grade.`;
     }
+  }
+  {
+    const problem = newInvoiceProblem(prev, next);
+    if (problem) return problem;
   }
   // PO: status/received aage badhta hai. Manager reason ke saath cancel,
   // short-close ya amend (qty/rate/expected date) kar sakta hai — har
@@ -1725,14 +1761,14 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
     if (!isNew(prev.dispatches, dsp)) continue;
     if (!dsp.orderNumber?.trim() || dsp.orderNumber.trim() === "-")
       return `${dsp.number}: customer order number is compulsory on dispatch note.`;
-    // Hardness FAIL wala heat lot dispatch nahi hoga (forging module 13).
+    // Fail lot dispatch nahi hoga: heat likhi ho ya na ho, grade chuna ho ya na ho.
     for (const l of dsp.lines) {
-      if (!l.heatNumber) continue;
-      const fail = (next.forgingOps ?? []).find((o) =>
-        o.kind === "HardnessTest" && o.status === "Fail" &&
-        o.heatNumber === l.heatNumber);
+      const fail = heatOnlyFail(next, l.heatNumber);
       if (fail)
         return `${dsp.number}: heat ${l.heatNumber} hardness FAIL (${fail.number}) — this lot cannot be dispatched.`;
+      const left = l.gradeId ? gradeStockOf(next, l.itemId, l.gradeId).qty : itemStockOf(next, l.itemId);
+      const hold = holdProblem(next, l.itemId, l.gradeId, left);
+      if (hold) return `${dsp.number}: ${hold}`;
     }
   }
 
@@ -1993,6 +2029,32 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
       if (o.kind === "CustomerGradeRate" && role !== "manager" && prev !== next &&
           (!before || JSON.stringify(before) !== JSON.stringify(o)))
         return "Only the Manager can set customer grade rates.";
+      if (o.kind === "HardnessTest" && prev !== next) {
+        if (!before && o.status !== (testPasses(o) ? "Pass" : "Fail"))
+          return `${o.number}: the result does not match the reading.`;
+        if (before && (before.status !== o.status || before.qty !== o.qty || before.batchNumber !== o.batchNumber ||
+            before.heatNumber !== o.heatNumber || !same(before.data, o.data)))
+          return `${o.number}: a saved test cannot be changed. Do a new test instead.`;
+      }
+      if (o.kind === "HeatLot" && before && (before.weightKg !== o.weightKg ||
+          before.heatNumber !== o.heatNumber || before.itemId !== o.itemId))
+        return `${o.number}: a heat's weight and number cannot be changed.`;
+    }
+    // Heat mein jitna aaya usse zyada nahi nikal sakta.
+    if (prev !== next) {
+      const known = new Set([...(prev.forgingBatches ?? []), ...(prev.forgingOps ?? [])].map((x) => x.id));
+      const uses = [
+        ...(next.forgingBatches ?? []).filter((b) => !b.jobCard && !known.has(b.id)).map((b) => [b.number, b.heatNumber, b.rawItemId]),
+        ...(next.forgingOps ?? []).filter((o) => o.kind === "BilletCutting" && !known.has(o.id))
+          .map((o) => [o.number, o.heatNumber, String(o.data.barItemId)]),
+      ];
+      for (const [doc, heat, itemId] of uses) {
+        if (!heat?.trim()) continue;
+        if (!heatLots(next, heat, itemId!).length) return `${doc}: heat ${heat} is not registered for this steel.`;
+        if (heatBalance(next, heat, itemId!) < -0.01) return `${doc}: heat ${heat} does not have this much steel left.`;
+      }
+      const problem = jobCardProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role);
+      if (problem) return problem;
     }
   }
 

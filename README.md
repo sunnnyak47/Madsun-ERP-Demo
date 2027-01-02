@@ -47,23 +47,24 @@ Soya hua paisa + Stockout Shield + price (30 sec).
 
 ## Niche presets — demo kaise badlein
 
-Ek hi demo hai, teen niche presets hain (`lib/niche-presets.ts`):
+Ek hi demo hai, chaar niche hain. Forging `lib/seed-forging.ts` mein banta hai, baaki teen `lib/niche-presets.ts` mein:
 
 | Preset | Dummy factory | Items |
 |---|---|---|
-| `auto-parts` (default) | Sharma Auto Components (Demo) | Axle, gear, hub, brake drum type |
+| `forging` (default) | Demo Forge Industries | Connecting rod, gear blank, axle shaft; 3 mahine ka chala hua kaam |
+| `auto-parts` | Sharma Auto Components (Demo) | Axle, gear, hub, brake drum type |
 | `cycle-parts` | Gill Cycle Components (Demo) | Rim, frame, chain, mudguard type |
 | `fasteners` | Khalsa Fasteners (Demo) | Bolt, nut, stud, screw type |
 
 **Demo se pehle niche badalna (sabse aasan):**
-Manager login → left sidebar ke neeche niche chuno (Auto Parts / Cycle Parts /
+Manager login → left sidebar ke neeche niche chuno (Forging / Auto Parts / Cycle Parts /
 Fasteners) → **Reset demo** dabao → confirm karo. Poora data us niche ka ho
 jayega — items, suppliers, jobs, job-workers, firm naam sab. Code chhune ki
 zaroorat nahi.
 
 **Fresh database par default niche:** env var set karo —
 `DEMO_NICHE=cycle-parts` (ya `NEXT_PUBLIC_DEMO_NICHE=cycle-parts`).
-Bina set kiye `auto-parts` chalega.
+Bina set kiye `forging` chalega.
 
 Naya niche jodna ho to `lib/niche-presets.ts` mein ek preset aur add karo —
 items/suppliers/customers/jobs/job-workers ki list; seed generator
@@ -98,7 +99,7 @@ live project/database se kabhi mat jodo.** Steps:
 1. Vercel par naya project banao is folder/repo se (naam: `madsun-factory-erp-demo`)
 2. Project → Storage → Create Database → Neon Free → connect karo
    (`DATABASE_URL` khud set ho jayega)
-3. Env var `DEMO_NICHE=auto-parts` set karo (optional)
+3. Env var `DEMO_NICHE=forging` set karo (optional)
 4. Redeploy karo, site kholo, `/setup` par Manager banao (upar wala demo login)
 5. Staff Users mein Purchase + Store Keeper banao
 
@@ -124,7 +125,7 @@ Sidebar **Accounts** — professional double-entry hisaab:
   (FIFO allocation), ratio cards (gross/net margin, current ratio,
   debtor/creditor days). Excel export + print.
 - **Autonomous drafts (Manager approve kare tab post):** GRN → Purchase
-  draft, Dispatch invoiced → Sales + COGS draft, Challan return → job-work
+  draft, Tax invoice → Sales + COGS draft, Challan return → job-work
   accrual, Recurring (rent/salary) monthly draft, Fixed asset depreciation
   (WDV/SLM) saal ka draft. Supplier payment-due Owner Control tower mein.
 - **Interconnection fixes (29 Dec 2026):**
@@ -157,9 +158,13 @@ Sidebar **Accounts** — professional double-entry hisaab:
   Partially Dispatched / Completed / Cancelled / Rejected (reason
   compulsory). Dispatch order se link — kitna gaya, kitna bacha, order qty
   se zyada dispatch server rokta hai. Delivery overdue Owner Control mein
-  laal row. Order se Sales Invoice draft (Accounts link) advance adjust
+  laal row. Order ke har dispatch ka GST tax invoice, advance adjust
   ke saath. Customer-wise pending order report + dashboard order-book card.
-- **E-way bill export (tarika 1):** dispatch se NIC portal bulk-upload
+- **GST tax invoice:** Dispatch page par ek dispatch = ek invoice. Rate/GST
+  order ya dispatch line se (andaaza nahi), number apne aap, CGST+SGST ya
+  IGST state se, HSN summary, 3 copy print. Voucher, print aur e-way teeno
+  `lib/billing.ts` ke ek hi hisaab se; bana hua invoice badalta nahi.
+- **E-way bill export (tarika 1):** tax invoice se NIC portal bulk-upload
   **JSON** + **Excel** taiyaar — supply/doc, from/to GSTIN-name-address-
   pincode, item HSN/qty/unit/taxable/GST split, total, transporter,
   vehicle, distance. **Generation portal (ewaybillgst.gov.in) par hota
@@ -217,17 +222,77 @@ Accounts mein approve karta hai.
 Demo seed teeno niche mein: 700 kg batch (A 180 / B 35 / C 15), scrap/dust
 item, packing rule, GSTR-2B demo lines. Reset demo par fresh.
 
+## Job Cards (`/job-cards`)
+
+Ek order line = ek job card: Material → Cutting → Forging → Trimming → Heat
+treatment → Quality → Packing → Dispatch. Stock, scrap, die hits, ITC-04 entry,
+batch, weighbridge slip aur invoice stage save karte hi khud bante hain.
+
+- Niyam: `lib/job-card.ts` (`stageCalc`). Server wahi niyam `jobCardProblem`
+  se dobara chalata hai. Heat aur fail lot ki rok: `lib/lot-hold.ts`.
+- Steel sirf darj heat se nikalta hai. Heat GRN ke QC par darj hoti hai.
+- Loss ki limit `LIMITS` mein hai (saw 1.5%, burning 3%, weighbridge 0.5%).
+  Ye andaaza hai, factory se pakka karke badlein.
+- Lot ka aakhri test maana jata hai. Fail lot pack, bik ya bill nahi hota.
+- Job card Manager banata hai, stage Store Keeper bhi chala sakta hai,
+  dispatch sirf Manager.
+
+### Khaata (accounts) kaise judta hai
+
+- **WIP:** steel nikla to 1201 se 1202 (Work in Progress), scrap 1204, QC pass
+  par bacha hua 1203 aur burning 5007. Job khatam to 1202 mein zero.
+  Entry server banata hai: `lib/job-accounts.ts`. Rate na ho to rate aane par.
+- **Bill (Accounts → Bills):** job work, bijli, fuel. Kharcha sirf bill aane par,
+  ek baar, party ke khaate mein GST/TDS ke saath: `lib/bills.ts`. Roz ki
+  fuel/meter entry sirf lagat ke liye hai. Galat bill = voucher Reverse, phir se bharo.
+- **Scrap:** bikri ek aam dispatch + GST invoice hai (4003), stock 1204 se.
+- Factory ke draft Accounts → Vouchers mein ek saath approve ho jaate hain.
+
+## Dies & Machines, Quality (`/machines`, `/quality`)
+
+- **Die:** hits job ke Forging stage se apne aap ginte hain. Marammat se wapas
+  aane par life naye sire se, purane hits lagat mein gine jaate hain. Bahar gayi,
+  band ya doosre item ki die job par nahi lagti; life khatam ho to wajah likho.
+- **Machine:** ruki machine par forging nahi hoti. Service ho gayi to agli
+  tareekh apne aap lagti hai. Niyam aur server ki jaanch: `lib/shop-floor.ts`.
+- **Marammat ka kharcha:** sirf Accounts → Bills → Repairs mein, bill aane par
+  (die 5010, machine 6006).
+- **Quality stage:** sabse kam aur zyada reading, crack, naap, reject piece aur
+  wajah. Reject piece scrap mein, bache piece stock mein. Reject report
+  reason/die/machine/operator se: `lib/quality.ts`.
+- **Test certificate:** `/print/certificate/<job ya batch number>`, sirf pass lot
+  ka. Wahi chhapta hai jo darj hai; baaki "Not recorded". Steel ki chemistry heat
+  par ek baar, usi screen se.
+
+## Profit (`/profit`, sirf Manager)
+
+- **Whole month:** khaaton se. Sale, har bada kharcha, ₹100 ki sale mein kitna, aur pichhla mahina.
+  Chalte mahine mein jo bijli, fuel, heat treatment aur mazdoori ke bill abhi nahi aaye, unka
+  andaaza pehle hi ghata diya jaata hai, warna profit jhootha bada dikhega.
+- **By item / customer / job:** ek waqt mein ek hi table. Naam par click karo to uske job, job par
+  click karo to har kharcha, per piece bhi.
+- Job ka steel, heat treatment, die aur packing uska apna. Bijli, fuel aur mazdoori us mahine garam
+  kiye kilo par baanti jaati hai. Jo kharcha likha nahi, wahan "Not entered" dikhta hai.
+- GRN ka bill ab maal ke hisaab se chadhta hai: loha 1201, dabbe 1205. Consumable bhi stock hai, uska kharcha (5012) issue karne par chadhta hai.
+
+### Forging demo
+
+`lib/seed-forging.ts` teen mahine ka kaam din-ba-din unhi functions se karta hai jo button chalate
+hain: opening stock, steel ki heat, 42 job card, bill, invoice, vasooli. Isliye stock, khaate aur
+profit milte hain. Isme jaan-boojh kar: ek item ghaate mein, ek lot reject, ek lot ruka hua, ek lot
+heat treatment se late, ek machine band, der se paisa dene wala customer. Saare naam nakli hain.
+
 ## Forging 21 Modules (29 Dec 2026, poori list)
 
-Forging screen ke neeche 7 sub-tab: Asal Cost + Burning, Heat + Die,
-Cutting + Dual Unit, Fuel + Power, Wages + Scrap, Quality + PPAP,
+Forging screen ke neeche 8 sub-tab: Asal Cost + Burning, Heat numbers,
+Cutting + Dual Unit, Fuel + Power, Wages, Scrap Sale, Heat treatment + PPAP,
 Operations. Har module calculation + accounting/stock interconnection ke
 saath; Store Keeper ko rate/cost nahi dikhta (server masking).
 
 1. **Heat/lot traceability:** GRN heat number + mill certificate, cutting,
    production batch, dispatch tak; yield/rejection %, lot recall report.
 2. **Die life:** production se shots auto, 80%/100% re-sinking alert,
-   die cost per piece, re-sinking kharcha accounting draft.
+   die cost per piece. Ab `/machines` par.
 3. **Kg+piece dual unit:** har item dono unit, weight per piece,
    theoretical vs asal wazan farak, rate dono mein.
 4. **Burning loss %:** batch/machine/operator/shift-wise, target se upar
@@ -246,12 +311,11 @@ saath; Store Keeper ko rate/cost nahi dikhta (server masking).
 11. **Power per batch:** meter reading, unit/kg, cost/piece, draft.
 12. **Heat treatment + ITC-04:** bahar bheja/wapas/pending, overdue,
     charges accrual, job-work challan bhi ITC-04 mein.
-13. **Hardness certificate:** HRC/BHN test, pass/fail, certificate print,
-    fail lot dispatch block + Owner Control alert.
+13. **Hardness certificate:** ab `/quality` par, print
+    `/print/certificate/...`; fail lot dispatch block + Owner Control alert.
 14. **Customer grade rate:** customer-wise A/B/C rate, purana rate record,
     Manager-only (Store Keeper/Purchase ko nahi dikhta).
-15. **Maintenance schedule:** machine/die due alert, complete par kharcha
-    draft + agli date schedule.
+15. **Maintenance schedule:** due alert, agli date apne aap. Ab `/machines` par.
 16. **Weighbridge slip:** gross − tare = net, bill wazan se farak flag.
 17. **Freight:** transporter-wise, TDS kat kar payable, per kg hisaab,
     accounting draft.
@@ -267,12 +331,14 @@ maintenance due, weighbridge, freight, tool, export packing, PPAP.
 ## Test
 
 ```bash
-npm run test:seed    # teeno niche presets ka seed data check
+npm run test:forging-demo # forging demo aur profit: stock, khaate, job ka milaan (37)
+npm run test:seed    # baaki teen niche presets ka seed data check
 npm run test:mustfix # must-fix 6 ke server-side test case (34)
 npm run test:accounts # accounting engine test case (51)
 npm run test:sales    # sales order + e-way export test case (37)
 npm run test:forging  # forging pack test case (65)
 npm run test:forging-modules # 21 modules test case (81)
+npm run test:job-card # job card, heat aur fail lot ki rok (58)
 npx tsc --noEmit     # type check
 npm run build        # production build
 ```

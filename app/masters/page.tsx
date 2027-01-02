@@ -4,6 +4,7 @@ import { useStore, uid } from "@/lib/store";
 import { Badge, Field, statusTone } from "@/components/ui";
 import FirmSelect from "@/components/FirmSelect";
 import { defaultFirmOf } from "@/lib/firms";
+import { STATE_NAMES } from "@/lib/gst";
 
 export default function Masters() {
   const { db, act, role } = useStore();
@@ -11,16 +12,17 @@ export default function Masters() {
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"suppliers" | "customers" | "jobs">("suppliers");
   const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
-  const [p, setP] = useState({ name: "", gst: "", address: "", phone: "", email: "", whatsapp: "" });
+  const [p, setP] = useState({ name: "", gst: "", address: "", phone: "", email: "", whatsapp: "", pincode: "", stateCode: "" });
   const [j, setJ] = useState({ code: "", name: "", customer: "", firmId: "" });
 
   const addParty = () => {
     const e = act((d) => {
       if (!p.name.trim()) return "Name is required.";
-      if (tab === "suppliers") d.suppliers.push({ id: uid(), ...p, name: p.name.trim() });
-      else d.customers.push({ id: uid(), name: p.name.trim(), gst: p.gst, address: p.address, phone: p.phone, email: p.email });
+      if (tab === "suppliers") d.suppliers.push({ id: uid(), name: p.name.trim(), gst: p.gst, address: p.address, phone: p.phone, email: p.email, whatsapp: p.whatsapp });
+      else d.customers.push({ id: uid(), name: p.name.trim(), gst: p.gst, address: p.address, phone: p.phone, email: p.email,
+        pincode: p.pincode || undefined, stateCode: p.gst ? undefined : p.stateCode || undefined });
     });
-    setErr(e); setMsg(e ? null : "Saved."); if (!e) setP({ name: "", gst: "", address: "", phone: "", email: "", whatsapp: "" });
+    setErr(e); setMsg(e ? null : "Saved."); if (!e) setP({ name: "", gst: "", address: "", phone: "", email: "", whatsapp: "", pincode: "", stateCode: "" });
   };
   const addJob = () => {
     const e = act((d) => {
@@ -48,7 +50,7 @@ export default function Masters() {
           <div className="table-wrap"><table>
             <thead><tr><th>Name</th><th></th><th>GST Number</th><th>Address</th><th>Phone</th><th>Email</th></tr></thead>
             <tbody>{(tab === "suppliers" ? db.suppliers : db.customers).filter((x) => (x.name + x.gst + x.phone).toLowerCase().includes(q.toLowerCase())).map((x) => (
-              <tr key={x.id} style={x.deleted ? { opacity: 0.45 } : undefined}><td><strong>{x.name}</strong>{x.deleted ? " (deactivated)" : ""}</td><td>{x.gst || "-"}</td><td>{x.address}</td><td>{x.phone}{(x as { whatsapp?: string }).whatsapp ? <div className="muted">WhatsApp: {(x as { whatsapp?: string }).whatsapp}</div> : null}</td><td>{x.email}</td>
+              <tr key={x.id} style={x.deleted ? { opacity: 0.45 } : undefined}><td><strong>{x.name}</strong>{x.deleted ? " (deactivated)" : ""}</td><td>{x.gst || "-"}</td><td>{x.address}{tab === "customers" && <div className="muted">Pincode {(x as { pincode?: string }).pincode || "missing"}</div>}</td><td>{x.phone}{(x as { whatsapp?: string }).whatsapp ? <div className="muted">WhatsApp: {(x as { whatsapp?: string }).whatsapp}</div> : null}</td><td>{x.email}</td>
               <td><span className="flex"><button className="btn btn-ghost btn-sm" onClick={() => {
                 const name = window.prompt("Name:", x.name); if (name === null) return;
                 const gst = window.prompt("GST number (15 char, blank allowed):", x.gst || ""); if (gst === null) return;
@@ -57,10 +59,18 @@ export default function Masters() {
                 const email = window.prompt("Email:", x.email || ""); if (email === null) return;
                 const whatsapp = tab === "suppliers" ? window.prompt("WhatsApp number (for sending PO):", (x as { whatsapp?: string }).whatsapp || x.phone || "") : "";
                 if (whatsapp === null) return;
+                const cust = tab === "customers" ? db.customers.find((c) => c.id === x.id) : undefined;
+                const pincode = cust ? window.prompt("Pincode (6 digits, for e-way bill):", cust.pincode ?? "") : "";
+                if (pincode === null) return;
+                if (pincode.trim() && !/^\d{6}$/.test(pincode.trim())) { setMsg(null); setErr("Pincode must have 6 digits."); return; }
+                const stateCode = cust && !gst.trim() ? window.prompt("No GSTIN — enter the 2-digit state code (03 = Punjab, 06 = Haryana, 07 = Delhi):", cust.stateCode ?? "") : "";
+                if (stateCode === null) return;
+                if (stateCode.trim() && !STATE_NAMES[stateCode.trim().padStart(2, "0")]) { setMsg(null); setErr("State code not found — use the first 2 digits of a GSTIN from that state."); return; }
                 const e = act((d) => { const list = tab === "suppliers" ? d.suppliers : d.customers;
                   const rec = list.find((y) => y.id === x.id); if (!rec) return "Record not found.";
                   if (!name.trim()) return "Name is required.";
-                  Object.assign(rec, { name: name.trim(), gst: gst.trim().toUpperCase(), address, phone, email, whatsapp: whatsapp ?? "" }); });
+                  Object.assign(rec, { name: name.trim(), gst: gst.trim().toUpperCase(), address, phone, email,
+                    ...(cust ? { pincode: pincode.trim() || undefined, stateCode: stateCode.trim() ? stateCode.trim().padStart(2, "0") : undefined } : { whatsapp: whatsapp ?? "" }) }); });
                 setErr(e); setMsg(e ? null : "Master updated.");
               }}>Edit</button>
               {role === "manager" && <button className="btn btn-ghost btn-sm" onClick={() => setErr(act((d) => {
@@ -75,6 +85,10 @@ export default function Masters() {
             <Field label="Address"><input value={p.address} onChange={(e) => setP({ ...p, address: e.target.value })} /></Field>
             <Field label="Phone"><input type="tel" inputMode="tel" autoComplete="tel" value={p.phone} onChange={(e) => setP({ ...p, phone: e.target.value })} /></Field>
             <Field label="Email"><input type="email" inputMode="email" autoComplete="email" value={p.email} onChange={(e) => setP({ ...p, email: e.target.value })} /></Field>
+            {tab === "customers" && <Field label="Pincode (for e-way bill)"><input inputMode="numeric" maxLength={6} value={p.pincode} onChange={(e) => setP({ ...p, pincode: e.target.value.replace(/\D/g, "") })} /></Field>}
+            {tab === "customers" && !p.gst && <Field label="State (customer without GSTIN)"><select value={p.stateCode} onChange={(e) => setP({ ...p, stateCode: e.target.value })}>
+              <option value="">Same state as our company</option>
+              {Object.entries(STATE_NAMES).map(([code, name]) => <option key={code} value={code}>{code} — {name}</option>)}</select></Field>}
             {tab === "suppliers" && <Field label="WhatsApp Number (for sending PO)"><input type="tel" inputMode="tel" autoComplete="tel" value={p.whatsapp} onChange={(e) => setP({ ...p, whatsapp: e.target.value })} placeholder="98140 00000" /></Field>}
           </div>
           <button className="btn" onClick={addParty}>Save</button>

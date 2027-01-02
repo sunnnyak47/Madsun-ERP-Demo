@@ -35,7 +35,7 @@ export default function FirmsPage() {
       const rec = d.firms.find((x) => x.id === f.id);
       if (!rec) return "Company profile not found.";
       Object.assign(rec, { ...d0, name: d0.name.trim(), gstin: d0.gstin.trim().toUpperCase(),
-        pan: d0.pan.trim().toUpperCase(),
+        pan: d0.pan.trim().toUpperCase(), pincode: d0.pincode?.trim() || undefined,
         billingAddress: (d0.billingAddress ?? d0.address ?? "").trim(),
         deliveryAddress: (d0.deliveryAddress ?? "").trim(),
         address: (d0.billingAddress ?? d0.address ?? "").trim() });
@@ -91,6 +91,7 @@ export default function FirmsPage() {
                 <Field label="PAN"><input value={d0.pan} onChange={(e) => set(f, { pan: e.target.value.toUpperCase() })} placeholder="Enter 10-digit PAN" /></Field>
                 <Field label="State Name"><input value={d0.state} onChange={(e) => set(f, { state: e.target.value })} placeholder="State name" /></Field>
                 <Field label="State Code"><input value={d0.stateCode} onChange={(e) => set(f, { stateCode: e.target.value })} placeholder="Code" /></Field>
+                <Field label="Pincode"><input inputMode="numeric" maxLength={6} value={d0.pincode ?? ""} onChange={(e) => set(f, { pincode: e.target.value.replace(/\D/g, "") })} placeholder="6 digits (e-way bill)" /></Field>
                 <Field label="Phone"><input value={d0.phone} onChange={(e) => set(f, { phone: e.target.value })} /></Field>
                 <Field label="Email"><input value={d0.email} onChange={(e) => set(f, { email: e.target.value })} /></Field>
               </div>

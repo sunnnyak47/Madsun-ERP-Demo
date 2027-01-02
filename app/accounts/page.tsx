@@ -14,8 +14,14 @@ import {
   r2, ratioCards, receivableDue, reversalVoucher, salesInvoiceLines,
   tdsOn, trialBalance, validateVoucher, voucherTotal,
 } from "@/lib/accounting";
+import { deleteDraftVoucher } from "@/lib/sales";
+import { unbilledWork } from "@/lib/bills";
+import { FACTORY_SOURCES, wipSummary } from "@/lib/job-accounts";
+import { balanceOf } from "@/lib/accounting";
+import { useFilterParam } from "@/lib/use-filter";
+import BillsTab from "@/components/BillsTab";
 
-const TABS = ["Overview", "Vouchers", "New Voucher", "Ledger", "Reports",
+const TABS = ["Overview", "Bills", "Vouchers", "New Voucher", "Ledger", "Reports",
   "Outstanding", "Chart of Accounts", "Bank Rec", "Assets & Recurring"] as const;
 const VOUCHER_TYPES: VoucherType[] = ["Journal", "Payment", "Receipt", "Contra",
   "Sales Invoice", "Purchase Invoice", "Debit Note", "Credit Note"];
@@ -23,7 +29,8 @@ const money = (n: number) => inr(r2(n));
 
 export default function AccountsPage() {
   const { db, role, act } = useStore();
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
+  const [param, setTab] = useFilterParam("tab");
+  const tab = TABS.find((t) => t === param) ?? "Overview";
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const today = todayISO();
@@ -31,6 +38,8 @@ export default function AccountsPage() {
 
   const ratios = useMemo(() => ratioCards(db, today), [db, today]);
   const drafts = (db.vouchers ?? []).filter((v) => v.status === "Draft");
+  const unbilled = useMemo(() => (role === "manager" ? unbilledWork(db).length : 0), [db, role]);
+  const wip = useMemo(() => wipSummary(db), [db]);
   const checklist = useMemo(() => monthEndChecklist(db, today), [db, today]);
 
   if (role === "store_keeper") return (
@@ -42,6 +51,7 @@ export default function AccountsPage() {
   const run = (fn: (draft: typeof db) => string | void, ok: string) => {
     const e = act(fn, "Please wait… saving accounts");
     if (e) { setErr(e); setMsg(null); } else { setErr(null); setMsg(ok); }
+    return !e;
   };
 
   return (
@@ -100,7 +110,7 @@ export default function AccountsPage() {
         {TABS.filter((t) => isManager || ["Overview", "Vouchers", "Outstanding"].includes(t))
           .map((t) => (
             <button key={t} type="button" className={`btn btn-sm ${tab === t ? "" : "btn-ghost"}`}
-              onClick={() => setTab(t)}>{t}{t === "Vouchers" && drafts.length ? ` (${drafts.length} draft)` : ""}</button>
+              onClick={() => { setTab(t); setErr(null); setMsg(null); }}>{t}{t === "Vouchers" && drafts.length ? ` (${drafts.length} draft)` : ""}{t === "Bills" && unbilled ? ` (${unbilled})` : ""}</button>
           ))}
       </div>
 
@@ -119,6 +129,13 @@ export default function AccountsPage() {
               <div className="muted">Overdue {money(paymentDue(db, today).overdue)}</div></div>
           </div>
           {isManager && <>
+            <div className="grid grid-4 mt">
+              {([["Raw material", "1201"], ["In production", "1202"], ["Finished goods", "1203"], ["Scrap", "1204"]] as const).map(([label, code]) =>
+                <div className="card" key={code}><div className="stat-label">{label}</div>
+                  <div className="stat-num">{money(balanceOf(db, code))}</div>
+                  {code === "1202" && wip.jobs > 0 && <div className="muted">{wip.jobs} running {wip.jobs === 1 ? "job holds" : "jobs hold"} {money(wip.value)}, drafts included</div>}
+                  {balanceOf(db, code) < 0 && <div className="stock-low">Below zero. Enter the opening stock with a journal: debit this account, credit Opening Balance Equity.</div>}</div>)}
+            </div>
             <div className="grid grid-4 mt">
               <div className="card"><div className="stat-label">Gross Margin</div>
                 <div className="stat-num">{ratios.grossMarginPct}%</div></div>
@@ -142,6 +159,7 @@ export default function AccountsPage() {
         </>
       )}
 
+      {tab === "Bills" && isManager && <BillsTab run={run} />}
       {tab === "Vouchers" && <VouchersTab db={db} isManager={isManager} run={run} />}
       {tab === "New Voucher" && isManager &&
         <NewVoucherTab db={db} run={run} done={() => setTab("Vouchers")} />}
@@ -155,12 +173,13 @@ export default function AccountsPage() {
   );
 }
 
-type RunFn = (fn: (draft: DB) => string | void, ok: string) => void;
+type RunFn = (fn: (draft: DB) => string | void, ok: string) => boolean;
 
 function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["db"]; isManager: boolean; run: RunFn }) {
   const [filter, setFilter] = useState("All");
   const [chequeFor, setChequeFor] = useState("");
   const [chq, setChq] = useState({ chequeNumber: "", chequeDate: "", bankName: "", payeeName: "" });
+  const factory = (db.vouchers ?? []).filter((v) => v.status === "Draft" && FACTORY_SOURCES.has(v.source ?? ""));
   const vouchers = (db.vouchers ?? [])
     .filter((v) => filter === "All" || v.status === filter || v.type === filter)
     .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number));
@@ -173,6 +192,16 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
             onClick={() => setFilter(f)}>{f}</button>
         ))}
       </div>
+      {isManager && factory.length > 1 && <div className="alert alert-info">
+        {factory.length} drafts were made by job cards, production, packing and dispatch.{" "}
+        <button type="button" className="btn btn-sm" onClick={() => run((draft) => {
+          const ids = new Set(factory.map((v) => v.id));
+          for (const x of draft.vouchers) if (ids.has(x.id) && x.status === "Draft") {
+            const problem = validateVoucher(draft, x);
+            if (problem) return problem;
+            x.status = "Posted";
+          }
+        }, `${factory.length} factory entries posted.`)}>Approve all {factory.length}</button></div>}
       <div className="table-wrap"><table>
         <thead><tr><th>Number</th><th>Date</th><th>Type</th><th>Party / Narration</th>
           <th>Amount</th><th>Status</th><th>Print</th>{isManager && <th>Action</th>}</tr></thead>
@@ -219,9 +248,9 @@ function VouchersTab({ db, isManager, run }: { db: ReturnType<typeof useStore>["
                   if (problem) return problem;
                   x.status = "Posted";
                 }, `${v.number} posted.`)}>Approve / Post</button>{" "}
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {
-                  draft.vouchers = draft.vouchers.filter((y) => y.id !== v.id);
-                }, `${v.number} draft deleted.`)}>Delete draft</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) =>
+                  deleteDraftVoucher(draft, v.id) ?? undefined,
+                  v.source === "Dispatch" ? `${v.number} deleted — a fresh draft is made from the tax invoice.` : `${v.number} draft deleted.`)}>Delete draft</button>
               </>}
               {v.status === "Posted" && (
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => run((draft: typeof db) => {

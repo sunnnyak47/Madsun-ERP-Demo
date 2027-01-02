@@ -42,7 +42,7 @@ export const useStore = () => {
 };
 
 export function StoreProvider({ children, user }: { children: React.ReactNode; user: AuthUser | null }) {
-  const [db, setDb] = useState<DB>(() => seedDB());
+  const [db, setDb] = useState<DB>(() => seedDB("auto-parts")); // server ka data aane tak halka khaali data
   const role: Role = user?.role ?? "store_keeper";
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState<StoreMode>("loading");
@@ -188,7 +188,7 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
     (async () => {
       if (!user) { setReady(true); return; }
       const live = await loadFromServer();
-      if (!live) setMode("demo");
+      if (!live) { setDb(seedDB()); setMode("demo"); }
       setReady(true);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

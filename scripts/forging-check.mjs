@@ -5,8 +5,9 @@ import { mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } fr
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const out = mkdtempSync(join(tmpdir(), "madsun-forging-"));
 spawnSync("npx", ["tsc",
   "lib/server-state.ts", "lib/forging.ts",
@@ -149,6 +150,9 @@ console.log("4. Grade sale / rejection resale / return / scrap");
   check("B grade resale dispatch + invoice draft",
     !("error" in sale) && sale.dispatch.lines[0].gradeId === grade(db, "B").id &&
     sale.invoice.type === "Sales Invoice" && sale.invoice.status === "Draft");
+  check("grade sale ka ek hi bill, auto accounting ke baad bhi",
+    sale.dispatch.invoiced && !!sale.dispatch.invoiceNumber && (A.runAccountingAuto(db), A.runAccountingAuto(db),
+    db.vouchers.filter((v) => v.sourceId === sale.dispatch.id && v.type === "Sales Invoice").length === 1));
   check("B stock 35→15, A waisa hi 180",
     F.gradeStockOf(db, out.id, grade(db, "B").id).qty === 15 &&
     F.gradeStockOf(db, out.id, grade(db, "A").id).qty === 180);

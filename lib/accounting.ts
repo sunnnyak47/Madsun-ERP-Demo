@@ -1,8 +1,11 @@
 import type {
-  Account, AccountGroup, BankStatementLine, DB, FixedAsset,
+  Account, AccountGroup, BankStatementLine, DB, Dispatch, FixedAsset,
   RecurringVoucher, Voucher, VoucherLine, VoucherType,
 } from "./types.ts";
 import { todayISO } from "./types.ts";
+import { gstSplit, isInterState, r2, roundOffTo } from "./gst.ts";
+import type { GstSplit } from "./gst.ts";
+import { dispatchBill } from "./billing.ts";
 
 /**
  * Full double-entry accounting engine (29 Dec 2026).
@@ -11,7 +14,8 @@ import { todayISO } from "./types.ts";
  * Posted voucher kabhi edit nahi hota — sudhaar reversal voucher se.
  */
 
-export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+export { gstSplit, isInterState, r2, roundOffTo };
+export type { GstSplit };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 export const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(b + "T00:00:00") - Date.parse(a + "T00:00:00")) / 86400000);
@@ -130,24 +134,7 @@ export function ensureChart(db: DB) {
 
 /* ---------------- GST / TDS / round-off ---------------- */
 
-export interface GstSplit { taxable: number; cgst: number; sgst: number; igst: number; total: number; }
-/** GST split paise-exact: intra-state CGST+SGST aadha-aadha, inter-state IGST. */
-export function gstSplit(taxable: number, ratePct: number, interState: boolean): GstSplit {
-  const t = r2(taxable);
-  const tax = r2(t * ratePct / 100);
-  if (interState) return { taxable: t, cgst: 0, sgst: 0, igst: tax, total: r2(t + tax) };
-  const cgst = r2(tax / 2);
-  const sgst = r2(tax - cgst); // odd paisa SGST mein — kul tax exact rehta hai
-  return { taxable: t, cgst, sgst, igst: 0, total: r2(t + tax) };
-}
 export const tdsOn = (amount: number, ratePct: number) => r2(amount * ratePct / 100);
-/** Bill total ko nearest rupee — farak round-off line mein. */
-export function roundOffTo(total: number) {
-  const rounded = Math.round(total);
-  return { rounded, roundOff: r2(rounded - total) };
-}
-export const isInterState = (partyGstin?: string, firmStateCode = "03") =>
-  !!partyGstin && partyGstin.length >= 2 && partyGstin.slice(0, 2) !== firmStateCode;
 
 /* ---------------- Voucher building ---------------- */
 
@@ -180,14 +167,19 @@ export function salesInvoiceLines(db: DB, party: Account, taxable: number,
   if (roundOff < 0) lines.push(L(accByCode(db, "6008")!.id, -roundOff, 0, { note: "Round off" }));
   return lines;
 }
+/** Maal kis stock khaate mein hai: dabbe packing stock, scrap apna, baaki raw stock.
+ *  Consumable bhi stock hai; uska kharcha issue karne par chadhta hai (StockIssueDaily). */
+export const purchaseAccountOf = (item?: { category: string; forgingKind?: string }) =>
+  item?.forgingKind === "Packing" ? "1205" : item?.forgingKind ? "1204"
+    : item?.category === "Finished Good" ? "1203" : "1201";
 /** Purchase invoice lines: Dr Purchase/Stock, Dr GST input, Cr Party. TDS ho to Cr TDS Payable. */
 export function purchaseInvoiceLines(db: DB, party: Account, taxable: number,
-  gstRate: number, interState: boolean, opts: { stock?: boolean; tdsRate?: number } = {}): VoucherLine[] {
+  gstRate: number, interState: boolean, opts: { stock?: boolean; tdsRate?: number; account?: string } = {}): VoucherLine[] {
   const g = gstSplit(taxable, gstRate, interState);
   const tds = opts.tdsRate ? tdsOn(g.taxable, opts.tdsRate) : 0;
   const { rounded, roundOff } = roundOffTo(r2(g.total - tds));
   const lines: VoucherLine[] = [
-    L(accByCode(db, opts.stock ? "1201" : "5001")!.id, g.taxable, 0, { gstRate }),
+    L(accByCode(db, opts.account ?? (opts.stock ? "1201" : "5001"))!.id, g.taxable, 0, { gstRate }),
   ];
   if (g.cgst) lines.push(L(accByCode(db, "1301")!.id, g.cgst, 0, { gstRate }));
   if (g.sgst) lines.push(L(accByCode(db, "1302")!.id, g.sgst, 0, { gstRate }));
@@ -414,9 +406,10 @@ const bucketOf = (days: number): keyof OutstandingRow["buckets"] =>
  * FIFO se sabse purane bill par pehle kat-ti hai. Ageing bill ki date se.
  */
 export function outstanding(db: DB, kind: "receivable" | "payable", today = todayISO()): OutstandingRow[] {
-  const partyType = kind === "receivable" ? "Customer" : "Supplier";
+  // Job worker ka bill bhi dena hai: wo bhi payable mein.
+  const types = kind === "receivable" ? ["Customer"] : ["Supplier", "Job Worker"];
   const rows: OutstandingRow[] = [];
-  for (const acc of (db.accounts ?? []).filter((a) => a.partyType === partyType && !a.deleted)) {
+  for (const acc of (db.accounts ?? []).filter((a) => types.includes(a.partyType ?? "") && !a.deleted)) {
     const vouchers = (db.vouchers ?? [])
       .filter((v) => v.status !== "Draft" && v.partyAccountId === acc.id)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -495,11 +488,14 @@ export function ratioCards(db: DB, today = todayISO()) {
   const purchases = r2((db.vouchers ?? [])
     .filter((v) => v.status !== "Draft" && v.type === "Purchase Invoice")
     .reduce((sum, v) => sum + voucherTotal(v), 0));
+  // Jitne din ka hisaab hai utne hi din se: teen mahine ki sale ko saal ka mat maano.
+  const first = (db.vouchers ?? []).reduce((d, v) => (v.status !== "Draft" && v.date < d ? v.date : d), today);
+  const days = Math.max(30, daysBetween(first, today) + 1);
   return {
     grossMarginPct: pl.grossMarginPct, netMarginPct: pl.netMarginPct,
     currentRatio: currentLiabilities > 0 ? r2(currentAssets / currentLiabilities) : 0,
-    debtorDays: pl.sales > 0 ? Math.round(recv / pl.sales * 365) : 0,
-    creditorDays: purchases > 0 ? Math.round(pay / purchases * 365) : 0,
+    debtorDays: pl.sales > 0 ? Math.round(recv / pl.sales * days) : 0,
+    creditorDays: purchases > 0 ? Math.round(pay / purchases * days) : 0,
     cash: balanceOf(db, "1001"), bank: balanceOf(db, "1002"),
     receivable: recv, payable: pay,
   };
@@ -607,6 +603,82 @@ export function monthEndChecklist(db: DB, today = todayISO()) {
 const hasDraftFor = (db: DB, source: string, sourceId: string) =>
   (db.vouchers ?? []).some((v) => v.source === source && v.sourceId === sourceId);
 
+/** Ek dispatch ka bill inme se kisi ek source se banta hai. Purane data mein
+ *  forging sale "GradeSale"/"RejectionResale" likhti thi — woh bhi gina jaata hai. */
+export const DISPATCH_SALE_SOURCES = ["Dispatch", "GradeSale", "RejectionResale"];
+export const saleVoucherFor = (db: DB, dispatchId: string) => (db.vouchers ?? []).find((v) =>
+  v.sourceId === dispatchId && DISPATCH_SALE_SOURCES.includes(v.source ?? ""));
+
+const scrapKind = (db: DB, itemId: string) =>
+  ["Scrap", "Iron Dust"].includes(db.items.find((i) => i.id === itemId)?.forgingKind ?? "");
+/** Ek piece ki lagat. Job card se bane maal ki asli lagat uske batch se, isi heat ki. */
+function unitCost(db: DB, l: Dispatch["lines"][0]): number {
+  const made = l.heatNumber ? (db.forgingBatches ?? []).filter((b) => b.jobCard && b.heatNumber === l.heatNumber && b.outputItemId === l.itemId)
+    .flatMap((b) => b.outputs).filter((o) => o.gradeId === l.gradeId) : [];
+  const qty = made.reduce((s, o) => s + o.qty, 0), value = made.reduce((s, o) => s + o.value, 0);
+  if (qty > 0 && value > 0) return value / qty;
+  return (db.grades ?? []).find((g) => g.id === l.gradeId)?.valueRate
+    || db.items.find((i) => i.id === l.itemId)?.rate || 0;
+}
+
+/** Tax invoice ka Sales Invoice voucher: rate-wise lines, rejection grade alag account. */
+function dispatchSaleVoucher(db: DB, dsp: Dispatch): Voucher | null {
+  const customer = db.customers.find((c) => c.id === dsp.customerId);
+  if (!customer) return null;
+  const { invoice: inv, missingRates } = dispatchBill(db, dsp);
+  if (missingRates.length || inv.total <= 0) return null; // rate ka andaaza nahi lagate
+  const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
+  const acc = (code: string) => accByCode(db, code)!.id;
+  const isScrap = (itemId: string) => scrapKind(db, itemId);
+  const isRejection = (gradeId?: string) => !!(db.grades ?? []).find((g) => g.id === gradeId)?.isRejection;
+  const lines: VoucherLine[] = [];
+  if (inv.total > inv.advance) lines.push(L(party.id, inv.total - inv.advance, 0));
+  if (inv.advance > 0) lines.push(L(acc("2501"), inv.advance, 0, { note: "Advance adjusted" }));
+  const groups = new Map<string, { code: string; gstRate: number; taxable: number; cgst: number; sgst: number; igst: number }>();
+  for (const l of inv.lines) {
+    const code = isScrap(l.itemId) ? "4003" : isRejection(l.gradeId) ? "4005" : "4001";
+    const g = groups.get(`${code}|${l.gstRate}`) ?? { code, gstRate: l.gstRate, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
+    for (const k of ["taxable", "cgst", "sgst", "igst"] as const) g[k] = r2(g[k] + l[k]);
+    groups.set(`${code}|${l.gstRate}`, g);
+  }
+  for (const g of groups.values())
+    for (const [code, amount] of [[g.code, g.taxable], ["2101", g.cgst], ["2102", g.sgst], ["2103", g.igst]] as const)
+      if (amount > 0) lines.push(L(acc(code), 0, amount, { gstRate: g.gstRate }));
+  if (inv.roundOff > 0) lines.push(L(acc("6008"), 0, inv.roundOff, { note: "Round off" }));
+  if (inv.roundOff < 0) lines.push(L(acc("6008"), -inv.roundOff, 0, { note: "Round off" }));
+  const date = dsp.invoicedDate ?? dsp.date;
+  return {
+    id: "vch-" + uid(), number: nextVoucherNumber(db, "Sales Invoice"),
+    type: "Sales Invoice", date, partyAccountId: party.id,
+    narration: `Tax invoice ${dsp.invoiceNumber ?? "-"} (${dsp.number}) — ${customer.name}`,
+    lines, status: "Draft", source: "Dispatch", sourceId: dsp.id,
+    dueDate: addDays(date, party.creditDays ?? 30),
+  };
+}
+
+/** Invoice wale dispatch ke voucher draft banao — jo ban chuka hai woh dobara nahi. */
+export function pushDispatchVouchers(db: DB, dsp: Dispatch): Voucher[] {
+  const made: Voucher[] = [];
+  const push = (v: Voucher | null) => {
+    if (v && !validateVoucher(db, v)) { db.vouchers.unshift(v); made.push(v); }
+  };
+  if (!saleVoucherFor(db, dsp.id)) push(dispatchSaleVoucher(db, dsp));
+  const hasCogs = ["DispatchCOGS", "GradeSaleCOGS"].some((s) => hasDraftFor(db, s, dsp.id));
+  const costOf = (scrap: boolean) => r2(dsp.lines.filter((l) => scrapKind(db, l.itemId) === scrap)
+    .reduce((s, l) => s + l.qty * unitCost(db, l), 0));
+  const finished = costOf(false), scrap = costOf(true), cogs = r2(finished + scrap);
+  if (!hasCogs && cogs > 0) push({
+    id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
+    type: "Journal", date: dsp.invoicedDate ?? dsp.date,
+    narration: `Auto COGS: ${dsp.number} — ${finished ? "finished goods" : "scrap"} cost`,
+    lines: [L(accByCode(db, "5002")!.id, cogs, 0),
+      ...(finished ? [L(accByCode(db, "1203")!.id, 0, finished)] : []),
+      ...(scrap ? [L(accByCode(db, "1204")!.id, 0, scrap)] : [])],
+    status: "Draft", source: "DispatchCOGS", sourceId: dsp.id,
+  });
+  return made;
+}
+
 /** Auto bane draft ke source — auto-post setting inhi par lagti hai.
  *  Manual/Seed draft kabhi apne aap post nahi hota. */
 export const AUTO_DRAFT_SOURCES = new Set([
@@ -616,6 +688,7 @@ export const AUTO_DRAFT_SOURCES = new Set([
   "RejectionResale", "GradeReturn", "GradeReturnCOGS", "GradeTransfer",
   "ScrapTransfer", "DieResinking", "FuelEntry", "PowerEntry",
   "PieceRateWages", "ScrapSale", "HeatTreatment", "Maintenance", "Freight",
+  "JobSteel", "JobCut", "JobTrim", "JobCancel",
 ]);
 export const isAutoDraft = (v: Voucher) =>
   v.status === "Draft" && AUTO_DRAFT_SOURCES.has(v.source ?? "");
@@ -646,21 +719,36 @@ export function approveAllDrafts(db: DB, by = ""): { posted: string[]; skipped: 
   return { posted, skipped };
 }
 
+/** Supplier jitna bhejta hai utne ka bill deta hai: accept + reject. Reject ka
+ *  paisa debit note se katta hai. Yahan sirf accept ginte to woh do baar katta. */
+const billedQty = (l: DB["grns"][number]["lines"][number]) => l.acceptedQty + (l.rejectedQty || 0);
+
 /** GRN ki kul value (taxable + 18% GST, purchase draft jaisi). */
 export function grnValue(db: DB, grn: DB["grns"][number]): number {
   const po = db.pos.find((p) => p.id === grn.poId);
   const taxable = r2(grn.lines.reduce((s, l) => {
     const poLine = po?.lines.find((x) => x.itemId === l.itemId);
     const rate = poLine?.rate ?? db.items.find((i) => i.id === l.itemId)?.rate ?? 0;
-    return s + l.acceptedQty * rate;
+    return s + billedQty(l) * rate;
   }, 0));
   return roundOffTo(gstSplit(taxable, 18, false).total).rounded;
+}
+
+/** Setting ON ho to pade hue auto draft post ho jayein (forging aur job card ke bhi). */
+export function autoPostSweep(db: DB): string[] {
+  const posted: string[] = [];
+  if (!db.accountingSettings?.autoPostDrafts) return posted;
+  for (const v of db.vouchers) {
+    if (!isAutoDraft(v) || validateVoucher(db, v)) continue;
+    v.status = "Posted"; v.postedBy = "Auto-post"; posted.push(v.number);
+  }
+  return posted;
 }
 
 /**
  * Autonomous accounting drafts (idempotent — dobara chalane par duplicate
  * nahi banta). GRN → Purchase draft, Dispatch(invoiced) → Sales + COGS draft,
- * Challan return → job-work accrual, Recurring → monthly draft,
+ * Recurring → monthly draft (job work ka kharcha bill aane par, lib/bills.ts),
  * Fixed asset → saal ka depreciation draft. Manager approve kare tab post.
  * Returns naye draft numbers.
  */
@@ -689,16 +777,21 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     const supplier = db.suppliers.find((s) => s.id === po.supplierId);
     if (!supplier) continue;
     const party = ensurePartyAccount(db, "Supplier", supplier.id, supplier.name, supplier.gst);
-    const taxable = r2(grn.lines.reduce((s, l) => {
-      const poLine = po.lines.find((x) => x.itemId === l.itemId);
-      return s + l.acceptedQty * (poLine?.rate ?? itemRate(l.itemId));
-    }, 0));
+    const byAccount = new Map<string, number>();
+    for (const l of grn.lines) {
+      const code = purchaseAccountOf(db.items.find((i) => i.id === l.itemId));
+      const rate = po.lines.find((x) => x.itemId === l.itemId)?.rate ?? itemRate(l.itemId);
+      byAccount.set(code, (byAccount.get(code) ?? 0) + billedQty(l) * rate);
+    }
+    const goods = [...byAccount].map(([code, v]) => [code, r2(v)] as const).filter(([, v]) => v > 0);
+    const taxable = r2(goods.reduce((s, [, v]) => s + v, 0));
     if (taxable <= 0) continue;
     const gate = db.gateEntries.find((g) => g.id === grn.gateEntryId);
     const rejNote = gate?.replacementForRejectionId
       ? db.rejections.find((r) => r.id === gate.replacementForRejectionId) : undefined;
-    const lines = purchaseInvoiceLines(db, party, taxable, 18,
+    const bill = purchaseInvoiceLines(db, party, taxable, 18,
       isInterState(supplier.gst, firmState), { stock: true });
+    const lines = [...goods.map(([code, v]) => ({ ...bill[0], accountId: accByCode(db, code)!.id, debit: v })), ...bill.slice(1)];
     const total = r2(lines.reduce((s, l) => s + l.debit, 0));
     push({
       id: "vch-" + uid(), number: nextVoucherNumber(db, "Purchase Invoice"),
@@ -718,62 +811,11 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     });
   }
 
-  // 2. Dispatch invoiced → Sales Invoice draft + COGS journal draft
-  for (const dsp of db.dispatches ?? []) {
-    if (!dsp.invoiced || hasDraftFor(db, "Dispatch", dsp.id)) continue;
-    const customer = db.customers.find((c) => c.id === dsp.customerId);
-    if (!customer) continue;
-    const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
-    const taxable = r2(dsp.lines.reduce((s, l) => s + l.qty * itemRate(l.itemId) * 1.4, 0));
-    if (taxable <= 0) continue;
-    push({
-      id: "vch-" + uid(), number: nextVoucherNumber(db, "Sales Invoice"),
-      type: "Sales Invoice", date: dsp.invoicedDate ?? dsp.date, partyAccountId: party.id,
-      narration: `Auto: ${dsp.number}${dsp.invoiceNumber ? ` / ${dsp.invoiceNumber}` : ""} — ${customer.name}`,
-      lines: salesInvoiceLines(db, party, taxable, 18, isInterState(customer.gst, firmState)),
-      status: "Draft", source: "Dispatch", sourceId: dsp.id,
-      dueDate: addDays(dsp.invoicedDate ?? dsp.date, party.creditDays ?? 30),
-    });
-    const cogs = r2(dsp.lines.reduce((s, l) => s + l.qty * itemRate(l.itemId), 0));
-    if (cogs > 0 && !hasDraftFor(db, "DispatchCOGS", dsp.id)) push({
-      id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
-      type: "Journal", date: dsp.invoicedDate ?? dsp.date,
-      narration: `Auto COGS: ${dsp.number} — finished goods cost`,
-      lines: [
-        L(accByCode(db, "5002")!.id, cogs, 0),
-        L(accByCode(db, "1203")!.id, 0, cogs),
-      ],
-      status: "Draft", source: "DispatchCOGS", sourceId: dsp.id,
-    });
-  }
+  // 2. Tax invoice → Sales Invoice draft + COGS journal draft
+  for (const dsp of db.dispatches ?? [])
+    if (dsp.invoiced) created.push(...pushDispatchVouchers(db, dsp).map((v) => v.number));
 
-  // 3. Challan return → job-work charges accrual draft
-  for (const ret of db.challanReturns ?? []) {
-    if (hasDraftFor(db, "ChallanReturn", ret.id)) continue;
-    const challan = db.challans.find((c) => c.id === ret.challanId);
-    if (!challan || challan.purpose !== "Job Work") continue;
-    const party = ensurePartyAccount(db, "Job Worker", "jw-" + challan.partyName, challan.partyName);
-    // Job-work charge estimate: material value ka 8% (Manager draft mein badal sakta hai)
-    const charges = r2(ret.lines.reduce((s, l) =>
-      s + l.acceptedQty * itemRate(l.returnItemId ?? l.itemId), 0) * 0.08);
-    if (charges <= 0) continue;
-    const g = gstSplit(charges, 18, false);
-    push({
-      id: "vch-" + uid(), number: nextVoucherNumber(db, "Journal"),
-      type: "Journal", date: ret.date, partyAccountId: party.id,
-      narration: `Auto accrual: ${ret.number} (${challan.number}) job-work charges — ${challan.partyName} (estimate, confirm when the bill arrives)`,
-      lines: [
-        L(accByCode(db, "5003")!.id, g.taxable, 0, { gstRate: 18 }),
-        L(accByCode(db, "1301")!.id, g.cgst, 0, { gstRate: 18 }),
-        L(accByCode(db, "1302")!.id, g.sgst, 0, { gstRate: 18 }),
-        L(party.id, 0, g.total),
-      ],
-      status: "Draft", source: "ChallanReturn", sourceId: ret.id,
-      dueDate: addDays(ret.date, 15),
-    });
-  }
-
-  // 4. Recurring vouchers — mahine ka draft (rent, salary...)
+  // 3. Recurring vouchers — mahine ka draft (rent, salary...)
   const month = today.slice(0, 7);
   for (const rec of db.recurringVouchers ?? []) {
     if (!rec.active || rec.lastGeneratedMonth === month) continue;
@@ -790,7 +832,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     rec.lastGeneratedMonth = month;
   }
 
-  // 5. Depreciation — saal poora hone par draft
+  // 4. Depreciation — saal poora hone par draft
   for (const asset of db.fixedAssets ?? []) {
     if (asset.deleted) continue;
     const years = Math.floor(daysBetween(asset.purchaseDate, today) / 365);
@@ -821,15 +863,23 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     const supplier = db.suppliers.find((s) => s.id === po.supplierId);
     if (!supplier) continue;
     const party = ensurePartyAccount(db, "Supplier", supplier.id, supplier.name, supplier.gst);
-    const taxable = r2(rej.lines.reduce((s, l) => {
-      const poLine = po.lines.find((x) => x.itemId === l.itemId);
-      return s + l.qty * (poLine?.rate ?? itemRate(l.itemId));
-    }, 0));
+    // Purana purchase voucher sirf accept maal ka tha: usme se reject dobara mat kaato.
+    const grn = db.grns.find((x) => x.id === rej.grnId);
+    const booked = grn && db.vouchers.find((v) => v.source === "GRN" && v.sourceId === grn.id);
+    if (grn && booked && grn.lines.some((l) => l.rejectedQty > 0) && voucherTotal(booked) < grnValue(db, grn) - 1) continue;
+    const byAccount = new Map<string, number>();
+    for (const l of rej.lines) {
+      const code = purchaseAccountOf(db.items.find((i) => i.id === l.itemId));
+      const rate = po.lines.find((x) => x.itemId === l.itemId)?.rate ?? itemRate(l.itemId);
+      byAccount.set(code, (byAccount.get(code) ?? 0) + l.qty * rate);
+    }
+    const goods = [...byAccount].map(([code, v]) => [code, r2(v)] as const).filter(([, v]) => v > 0);
+    const taxable = r2(goods.reduce((s, [, v]) => s + v, 0));
     if (taxable <= 0) continue;
     const g = gstSplit(taxable, 18, isInterState(supplier.gst, firmState));
     const { rounded, roundOff } = roundOffTo(g.total);
     const lines: VoucherLine[] = [L(party.id, rounded, 0),
-      L(accByCode(db, "1201")!.id, 0, g.taxable, { gstRate: 18 })];
+      ...goods.map(([code, v]) => L(accByCode(db, code)!.id, 0, v, { gstRate: 18 }))];
     if (g.cgst) lines.push(L(accByCode(db, "1301")!.id, 0, g.cgst, { gstRate: 18 }));
     if (g.sgst) lines.push(L(accByCode(db, "1302")!.id, 0, g.sgst, { gstRate: 18 }));
     if (g.igst) lines.push(L(accByCode(db, "1303")!.id, 0, g.igst, { gstRate: 18 }));
@@ -877,14 +927,15 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     for (const m of moves) {
       const value = r2(m.qty * itemRate(m.itemId));
       if (value <= 0) continue;
-      if (m.type === "Material Issue") { add("1202", value, 0); add("1201", 0, value); }
-      else if (m.type === "Consumable Issue") { add("5012", value, 0); add("1201", 0, value); }
+      const stock = purchaseAccountOf(db.items.find((i) => i.id === m.itemId));
+      if (m.type === "Material Issue") { add("1202", value, 0); add(stock, 0, value); }
+      else if (m.type === "Consumable Issue") { add("5012", value, 0); add(stock, 0, value); }
       else if (m.type === "Return to Store") {
-        add("1201", value, 0);
+        add(stock, value, 0);
         add(m.jobId ? "1202" : "5012", 0, value);
       } else if (m.type === "Scrap / Wastage") {
         const recovery = r2(value * 0.25);
-        add("1204", recovery, 0); add("5009", r2(value - recovery), 0); add("1201", 0, value);
+        add("1204", recovery, 0); add("5009", r2(value - recovery), 0); add(stock, 0, value);
       }
     }
     // Ek hi account ke debit/credit net kar do — saaf journal bane.
@@ -955,15 +1006,7 @@ export function runAccountingAuto(db: DB, today = todayISO()): string[] {
     if (changed && !created.includes(v.number)) created.push(v.number);
   }
 
-  // 9. Auto-post sweep — setting ON ho to pehle se pade auto draft bhi
-  //    post ho jayein (forging draft UI se bante hain, yahan pakde jate hain).
-  if (autoPost) {
-    for (const v of db.vouchers) {
-      if (!isAutoDraft(v) || validateVoucher(db, v)) continue;
-      v.status = "Posted"; v.postedBy = "Auto-post";
-      if (!created.includes(v.number)) created.push(v.number);
-    }
-  }
+  for (const n of autoPostSweep(db)) if (!created.includes(n)) created.push(n);
   return created;
 }
 

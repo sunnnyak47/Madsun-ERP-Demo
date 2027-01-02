@@ -26,7 +26,9 @@ export interface Item {
   forgingKind?: "Scrap" | "Iron Dust" | "Packing";
 }
 export interface Supplier { id: string; name: string; gst: string; address: string; phone: string; email: string; whatsapp?: string; deleted?: boolean; }
-export interface Customer { id: string; name: string; gst: string; address: string; phone: string; email: string; deleted?: boolean; pincode?: string; }
+export interface Customer { id: string; name: string; gst: string; address: string; phone: string; email: string; deleted?: boolean; pincode?: string;
+  /** GSTIN na ho tab state yahan se — IGST ya CGST+SGST isi se tay hota hai. */
+  stateCode?: string; }
 export interface Job {
   id: string; code: string; name: string; customer: string;
   status: "Open" | "In Progress" | "Completed"; deleted?: boolean; firmId?: string;
@@ -167,10 +169,27 @@ export interface DispatchLine {
   /** Packing: kitni bori/box lage, kul wazan kg. */
   packingQty?: number; packingItemId?: string; weightKg?: number; heatNumber?: string;
 }
+/** Tax invoice ki jami hui copy — banne ke baad kabhi nahi badalti. */
+export interface TaxInvoiceLine {
+  itemId: string; code: string; name: string; hsn: string;
+  qty: number; unit: string; rate: number; gstRate: number;
+  gradeId?: string; gradeName?: string;
+  taxable: number; cgst: number; sgst: number; igst: number;
+}
+export interface TaxInvoice {
+  firm: FirmSnapshot;
+  customer: { name: string; address: string; gst: string; phone: string; pincode?: string; stateCode: string };
+  interState: boolean; lines: TaxInvoiceLine[];
+  taxable: number; cgst: number; sgst: number; igst: number;
+  roundOff: number; total: number;
+  /** Order ka advance jo is bill mein kata. */
+  advance: number;
+}
 export interface Dispatch extends FirmRef {
   id: string; number: string; date: string; customerId: string; orderNumber: string;
   lines: DispatchLine[]; transporter: string; lrNumber: string; vehicle: string;
   invoiced: boolean; invoiceNumber?: string; invoicedDate?: string; createdBy?: string;
+  invoice?: TaxInvoice;
   salesOrderId?: string;
   /** E-way bill (portal par generate hota hai — number yahan likho). */
   ewayBillNumber?: string; ewayValidTill?: string; ewayDistanceKm?: number;
@@ -323,6 +342,8 @@ export interface ForgingBatch extends FirmRef {
   packingItemId?: string; packingQty: number; packingCost: number;
   bomUsed?: boolean; machine?: string; operator?: string;
   heatNumber?: string; dieId?: string; shift?: string; furnace?: string;
+  /** Job Card se bana batch: loha aur scrap stage par hi stock mein chadh chuka. */
+  jobCard?: string;
   journalVoucherId?: string; createdBy?: string;
 }
 /** Packing rule client apne end se daale: jaise 100 piece = 1 bori. */
@@ -355,7 +376,7 @@ export type ForgingOpKind =
   "FuelEntry" | "PowerEntry" | "PieceRatePayment" | "ScrapSale" |
   "HeatTreatment" | "HardnessTest" | "CustomerGradeRate" |
   "Maintenance" | "Weighbridge" | "Freight" | "Tool" | "ToolIssue" |
-  "ExportPacking" | "PpapDoc";
+  "ExportPacking" | "PpapDoc" | "JobCard" | "ServiceBill" | "Breakdown";
 /** Forging modules ka ek record — kind se module pehchana jata hai,
  *  data mein module ke khaas fields. Rate/cost Store Keeper ko mask. */
 export interface ForgingOp {
@@ -398,4 +419,8 @@ export const COMPANY = {
 };
 export const inr = (n: number) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const fmtDate = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+/** Sirf demo data banate waqt: us din ki tareekh jis din ka kaam likha ja raha hai. */
+let demoDay = "";
+export const setDemoDay = (day: string) => { demoDay = day; };
+export const demoDayNow = () => demoDay;
+export const todayISO = () => demoDay || new Date().toISOString().slice(0, 10);
