@@ -4,7 +4,8 @@
  */
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises"; // cpSync Windows par Hindi naam bigaad deta hai
 import { createServer, request } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -209,7 +210,7 @@ async function main() {
   // Windows par user ka naam Hindi mein ho to folder bhi waisa hota hai
   try {
     const h = dataDir("सनी"), there = path.join(base, "ਐਪ");
-    if (win32) { cpSync(appRoot, there, { recursive: true }); exe = path.join(there, path.basename(exe)); }
+    if (win32) { await cp(appRoot, there, { recursive: true }); exe = path.join(there, path.basename(exe)); }
     ({ app, win } = await open(h, /setup/)); ok("Hindi naam wala folder", true); await app.close(); }
   catch (e) { ok("Hindi naam wala folder", false, String(e).slice(0, 200)); for (const [p] of ours()) try { process.kill(p, "SIGKILL"); } catch { /* gaya */ } }
   console.log(failed ? `${failed} FAIL` : "SAB PASS"); process.exit(failed ? 1 : 0);

@@ -1,6 +1,7 @@
 /** Sirf database: banana, kholna, band karna, dobara kholna. node test/database-check.mjs <postgres ka bin folder> */
 import { createRequire } from "node:module";
-import { cpSync, mkdtempSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { cp } from "node:fs/promises"; // cpSync Windows par Hindi naam bigaad deta hai
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -19,5 +20,5 @@ async function check(name, binDir = path.resolve(process.argv[2])) {
 await check("one");
 await check("सनी ਸੰਨੀ");
 // Windows par app bhi user ke naam wale folder mein hi install hoti hai
-const copy = path.join(base, "ਐਪ", "postgres"); cpSync(path.dirname(path.resolve(process.argv[2])), copy, { recursive: true, verbatimSymlinks: true });
+const copy = path.join(base, "ਐਪ", "postgres"); await cp(path.dirname(path.resolve(process.argv[2])), copy, { recursive: true, verbatimSymlinks: true });
 await check("दोनों", path.join(copy, "bin"));
