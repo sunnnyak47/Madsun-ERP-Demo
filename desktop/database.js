@@ -17,6 +17,8 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+const tail = (f) => { try { return fs.readFileSync(f, "utf8").slice(-1500).trim(); } catch { return ""; } };
+
 class Database {
   constructor({ binDir, dataDir }) {
     this.bin = (n) => path.join(binDir, exe(n));
@@ -64,14 +66,15 @@ class Database {
     if (await this.running()) await this.stop();
     try { if (fs.statSync(this.log).size > 5_000_000) fs.renameSync(this.log, `${this.log}.old`); } catch { /* pehli baar */ }
     this.port = await freePort();
-    // stdio ignore: warna pg_ctl ke baad bhi database iske pipe ko pakde rakhta hai.
+    // Pipe nahi, file: warna pg_ctl ke baad bhi database iske pipe ko pakde rakhta hai.
+    const note = path.join(path.dirname(this.log), "database-start.log"), out = fs.openSync(note, "w");
     await new Promise((resolve, reject) => {
       const { spawn } = require("node:child_process");
       const p = spawn(this.bin("pg_ctl"), ["start", "-D", this.dir, "-l", this.log, "-w", "-t", "90", "-o", `-p ${this.port}`],
-        { env: this.env, stdio: "ignore", windowsHide: true });
+        { env: this.env, stdio: ["ignore", out, out], windowsHide: true });
       p.once("error", reject);
-      p.once("exit", (code) => code === 0 ? resolve() : reject(new Error("The database did not start.")));
-    });
+      p.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`The database did not start (code ${code}).\n${tail(note)}\n${tail(this.log)}`)));
+    }).finally(() => fs.closeSync(out));
     const password = fs.readFileSync(this.secret, "utf8").trim();
     return `postgres://madsun:${password}@127.0.0.1:${this.port}/postgres?sslmode=disable`;
   }
