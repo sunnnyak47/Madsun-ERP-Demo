@@ -126,10 +126,12 @@ export default function Help() {
         <h2>Go-Live Checklist — Before Starting in the Factory</h2>
         <ol>
           <li>Manager account and staff accounts are created; everyone logs in and checks.</li>
-          <li>Practise with demo data for 2–3 days, then take a backup and use <b>Clean Start</b> (Backup & Audit page).</li>
-          <li>Fill the Excel template and <b>Import</b> — items, suppliers, customers, jobs.</li>
-          <li>Do a physical count and import <b>Opening Stock</b>, then match it with the Stock Count sheet.</li>
-          <li>Run in <b>parallel for one week</b>: register and software together; match stock every evening.</li>
+          <li>Practise with demo data for 2–3 days, then take a backup and use <b>Clean Start</b> (Backup & Audit page). Demo items, parties, machines and the demo company all go away.</li>
+          <li>Fill <b>Company Settings</b>: name, address, GSTIN. No invoice can be made without the GSTIN.</li>
+          <li>Fill the Excel template and <b>Import</b>: items with HSN, GST and piece weight, one scrap item, suppliers, customers and what is due.</li>
+          <li>Do a physical count and import <b>Opening Stock</b>, one row for each heat of steel. Then match it with the Stock Count sheet.</li>
+          <li>In <b>Accounts, Vouchers</b>, approve the opening drafts and add one journal for bank and cash. Add your machines and dies in <b>Dies & Machines</b>.</li>
+          <li>Run in <b>parallel for 2 to 4 weeks</b>: register and software together; match stock every evening. Until then the customer gets the invoice only from your old billing, so one sale never has two bills.</li>
           <li>Once everything matches, stop the register and use only the software. Take a backup every week.</li>
         </ol>
       </section>

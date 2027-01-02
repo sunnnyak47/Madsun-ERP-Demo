@@ -26,28 +26,37 @@ export function importTemplateSheets(): XlsxSheet[] {
         ["Issue Type: Job-wise (no issue without a job number) or Bulk (receiver + department)."],
         ["Job Status: Open, In Progress or Completed."],
         ["In Opening Stock, use the same Item Code as in Item Master."],
+        [""],
+        ["For a forging factory:"],
+        ["Steel: Raw Material, unit Kg. In Opening Stock write one row for each heat number, with its mill certificate."],
+        ["Scrap: add one item with unit Kg and Forging Type Scrap. A job card cannot be made without it."],
+        ["Boxes: Forging Type Packing. Finished pieces: Finished Good, unit Nos, with Weight per Piece."],
+        ["HSN Code and GST % are needed for the tax invoice. Write 18, not 18%."],
+        ["Opening Balance: what a customer owes you, or what you owe a supplier. It goes to Accounts as a draft."],
+        ["State Code is only for a customer without a GST number (03 = Punjab)."],
       ],
     },
     {
       name: "Item Master",
       rows: [
-        ["Item Code", "Item Name", "Category", "Unit", "Rate (Rs)", "Reorder Level", "Reorder Qty", "MOQ", "Bin Location", "Store Number", "Delivery Days", "Safety Stock", "Avg Daily Use", "Issue Type"],
-        ["EXAMPLE-001", "EXAMPLE Copper Tube 12mm (example)", "Raw Material", "kg", 720, 100, 300, 50, "A-1", "ST-001", 5, 50, 20, "Job-wise"],
-        ["EXAMPLE-002", "EXAMPLE Hex Bolt M8 (example)", "Consumable", "pcs", 6, 1000, 5000, 1000, "B-3", "ST-002", 3, 500, 200, "Bulk"],
+        ["Item Code", "Item Name", "Category", "Unit", "Rate (Rs)", "Reorder Level", "Reorder Qty", "MOQ", "Bin Location", "Store Number", "Delivery Days", "Safety Stock", "Avg Daily Use", "Issue Type", "HSN Code", "GST %", "Weight per Piece (kg)", "Forging Type"],
+        ["EXAMPLE-001", "EXAMPLE EN8 round bar 50 mm (example)", "Raw Material", "Kg", 62, 2000, 5000, 1000, "A-1", "Store 1", 5, 500, 200, "Job-wise", "7214", 18, "", ""],
+        ["EXAMPLE-002", "EXAMPLE Forging scrap (example)", "Raw Material", "Kg", 34, 0, 0, 0, "Yard", "Store 1", 0, 0, 0, "Job-wise", "7204", 18, "", "Scrap"],
+        ["EXAMPLE-003", "EXAMPLE Lifting hook 2 ton (example)", "Finished Good", "Nos", 210, 0, 0, 0, "F-1", "Store 1", 0, 0, 0, "Job-wise", "732619", 18, 2.1, ""],
       ],
     },
     {
       name: "Supplier Master",
       rows: [
-        ["Supplier Name", "GST Number", "Address", "Phone", "Email"],
-        ["EXAMPLE Sharma Traders (example)", "03EXAMPLE0001Z5", "Industrial Area, Ludhiana", "98140 00001", "supplier@example.com"],
+        ["Supplier Name", "GST Number", "Address", "Phone", "Email", "Opening Balance (Rs)", "Due Date"],
+        ["EXAMPLE Sharma Traders (example)", "03EXAMPLE0001Z5", "Industrial Area, Ludhiana", "98140 00001", "supplier@example.com", 150000, "2027-01-15"],
       ],
     },
     {
       name: "Customer Master",
       rows: [
-        ["Customer Name", "GST Number", "Address", "Phone", "Email"],
-        ["EXAMPLE Gupta Auto (example)", "03EXAMPLE0002Z5", "Focal Point, Ludhiana", "98140 00002", "customer@example.com"],
+        ["Customer Name", "GST Number", "Address", "Phone", "Email", "Pincode", "State Code", "Opening Balance (Rs)", "Due Date"],
+        ["EXAMPLE Gupta Auto (example)", "03EXAMPLE0002Z5", "Focal Point, Ludhiana", "98140 00002", "customer@example.com", "141010", "", 90000, "2027-01-20"],
       ],
     },
     {
@@ -60,8 +69,8 @@ export function importTemplateSheets(): XlsxSheet[] {
     {
       name: "Opening Stock",
       rows: [
-        ["Item Code", "Opening Qty", "Unit", "Counted By", "Count Date"],
-        ["EXAMPLE-001", 250, "kg", "Store Keeper", "2026-12-29"],
+        ["Item Code", "Opening Qty", "Unit", "Counted By", "Count Date", "Heat Number", "Mill Certificate"],
+        ["EXAMPLE-001", 1200, "Kg", "Store Keeper", "2026-12-29", "H-101", "MTC/101"],
       ],
     },
   ];

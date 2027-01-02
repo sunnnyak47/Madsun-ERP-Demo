@@ -5,7 +5,7 @@ import { useStore, uid, nextNumber, addLedger, stockOf } from "@/lib/store";
 import { fmtDate, inr, todayISO } from "@/lib/types";
 import {
   applyDispatchToOrder, dispatchValue, ewayCsvRows, ewayDataForDispatch,
-  ewayNeeded, ewayPortalJson, isOpenOrder,
+  ewayNeeded, ewayPortalJson, isOpenOrder, nextDelivery,
 } from "@/lib/sales";
 import { downloadCSV, downloadXLSX } from "@/lib/xlsx";
 import { Badge, Field } from "@/components/ui";
@@ -257,7 +257,7 @@ function Dispatch() {
             }}>
               <option value="">Dispatch without order…</option>
               {(db.salesOrders ?? []).filter(isOpenOrder).map((o) =>
-                <option key={o.id} value={o.id}>{o.number} — {customer(o.customerId)} (delivery {fmtDate(o.deliveryDate)})</option>)}</select></Field>
+                <option key={o.id} value={o.id}>{o.number} — {customer(o.customerId)} (delivery {fmtDate(nextDelivery(db, o))})</option>)}</select></Field>
             <Field label="Customer Order No. *"><input value={f.orderNumber} onChange={(e) => setF({ ...f, orderNumber: e.target.value })} /></Field>
             <Field label="E-way Distance (km)"><input type="number" inputMode="decimal" min="0" value={f.ewayDistanceKm} onChange={(e) => setF({ ...f, ewayDistanceKm: e.target.value })} placeholder="validity is calculated from this" /></Field>
             <Field label="Transporter ID (GSTIN)"><input value={f.transporterId} onChange={(e) => setF({ ...f, transporterId: e.target.value })} /></Field>

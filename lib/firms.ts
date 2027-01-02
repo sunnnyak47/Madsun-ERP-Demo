@@ -25,16 +25,6 @@ export const PROVIDED_COMPANIES: Partial<Firm>[] = [
     gstin: "03DEMOA0000A1Z5", state: "Punjab", stateCode: "03" },
 ];
 
-const fillBlank = (firm: Firm, provided: Partial<Firm>) => {
-  // Only empty fields are filled — anything Manager typed stays untouched.
-  if (!firm.billingAddress?.trim() && provided.billingAddress) firm.billingAddress = provided.billingAddress;
-  if (!firm.deliveryAddress?.trim() && provided.deliveryAddress) firm.deliveryAddress = provided.deliveryAddress;
-  if (!firm.address.trim() && provided.billingAddress) firm.address = provided.billingAddress;
-  if (!firm.gstin.trim() && provided.gstin) firm.gstin = provided.gstin;
-  if (!firm.state.trim() && provided.state) firm.state = provided.state;
-  if (!firm.stateCode.trim() && provided.stateCode) firm.stateCode = provided.stateCode;
-};
-
 export const defaultFirmOf = (db: DB): Firm =>
   db.firms.find((f) => f.isDefault && !f.deleted) ??
   db.firms.find((f) => !f.deleted) ??
@@ -69,7 +59,8 @@ export function stampFirm<T extends object>(db: DB, doc: T, firmId?: string): T 
 }
 
 /** Ensure the firms collection exists with the Madsun Factory ERP default and
- *  exactly one default among active firms. Never invents GST/address. */
+ *  exactly one default among active firms. A real company's blank GST or
+ *  address stays blank: demo details are never filled into it. */
 export function normalizeFirms(db: DB): void {
   if (!Array.isArray(db.firms)) db.firms = [];
   for (const f of db.firms) {
@@ -88,17 +79,6 @@ export function normalizeFirms(db: DB): void {
       address: c.billingAddress ?? "", isDefault: i === 0,
     }));
     return;
-  }
-  // Seed demo firm into blank slot only.
-  for (const provided of PROVIDED_COMPANIES) {
-    const existing = db.firms.find((f) => !f.deleted &&
-      (f.id === provided.id || f.name.trim().toLowerCase() === provided.name!.toLowerCase()));
-    if (existing) { fillBlank(existing, provided); continue; }
-    if (db.firms.filter((f) => !f.deleted).length < MAX_FIRMS) {
-      db.firms.push({ ...blankFirm(provided.id!, provided.name), ...provided,
-        address: provided.billingAddress ?? "", isDefault: false });
-    }
-    // 3 slots already filled with other companies: never overwrite.
   }
   const active = db.firms.filter((f) => !f.deleted);
   const defaults = active.filter((f) => f.isDefault);

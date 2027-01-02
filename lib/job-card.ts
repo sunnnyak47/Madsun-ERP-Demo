@@ -66,6 +66,9 @@ export interface Calc {
 const N = (n: number, d = 1) => n.toLocaleString("en-IN", { maximumFractionDigits: d });
 const P = (v: number) => `${N(v)} ${v === 1 ? "piece" : "pieces"}`;
 export const dataOf = (op: ForgingOp) => op.data as unknown as JobData;
+/** Machine plan mein is job ki jagah (lib/planning.ts). */
+export interface PlanData { machine: string; perDay: number; pos: number; made?: number }
+export const planOf = (db: DB, job: string) => opsOf(db, "MachinePlan").find((o) => o.batchNumber === job && o.status === "Planned")?.data as unknown as PlanData | undefined;
 export const jobCards = (db: DB) => opsOf(db, "JobCard");
 export const jobByNumber = (db: DB, number: string) => jobCards(db).find((j) => j.number === number);
 const itemName = (db: DB, id?: string) => db.items.find((i) => i.id === id)?.name ?? "-";
@@ -201,7 +204,7 @@ export function stageDefaults(db: DB, op: ForgingOp): Input {
   if (k === "forge") {
     const last = jobCards(db).map(dataOf).find((x) => x.forge && x.rawItemId === d.rawItemId)?.forge;
     const die = needsDie(db, op.itemId) ? diesFor(db, op.itemId)[0] : undefined;
-    const machine = [last?.machine, ...(db.machines ?? [])].find((m) => m && !openStop(db, m));
+    const machine = [planOf(db, op.number)?.machine, last?.machine, ...(db.machines ?? [])].find((m) => m && !openStop(db, m));
     return { good: d.cut!.pcs, rej: 0, rejWhy: "", machine: machine ?? "", die: die?.dieId ?? "", operator: last?.operator ?? "", why: "" };
   }
   if (k === "trim") return { scrap: "", why: "" };
@@ -686,6 +689,11 @@ export function jobCardProblem(prev: DB, next: DB, role: string): string | null 
     if (op.itemId !== before.itemId || op.qty !== before.qty || no !== before.number) return `${no}: the item and pieces cannot be changed.`;
     if ((d.log?.length ?? 0) < (a.log?.length ?? 0)) return `${no}: history cannot be removed.`;
     if (bare(a) === bare(d)) { if (op.status !== before.status) return `${no}: the status is set by its stages.`; continue; }
+    // Delivery ki tareekh badli: sirf due date, baaki card waisa hi.
+    if (d.due !== a.due && bare({ ...a, due: d.due }) === bare(d)) {
+      if (role !== "manager" || !/^\d{4}-\d\d-\d\d$/.test(d.due) || op.status !== before.status) return `${no}: only the Manager can change the due date.`;
+      continue;
+    }
     if (d.rw && !a.rw) {
       const c = reworkCalc(prev, before, d.rw as unknown as Input);
       if (c.err) return `${no}: ${c.err}`;

@@ -1,4 +1,4 @@
-import type { DB, Dispatch, SalesOrder, Voucher } from "./types.ts";
+import type { DB, Dispatch, SalesOrder, SalesOrderLine, Voucher } from "./types.ts";
 import { todayISO } from "./types.ts";
 import {
   accByCode, daysBetween, DISPATCH_SALE_SOURCES, ensureChart, pushDispatchVouchers,
@@ -41,8 +41,25 @@ export function deriveOrderStatus(o: SalesOrder): SalesOrder["status"] {
 }
 export const isOpenOrder = (o: SalesOrder) =>
   o.status === "Pending" || o.status === "Partially Dispatched";
-export const orderOverdueDays = (o: SalesOrder, today = todayISO()) =>
-  isOpenOrder(o) && o.deliveryDate < today ? daysBetween(o.deliveryDate, today) : 0;
+/** Ek delivery: kab, kitna. */
+export interface Part { date: string; qty: number }
+export const lineKey = (l: { itemId: string; gradeId?: string }) => `${l.itemId}|${l.gradeId ?? ""}`;
+/** Is line ki deliveries, tareekh se. Alag tareekhein nahi di to poora order ek din. Jo maal ja chuka wo pehli delivery se katta hai. */
+export function deliveriesOf(db: DB, o: SalesOrder, l: SalesOrderLine): (Part & { left: number })[] {
+  const saved = (db.forgingOps ?? []).find((x) => x.kind === "Delivery" && x.data.orderId === o.id && x.data.line === lineKey(l))?.data.parts as Part[] | undefined;
+  let sent = l.dispatchedQty;
+  return (saved?.length ? saved : [{ date: o.deliveryDate, qty: l.qty }]).map((p) => {
+    const gone = Math.min(sent, p.qty); sent -= gone;
+    return { ...p, left: Math.round((p.qty - gone) * 1000) / 1000 };
+  });
+}
+/** Agla maal kis din jana hai (jo abhi baaki hai usme sabse pehla). */
+export const nextDelivery = (db: DB, o: SalesOrder) =>
+  o.lines.flatMap((l) => deliveriesOf(db, o, l)).filter((p) => p.left > 0).map((p) => p.date).sort()[0] ?? o.deliveryDate;
+export function orderOverdueDays(db: DB, o: SalesOrder, today = todayISO()) {
+  const due = isOpenOrder(o) ? nextDelivery(db, o) : today;
+  return due < today ? daysBetween(due, today) : 0;
+}
 
 /** Dispatch ko sales order se jodo: pending se zyada gaya to error.
  *  Status khud derive hota hai (Pending → Partial → Completed). */
@@ -80,15 +97,15 @@ export function orderBook(db: DB, today = todayISO()) {
     };
     cur.orders++;
     cur.pendingValue = r2(cur.pendingValue + orderPendingTaxable(o));
-    if (orderOverdueDays(o, today) > 0) cur.overdueOrders++;
+    if (orderOverdueDays(db, o, today) > 0) cur.overdueOrders++;
     cur.advanceBalance = r2(cur.advanceBalance + advanceBalance(o));
     byCustomer.set(o.customerId, cur);
   }
   return {
     openCount: open.length,
     pendingValue: r2(open.reduce((s, o) => s + orderPendingTaxable(o), 0)),
-    overdue: open.filter((o) => orderOverdueDays(o, today) > 0)
-      .sort((a, b) => orderOverdueDays(b, today) - orderOverdueDays(a, today)),
+    overdue: open.filter((o) => orderOverdueDays(db, o, today) > 0)
+      .sort((a, b) => orderOverdueDays(db, b, today) - orderOverdueDays(db, a, today)),
     byCustomer: [...byCustomer.values()].sort((a, b) => b.pendingValue - a.pendingValue),
   };
 }

@@ -758,3 +758,22 @@ input[type=checkbox],input[type=radio]{accent-color:var(--brand)}
 .quote-form .form-grid{align-items:start}
 /* Phone par quoted aur real dono ek saath dikhne chahiye. */
 @media(max-width:640px){.quote-compare{min-width:0!important;width:100%;font-size:13px}.quote-compare th:first-child,.quote-compare td:first-child{min-width:0!important}.quote-compare th,.quote-compare td{padding:9px 4px;letter-spacing:0;white-space:normal}.quote-compare .num{white-space:nowrap}}
+
+/* Planning */
+.job-chip{font:inherit;font-size:13px;text-align:left;background:#fff}
+button.job-chip{cursor:pointer}
+.job-chip-bad{background:#fff5f4}
+.plan-split,.plan-part{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.plan-part{margin-top:8px}
+.plan-split>*,.plan-part>*{margin-bottom:0}
+.plan-table td{vertical-align:top}
+.plan-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.plan-table .btn{white-space:nowrap}
+.plan-table .link{padding:0;font-weight:650}
+@media(max-width:640px){
+.plan-table thead{display:none}
+.table-wrap .plan-table,.plan-table tbody,.plan-table tr,.table-wrap .plan-table td{display:block;width:100%;min-width:0}
+.plan-table tr{padding:12px 0;border-top:1px solid var(--line)}
+.table-wrap .plan-table tbody td,.table-wrap .plan-table tbody td.num{padding:3px 0;border:0;text-align:left;white-space:normal;position:static;box-shadow:none;max-width:none}
+.plan-table td[data-h]::before{content:attr(data-h) ": ";color:var(--muted)}
+}

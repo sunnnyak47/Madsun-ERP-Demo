@@ -32,6 +32,8 @@
     "test:i18n": "node --experimental-strip-types scripts/i18n-check.mjs",
     "test:interconnection": "node scripts/interconnection-check.mjs",
     "test:costing": "node scripts/costing-check.mjs",
+    "test:trial": "node scripts/trial-check.mjs",
+    "test:planning": "node scripts/planning-check.mjs",
     "test:save": "node scripts/save-check.mjs"
   },
   "version": "0.1.0",

@@ -45,6 +45,7 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
     links: [
       ["/production", "Production (BOM)", "factory"],
       ["/forging", "Forging — Batch & Grade", "chart"],
+      ["/planning", "Planning", "count"],
       ["/job-cards", "Job Cards", "flame"],
       ["/machines", "Dies & Machines", "gear"],
       ["/quality", "Quality", "shield"],

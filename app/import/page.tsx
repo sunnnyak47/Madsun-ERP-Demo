@@ -83,6 +83,8 @@ export default function ImportPage() {
         <p className="muted">One Excel file contains 5 sheets — Item Master, Supplier Master,
           Customer Master, Job Master, Opening Stock. Enter your data; the EXAMPLE row
           is skipped automatically on import. Then upload the same file in Step 2.</p>
+        <p className="muted">Steel: one Opening Stock row for each heat number. Money to receive or pay goes in
+          Opening Balance, and waits in Accounts as a draft until you approve it.</p>
         <button type="button" className="btn"
           onClick={() => downloadWorkbookXLSX(IMPORT_TEMPLATE_FILENAME, importTemplateSheets())}>
           Download Master Data Template (.xlsx)</button>

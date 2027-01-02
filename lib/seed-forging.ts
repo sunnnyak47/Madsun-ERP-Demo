@@ -1,9 +1,11 @@
-import type { Account, Category, DB, Item, SalesOrder, Voucher, VoucherLine } from "./types.ts";
+import type { Account, Category, DB, ForgingOp, Item, SalesOrder, Voucher, VoucherLine } from "./types.ts";
 import { setDemoDay } from "./types.ts";
 import {
   accByCode, balanceOf, ensureChart, ensurePartyAccount, nextVoucherNumber, r2, runAccountingAuto, validateVoucher,
 } from "./accounting.ts";
 import { saveBill, samePartyWork, type BillType } from "./bills.ts";
+import { beforeForging, jobDue, saveDeliveries, savePlan } from "./planning.ts";
+import { lineKey } from "./sales.ts";
 import { ensureGrades, itemStockOf, r3, recordGradeSale } from "./forging.ts";
 import {
   setCustomerGradeRate, addDie, addTool, dieStatus, issueTool, pieceRateWagesDraft, recordFreight, recordFuelEntry, recordHeatLot, recordPowerEntry, recordScrapSale,
@@ -54,6 +56,9 @@ const SCRAP_BUYER: ForgeDemo["customers"][0] = ["Demo Scrap Traders", "Mandi Gob
 const BUYER: Record<PartKey, number> = { CR: 0, GB: 1, FY: 2, AX: 3, FL: 1, TR: 4, KP: 0, SP: 5 };
 const DIE_SHOP = "Demo Die Works", MACHINE_SHOP = "Demo Machine Service", GST_OF: Record<string, string> = { [DIE_SHOP]: "03DEMOD4001A1Z5", [MACHINE_SHOP]: "03DEMOD4002A1Z5" };
 const OPERATORS = ["Operator A", "Operator B", "Operator C", "Operator D", "Operator E"];
+const COMMON_MACHINES = ["Trimming press", "Bandsaw 1", "Shot blast"];
+/** Demo ki machine aur operator: saaf shuruaat par hat jaate hain. */
+export const DEMO_NAMES = new Set([...OPERATORS, ...COMMON_MACHINES, ...Object.values(FORGE_DEMOS).flatMap((d) => [d.hammer, d.small, d.press])]);
 /** Job ka plan: [piece, kitne, kis kaam ke din shuru]. 0 = aaj, -10 = das kaam ke din pehle. */
 const PLAN: [PartKey, number, number, ("failed" | "again" | "scrapped" | "late" | "burn" | "short" | "oneout")?][] = [
   ["FY", 1400, -76], ["CR", 1600, -75], ["SP", 3200, -73], ["GB", 1100, -71], ["AX", 700, -69], ["TR", 2600, -67], ["FL", 1800, -65], ["KP", 1800, -63],
@@ -77,7 +82,7 @@ export function seedForgeFactory(today = new Date().toISOString().slice(0, 10), 
 }
 
 function build(today: string, D: ForgeDemo): DB {
-  const PARTS = D.parts, MACHINES = [D.hammer, D.small, D.press, "Trimming press", "Bandsaw 1", "Shot blast"], [HAMMER, SMALL, PRESS] = MACHINES;
+  const PARTS = D.parts, MACHINES = [D.hammer, D.small, D.press, ...COMMON_MACHINES], [HAMMER, SMALL, PRESS] = MACHINES;
   const MACHINE_OF: Record<PartKey, string> = { CR: PRESS, GB: PRESS, FY: HAMMER, AX: HAMMER, FL: PRESS, TR: SMALL, KP: SMALL, SP: SMALL };
   const CUSTOMERS = [...D.customers, SCRAP_BUYER], KM = CUSTOMERS.map((c) => c[6]), CHEM = Object.fromEntries(D.steels.map((x) => [x[0], x[4]])), alloy = (c: string) => !!D.steels.find((x) => x[0] === c)?.[5];
   const mine = volume(D), base = volume(FORGE_DEMOS.forging), size = mine.steel / base.steel;
@@ -456,7 +461,6 @@ function build(today: string, D: ForgeDemo): DB {
 
   /* ---------- Aaj ki haalat: jo abhi baaki hai ---------- */
   setDemoDay(today);
-  makeOrder("KP", lotOf("KP", 1500), dateAt(-2), day(today, 21)); makeOrder("FL", lotOf("FL", 2000), dateAt(-1), day(today, 25));
   const nextKg = (steel: string) => Math.ceil(usedPerDay(steel) * 45 / 100) * 100, dear = Math.round(byCode(PARTS.CR.steel).rate * 1.04);
   const waiting = buy([{ code: PARTS.FY.steel, qty: nextKg(PARTS.FY.steel) }], 0, -4, 0);
   receive(waiting.po, today);
@@ -487,6 +491,22 @@ function build(today: string, D: ForgeDemo): DB {
       taxableValue: r2(total - tax[0] - tax[1] - tax[2]), cgst: tax[0], sgst: tax[1], igst: tax[2], totalValue: total, importedAt: today, period: v.date.slice(0, 7) };
   });
   runAccountingAuto(db, today); runJobAccounts(db, today);
+
+  /* ---------- Delivery ki tareekhein aur machine ka plan ---------- */
+  const kp = makeOrder("KP", lotOf("KP", 1800), dateAt(-2), day(today, 30)), fl = makeOrder("FL", lotOf("FL", 2000), dateAt(-1), day(today, 25));
+  makeOrder("SP", lotOf("SP", 3000), dateAt(-1), day(today, 32));
+  const third = Math.round(kp.lines[0].qty / 3), newJob = (o: SalesOrder, key: PartKey, pcs: number) => {
+    const row = openOrderLines(db).find((r) => r.order === o)!, p = PARTS[key];
+    const j = createJob(db, { lineKey: row.key, pcs, due: jobDue(db, o, row.line, row.free), rawItemId: byCode(p.steel).id, cutKg: p.cut, pieceKg: p.piece, ...p.test, needHt: p.ht, by: "Manager" });
+    must(j); return (j as { job: ForgingOp }).job.number;
+  };
+  must(saveDeliveries(db, kp.id, lineKey(kp.lines[0]), [{ date: day(today, 6), qty: third }, { date: day(today, 18), qty: third }, { date: day(today, 30), qty: kp.lines[0].qty - 2 * third }], "Manager"));
+  newJob(kp, "KP", third); newJob(fl, "FL", fl.lines[0].qty);
+  // Plan: due date ke hisaab se. King pin wala job jaan-boojh kar baaki, taaki dikhe ki plan kaise banta hai.
+  for (const key of ["GB", "AX", "FL"] as const) {
+    const j = db.forgingOps.find((o) => o.kind === "JobCard" && o.itemId === byCode(PARTS[key].code).id && beforeForging(o));
+    if (j) must(savePlan(db, { job: j.number, machine: MACHINE_OF[key], perDay: lotOf(key, BASE_LOT[key] * 0.6), place: 99, by: "Manager" }));
+  }
 
   /* ---------- Quotation: ek order ban kar banaya ja chuka, ek na, do jawab ke intezaar mein ---------- */
   const quote = (part: PartKey | null, qty: number, daysAgo: number, change: Partial<CostInput>, x: { buyer?: string; name?: string; drawing?: string; steel?: string; rate?: number }) => {

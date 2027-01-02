@@ -1,6 +1,6 @@
 import type {
   BillCorrection, DB, Dispatch, ForgingBatch, Grade, GradeStockEntry,
-  Gstr2bLine, PackingRule, Voucher, VoucherLine,
+  Gstr2bLine, Item, PackingRule, Voucher, VoucherLine,
 } from "./types.ts";
 import { fmtDate, todayISO } from "./types.ts";
 import {
@@ -81,6 +81,15 @@ export function addGrade(db: DB, code: string, name: string,
   };
   db.grades.push(grade);
   return { grade };
+}
+
+/** Shuruaati taiyar piece pehli quality mein. Iske bina wo order par nahi bhej sakte. */
+export function openingGrade(db: DB, item: Item, qty: number, doc: string, date = todayISO(), by?: string) {
+  if (!qty || item.category !== "Finished Good" || !item.weightPerPieceKg || /kg/i.test(item.unit)) return;
+  ensureGrades(db);
+  const grade = db.grades.find((g) => !g.deleted && !g.isRejection), kg = r3(Math.abs(qty) * item.weightPerPieceKg);
+  if (grade) db.gradeStock.push({ id: "gs-" + uid(), date, itemId: item.id, gradeId: grade.id, docNumber: doc, type: "Opening Stock", qtyIn: Math.max(0, qty), qtyOut: Math.max(0, -qty),
+    weightInKg: qty > 0 ? kg : 0, weightOutKg: qty < 0 ? kg : 0, valueRate: item.rate, note: "Opening stock", createdBy: by });
 }
 
 /* ---------------- Grade stock hisaab ---------------- */

@@ -1,6 +1,11 @@
 import { randomUUID } from "crypto";
 import type { Category, DB, IssueType } from "./types";
 import { todayISO } from "./types";
+import { accByCode, ensureChart, ensurePartyAccount, nextVoucherNumber, purchaseAccountOf } from "./accounting.ts";
+import { openingGrade } from "./forging.ts";
+import { recordHeatLot } from "./forging-modules.ts";
+import { heatLots } from "./lot-hold.ts";
+import { STATE_NAMES } from "./gst.ts";
 
 /**
  * Phase 4 master-data import.
@@ -92,6 +97,16 @@ export function planImport(
   const rows: ImportRowResult[] = [];
   const actor = opts.actor || "";
   const push = (r: ImportRowResult) => rows.push(r);
+  /** Opening ki draft entry: baaki rakam Opening Balance Equity (3002) mein. */
+  const openingDraft = (sourceId: string, narration: string, amounts: [accountId: string, amount: number][], x: { partyAccountId?: string; dueDate?: string; date?: string } = {}) => {
+    const r2 = (v: number) => Math.round(v * 100) / 100, used = amounts.map(([a, v]) => [a, r2(v)] as const).filter(([, v]) => v);
+    if (!used.length) return;
+    const line = (accountId: string, v: number) => ({ accountId, debit: Math.max(0, v), credit: Math.max(0, -v) });
+    const net = r2(used.reduce((s, [, v]) => s + v, 0));
+    next.vouchers.unshift({ id: "vch-" + randomUUID().slice(0, 12), number: nextVoucherNumber(next, "Journal"), type: "Journal", date: todayISO(), narration, status: "Draft", source: "Opening", sourceId, createdBy: actor || undefined, ...x,
+      lines: [...used.map(([a, v]) => line(a, v)), ...(net ? [line(accByCode(next, "3002")!.id, -net)] : [])] });
+  };
+  ensureChart(next);
 
   const sheetFor = (kind: ImportKind): { name: string; data: unknown[][] } | null => {
     const wanted: Record<ImportKind, string[]> = {
@@ -118,6 +133,7 @@ export function planImport(
       storeNumber: ["Store Number", "Store No", "Store"],
       deliveryDays: ["Delivery Days"], safetyStock: ["Safety Stock"],
       avgDailyUse: ["Avg Daily Use", "Average Daily Use"], issueType: ["Issue Type"],
+      hsn: ["HSN Code", "HSN"], gstRate: ["GST %", "GST Rate %", "GST Rate"], weight: ["Weight per Piece (kg)", "Weight per Piece"], kind: ["Forging Type"],
     });
     const seen = new Set<string>();
     body.slice(0, MAX_ROWS_PER_SHEET).forEach((row, idx) => {
@@ -151,8 +167,17 @@ export function planImport(
       const storeNumber = norm(cell(row, map, "storeNumber"));
       if (storeNumber.length > 40)
         return push({ ...base, action: "error", reason: "Store Number must be 40 characters or less" });
+      const hsn = norm(cell(row, map, "hsn")), gstRate = num(cell(row, map, "gstRate")), weight = num(cell(row, map, "weight")), kindRaw = norm(cell(row, map, "kind"));
+      if (hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(hsn)) return push({ ...base, action: "error", reason: `HSN Code must have 4, 6 or 8 digits (got "${hsn}")` });
+      // Excel mein 18% likha ho to cell 0.18 deta hai.
+      if (gstRate !== null && ![0, 0.25, 3, 5, 12, 18, 28, 40].includes(gstRate)) return push({ ...base, action: "error", reason: `GST % is not correct (got "${norm(cell(row, map, "gstRate"))}"). Write 18, not 18%` });
+      if (weight !== null && !(weight > 0)) return push({ ...base, action: "error", reason: "Weight per Piece must be more than 0, or blank" });
+      const forgingKind = kindRaw ? matchEnum(kindRaw, ["Scrap", "Iron Dust", "Packing"] as const) : null;
+      if (kindRaw && !forgingKind) return push({ ...base, action: "error", reason: `Bad Forging Type "${kindRaw}" — use Scrap, Iron Dust or Packing, or leave it blank` });
       const existing = next.items.find((i) => upper(i.code) === upper(code));
       const data = {
+        // Khaali khaana purani jaankari nahi mitata.
+        ...(hsn ? { hsn } : {}), ...(gstRate !== null ? { gstRate } : {}), ...(weight ? { weightPerPieceKg: weight } : {}), ...(forgingKind ? { forgingKind } : {}),
         code, name, category, unit, issueType,
         rate: values.rate, reorderLevel: values.reorderLevel, reorderQty: values.reorderQty,
         moq: values.moq, deliveryDays: values.deliveryDays, safetyStock: values.safetyStock,
@@ -178,6 +203,7 @@ export function planImport(
     const map = headerMap(header ?? [], {
       name: ["Name", "Supplier Name", "Customer Name"], gst: ["GST Number", "GST", "GSTIN"],
       address: ["Address"], phone: ["Phone", "Mobile"], email: ["Email"],
+      pincode: ["Pincode", "PIN"], stateCode: ["State Code"], balance: ["Opening Balance (Rs)", "Opening Balance"], due: ["Due Date"],
     });
     const list = next[kind];
     const seen = new Set<string>();
@@ -192,19 +218,29 @@ export function planImport(
       const email = norm(cell(row, map, "email"));
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
         return push({ ...base, action: "error", reason: `Bad email "${email}"` });
+      const pincode = norm(cell(row, map, "pincode")), state = norm(cell(row, map, "stateCode")), stateCode = state && state.padStart(2, "0");
+      if (pincode && !/^\d{6}$/.test(pincode)) return push({ ...base, action: "error", reason: "Pincode must have 6 digits" });
+      if (stateCode && !STATE_NAMES[stateCode]) return push({ ...base, action: "error", reason: `State Code "${state}" is not correct (03 = Punjab, 06 = Haryana, 07 = Delhi)` });
+      const balance = num(cell(row, map, "balance")), due = parseDate(cell(row, map, "due"));
+      if (balance !== null && !(balance >= 0)) return push({ ...base, action: "error", reason: "Opening Balance must be a number of 0 or more. Enter an advance as a journal in Accounts" });
+      if (due === "invalid") return push({ ...base, action: "error", reason: "Due Date is not a valid date" });
       const dedupe = name.toLowerCase() + "|" + gst;
       if (seen.has(dedupe)) return push({ ...base, action: "error", reason: "Duplicate name+GST in file" });
       seen.add(dedupe);
       const existing = list.find((p) =>
         gst ? upper(p.gst) === gst : p.name.toLowerCase() === name.toLowerCase());
-      const data = { name, gst, address: norm(cell(row, map, "address")), phone: norm(cell(row, map, "phone")), email };
-      if (existing) {
-        Object.assign(existing, data, { deleted: false });
-        push({ ...base, action: "update", reason: gst ? "Matched by GST" : "Matched by name" });
-      } else {
-        list.push({ id: randomUUID().slice(0, 12), ...data });
-        push({ ...base, action: "add" });
+      const data = { name, gst, address: norm(cell(row, map, "address")), phone: norm(cell(row, map, "phone")), email,
+        ...(kind === "customers" && pincode ? { pincode } : {}), ...(kind === "customers" && !gst && stateCode ? { stateCode } : {}) };
+      const id = existing?.id ?? randomUUID().slice(0, 12);
+      if (existing) Object.assign(existing, data, { deleted: false }); else list.push({ id, ...data });
+      let money = "";
+      if (balance && next.vouchers.some((v) => v.source === "Opening" && v.sourceId === id && v.status !== "Reversed")) money = "Opening balance is already in Accounts, not added again";
+      else if (balance) {
+        const acc = ensurePartyAccount(next, kind === "customers" ? "Customer" : "Supplier", id, name, gst);
+        openingDraft(id, `Opening balance, ${name}`, [[acc.id, kind === "customers" ? balance : -balance]], { partyAccountId: acc.id, ...(due ? { dueDate: due } : {}) });
+        money = `Opening balance ${balance.toLocaleString("en-IN")}: draft entry for you to approve in Accounts`;
       }
+      push({ ...base, action: existing ? "update" : "add", reason: [existing && (gst ? "Matched by GST" : "Matched by name"), money].filter(Boolean).join(". ") || undefined });
     });
   }
 
@@ -251,8 +287,9 @@ export function planImport(
     const map = headerMap(header ?? [], {
       code: ["Item Code", "Code"], qty: ["Opening Qty", "Opening Quantity", "Qty", "Quantity"],
       unit: ["Unit"], countedBy: ["Counted By"], countDate: ["Count Date", "Date"],
+      heat: ["Heat Number", "Heat No"], cert: ["Mill Certificate", "Mill Certificate Number"],
     });
-    const seen = new Set<string>();
+    const seen = new Set<string>(), openedHere = new Set<string>(), values = new Map<string, number>();
     body.slice(0, MAX_ROWS_PER_SHEET).forEach((row, idx) => {
       const rowNo = idx + 2;
       if (row.every((c) => norm(c) === "")) return;
@@ -260,9 +297,10 @@ export function planImport(
       const base = { sheet: openingSheet.name, row: rowNo, kind: "opening" as const, key: code, label: code };
       if (/^EXAMPLE[-_ ]/i.test(code)) return push({ ...base, action: "skip", reason: "Example row" });
       if (!code) return push({ ...base, action: "error", reason: "Item Code is missing" });
-      if (seen.has(upper(code))) return push({ ...base, action: "error", reason: `Duplicate item code in file: ${code}` });
-      seen.add(upper(code));
-      const item = next.items.find((i) => upper(i.code) === upper(code));
+      const heat = upper(cell(row, map, "heat")), rowKey = `${upper(code)}|${heat}`;
+      if (seen.has(rowKey)) return push({ ...base, action: "error", reason: heat ? `Heat ${heat} is twice in the file for ${code}` : `Duplicate item code in file: ${code}` });
+      seen.add(rowKey);
+      const item = next.items.find((i) => !i.deleted && upper(i.code) === upper(code));
       if (!item) return push({ ...base, action: "error", reason: `Item code ${code} not found — add it in Item Master first` });
       base.label = `${item.name} (${item.code})`;
       const qty = num(cell(row, map, "qty"));
@@ -274,6 +312,9 @@ export function planImport(
       const date = parseDate(cell(row, map, "countDate"));
       if (date === "invalid") return push({ ...base, action: "error", reason: "Count Date is not a valid date" });
       const countedBy = norm(cell(row, map, "countedBy"));
+      const steel = item.category === "Raw Material" && !item.forgingKind && /kg/i.test(item.unit);
+      if (heat && !steel) return push({ ...base, action: "error", reason: "Heat Number is only for steel kept in kg" });
+      if (heat && heatLots(next, heat, item.id).length) return push({ ...base, action: "error", reason: `Heat ${heat} is already recorded for this steel` });
 
       const existingOpening = next.ledger
         .filter((e) => e.itemId === item.id && (e.type === "Opening Stock" || e.type === "Opening Stock Adjustment"))
@@ -281,20 +322,25 @@ export function planImport(
       const hasOpening = next.ledger.some(
         (e) => e.itemId === item.id && (e.type === "Opening Stock" || e.type === "Opening Stock Adjustment"));
 
-      if (hasOpening && !opts.overrideOpening) {
+      // Ek steel ki kai heat = kai row. Pehle se darj steel ko heat ke saath badalna Stock Count ka kaam hai.
+      const more = openedHere.has(item.id);
+      if (hasOpening && !more && heat) { openingBlocked = true;
+        return push({ ...base, action: "error", reason: "Opening stock of this steel is already entered. Correct it on the Stock Count page" }); }
+      if (hasOpening && !more && !opts.overrideOpening) {
         openingBlocked = true;
         return push({ ...base, action: "error",
           reason: `Opening stock already exists (${existingOpening} ${item.unit}). Blocked to prevent double-counting — tick Manager override to correct it to ${qty} ${item.unit}.` });
       }
-      const diff = hasOpening ? qty - existingOpening : qty;
+      const fix = hasOpening && !more, diff = fix ? qty - existingOpening : qty;
+      openedHere.add(item.id);
       next.counters["OPEN"] = (next.counters["OPEN"] || 0) + 1;
       const doc = `OPEN-${String(next.counters["OPEN"]).padStart(3, "0")}`;
       next.ledger.push({
         id: randomUUID().slice(0, 12), date: date || todayISO(), itemId: item.id,
         docNumber: doc,
-        type: hasOpening ? "Opening Stock Adjustment" : "Opening Stock",
+        type: fix ? "Opening Stock Adjustment" : "Opening Stock",
         qtyIn: diff > 0 ? diff : 0, qtyOut: diff < 0 ? -diff : 0,
-        note: hasOpening
+        note: fix
           ? `Opening stock corrected by import override: ${existingOpening} → ${qty} ${item.unit}${countedBy ? `, counted by ${countedBy}` : ""}`
           : `Opening balance (import)${countedBy ? `, counted by ${countedBy}` : ""}`,
         createdBy: actor || undefined,
@@ -304,12 +350,18 @@ export function planImport(
           id: randomUUID().slice(0, 12), number: doc, date: date || todayISO(),
           type: "Opening Stock", itemId: item.id, qty: Math.abs(diff),
           receiver: countedBy || undefined,
-          reason: hasOpening ? "Opening stock import override" : "Opening stock import",
+          reason: fix ? "Opening stock import override" : "Opening stock import",
           refDoc: doc, createdBy: actor || undefined,
         });
-      push({ ...base, action: hasOpening ? "update" : "add",
-        reason: hasOpening ? `Opening corrected ${existingOpening} → ${qty} ${item.unit} (override)` : `Opening ${qty} ${item.unit}` });
+      openingGrade(next, item, diff, doc, date || todayISO(), actor || undefined);
+      if (heat && qty > 0) recordHeatLot(next, { date: date || todayISO(), heatNumber: heat, itemId: item.id, qtyKg: qty, millCertificate: norm(cell(row, map, "cert")), createdBy: actor || undefined });
+      const account = accByCode(next, purchaseAccountOf(item))!.id;
+      values.set(account, (values.get(account) ?? 0) + diff * item.rate);
+      push({ ...base, action: fix ? "update" : "add",
+        reason: [fix ? `Opening corrected ${existingOpening} → ${qty} ${item.unit} (override)` : `Opening ${qty} ${item.unit}`, heat && `heat ${heat}`,
+          steel && !heat && qty > 0 && "no heat number, so add it on the job card before using this steel", !item.rate && diff && "rate is 0, so no value goes to Accounts"].filter(Boolean).join(", ") });
     });
+    openingDraft("stock", "Opening stock from Excel", [...values]);
   }
 
   const summary = { add: 0, update: 0, skip: 0, error: 0 };

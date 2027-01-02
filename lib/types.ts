@@ -376,7 +376,8 @@ export type ForgingOpKind =
   "FuelEntry" | "PowerEntry" | "PieceRatePayment" | "ScrapSale" |
   "HeatTreatment" | "HardnessTest" | "CustomerGradeRate" |
   "Maintenance" | "Weighbridge" | "Freight" | "Tool" | "ToolIssue" |
-  "ExportPacking" | "PpapDoc" | "JobCard" | "ServiceBill" | "Breakdown" | "Quotation";
+  "ExportPacking" | "PpapDoc" | "JobCard" | "ServiceBill" | "Breakdown" | "Quotation" |
+  "Delivery" | "MachinePlan";
 /** Forging modules ka ek record — kind se module pehchana jata hai,
  *  data mein module ke khaas fields. Rate/cost Store Keeper ko mask. */
 export interface ForgingOp {

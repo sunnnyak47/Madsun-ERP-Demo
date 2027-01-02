@@ -295,6 +295,10 @@ export const DICT: Record<string, Entry> = {
   "Production": { hi: "उत्पादन" },
   // Job cards
   "Quotations": { hi: "कोटेशन", pa: "ਕੋਟੇਸ਼ਨ" },
+  "Planning": { hi: "प्लानिंग", pa: "ਪਲੈਨਿੰਗ" },
+  "Deliveries": { hi: "डिलीवरी", pa: "ਡਿਲੀਵਰੀ", exact: true },
+  "Machine plan": { hi: "मशीन प्लान", pa: "ਮਸ਼ੀਨ ਪਲੈਨ" },
+  "Steel needed": { hi: "स्टील चाहिए", pa: "ਸਟੀਲ ਚਾਹੀਦਾ" },
   "New quotation": { hi: "नई कोटेशन", pa: "ਨਵੀਂ ਕੋਟੇਸ਼ਨ" },
   "Job Cards": { hi: "जॉब कार्ड", pa: "ਜੌਬ ਕਾਰਡ" },
   "All job cards": { hi: "सभी जॉब कार्ड", pa: "ਸਾਰੇ ਜੌਬ ਕਾਰਡ" },

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useStore, stockOf, uid, addLedger, nextNumber } from "@/lib/store";
+import { openingGrade } from "@/lib/forging";
 import { todayISO } from "@/lib/types";
 import { useFilterParam } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
@@ -75,7 +76,7 @@ function Items() {
         hsn: f.hsn.trim() || undefined, gstRate: +f.gstRate || 18,
         weightPerPieceKg: +f.weightPerPieceKg || undefined,
         forgingKind: (f.forgingKind || undefined) as "Scrap" | "Iron Dust" | "Packing" | undefined });
-      if (+f.opening > 0) addLedger(d, id, "OPEN-" + f.code.trim().toUpperCase(), "Opening Stock", +f.opening, 0, "Opening balance");
+      if (+f.opening > 0) { addLedger(d, id, "OPEN-" + f.code.trim().toUpperCase(), "Opening Stock", +f.opening, 0, "Opening balance"); openingGrade(d, d.items.at(-1)!, +f.opening, "OPEN-" + f.code.trim().toUpperCase(), todayISO(), user?.username); }
     });
     setErr(e); setMsg(e ? null : `Item ${f.code.toUpperCase()} added.`);
     if (!e) setF({ ...f, code: "", name: "", opening: "0" });

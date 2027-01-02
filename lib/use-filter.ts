@@ -33,6 +33,13 @@ export function useQueryParam(param: string): string {
   return value;
 }
 
+/** Link se aaya param ek baar padho aur address se hata do, taaki refresh par form dobara na khule. */
+export function takeQueryParam(param: string): string {
+  const url = new URL(window.location.href), v = url.searchParams.get(param) ?? "";
+  if (v) { url.searchParams.delete(param); window.history.replaceState(window.history.state, "", url.toString()); }
+  return v;
+}
+
 export const scrollToId = (id: string) => {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 };

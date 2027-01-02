@@ -8,6 +8,8 @@ import type { DB, Role } from "./types";
 import { todayISO } from "./types";
 import { planImport, type ImportPlan, type SheetRows } from "./import";
 import { seedDB } from "./seed";
+import { DEMO_NAMES } from "./seed-forging";
+import { blankFirm } from "./firms";
 import { getPool } from "./db";
 import { applyPatch, diffState, type Patch } from "./patch";
 import type { NicheId } from "./niche-presets";
@@ -18,6 +20,7 @@ import { floorProblem } from "./shop-floor";
 import { runJobAccounts } from "./job-accounts";
 import { returnProblem, runReturnAccounts } from "./returns";
 import { quoteProblem } from "./costing";
+import { planningProblem } from "./planning";
 import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
@@ -280,7 +283,7 @@ export function maskForRole(db: DB, role: Role): DB {
   return copy;
 }
 
-const MANAGER_OPS = ["CustomerGradeRate", "ServiceBill", "PieceRatePayment", "Quotation"];
+const MANAGER_OPS = ["CustomerGradeRate", "ServiceBill", "PieceRatePayment", "Quotation", "Delivery"];
 const hiddenOps = (role: Role) => new Set<string>(role === "store_keeper" ? [...MANAGER_OPS, "Freight"] : MANAGER_OPS);
 
 function restoreCustomers(prev: DB, next: DB) {
@@ -738,6 +741,21 @@ export async function confirmImport(
   } finally { client.release(); }
 }
 
+/** Saaf shuruaat ka data: factory ki setup rehti hai, demo ki koi cheez nahi.
+ *  live = pehle se asli factory; tab machine aur operator ke naam sab rehte hain. */
+export function cleanDB(prev: DB, live = false): DB {
+  const next = emptyDB(), copy = <T>(x: T[] | undefined): T[] => JSON.parse(JSON.stringify(x ?? []));
+  next.firms = copy(prev.firms).filter((f) => !/DEMO/i.test(f.gstin)); // demo GSTIN asli bill par kabhi na chhape
+  if (!next.firms.some((f) => !f.deleted)) next.firms.push({ ...blankFirm("firm-main", "Your company"), isDefault: true });
+  next.machines = copy(prev.machines).filter((m) => live || !DEMO_NAMES.has(m));
+  next.operators = copy(prev.operators).filter((o) => live || !DEMO_NAMES.has(o));
+  // Chart rehta hai. Party ke khaate aur opening rakam business data hain.
+  next.accounts = copy(prev.accounts).filter((a) => !a.partyType).map((a) => ({ ...a, openingDebit: 0, openingCredit: 0 }));
+  // Grade rehte hain. Packing rule item se juda hai, item ke saath saaf (FK).
+  next.grades = copy(prev.grades);
+  return normalizeDB(next);
+}
+
 /**
  * Clean-start for customer handover: clears ALL business data and document
  * sequences, keeps users/sessions/audit. Manager-only + typed confirmation
@@ -751,16 +769,7 @@ export async function cleanStart(actor: string): Promise<{ version: number; clea
     await client.query("BEGIN");
     const { db: prev } = await currentState(client);
     const cleared = stateCounts(prev);
-    const next = emptyDB();
-    next.firms = JSON.parse(JSON.stringify(prev.firms ?? [])); // company profiles survive clean-start
-    next.machines = [...(prev.machines ?? [])]; // factory setup hai, business data nahi
-    next.operators = [...(prev.operators ?? [])];
-    // Chart of accounts setup hai — clean-start par bhi rehta hai, voucher saaf.
-    next.accounts = JSON.parse(JSON.stringify(prev.accounts ?? []));
-    // Grade category setup hai — clean-start par rehti hai. Packing rule
-    // item se juda hai, item saaf hone par rule bhi saaf (FK).
-    next.grades = JSON.parse(JSON.stringify(prev.grades ?? []));
-    normalizeDB(next);
+    const next = cleanDB(prev, await liveOn(client));
     await syncRelational(client, next, { forceLedgerRewrite: true });
     await client.query("DELETE FROM boss_document_sequences");
     // Photos, PO-sent log, notifications and alert outbox belong to the
@@ -2128,7 +2137,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (!heatLots(next, heat, itemId!).length) return `${doc}: heat ${heat} is not registered for this steel.`;
         if (heatBalance(next, heat, itemId!) < -0.01) return `${doc}: heat ${heat} does not have this much steel left.`;
       }
-      const problem = jobCardProblem(prev, next, role) ?? returnProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role);
+      const problem = jobCardProblem(prev, next, role) ?? returnProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role) ?? planningProblem(prev, next, role);
       if (problem) return problem;
     }
   }

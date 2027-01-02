@@ -1,13 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, Field } from "@/components/ui";
 import {
   createJob, dataOf, goodOf, isRunning, isStopped, jobCards, jobStatus, needsNow, openOrderLines,
   recipeFor, STAGES, stageLabel, stageOf, steelItems,
 } from "@/lib/job-card";
+import { jobDue } from "@/lib/planning";
 import { useStore } from "@/lib/store";
+import { takeQueryParam } from "@/lib/use-filter";
 import { fmtDate, todayISO, type ForgingOp } from "@/lib/types";
 
 const n = (v: number) => v.toLocaleString("en-IN");
@@ -18,6 +20,9 @@ export default function JobCards() {
   const { db, role, ready } = useStore();
   const [tab, setTab] = useState<"today" | "all">("today");
   const [adding, setAdding] = useState(false);
+  // Planning se "Make a job" dabaya: form khula, wahi order chuna hua.
+  const [first, setFirst] = useState("");
+  useEffect(() => { const k = takeQueryParam("new"); if (k) { setFirst(k); setAdding(true); } }, []);
   const [show, setShow] = useState("Running");
   const [q, setQ] = useState("");
   const jobs = jobCards(db), running = jobs.filter(isRunning), needs = needsNow(db);
@@ -36,9 +41,10 @@ export default function JobCards() {
           <h1>Job Cards</h1>
           <p className="muted">{running.length} {running.length === 1 ? "job" : "jobs"} running. Open a job to do its next step.</p>
         </div>
+        {!adding && <Link className="btn btn-ghost" href="/planning?tab=machines">Machine plan</Link>}
         {manager && !adding && <button className="btn" onClick={() => setAdding(true)}>New job</button>}
       </div>
-      {adding && <NewJob onClose={() => setAdding(false)} />}
+      {adding && manager && <NewJob first={first} onClose={() => setAdding(false)} />}
       <div className="tabs mt" role="group" aria-label="View">
         <button className={`tab ${tab === "today" ? "tab-active" : ""}`} aria-pressed={tab === "today"} onClick={() => setTab("today")}>Today</button>
         <button className={`tab ${tab === "all" ? "tab-active" : ""}`} aria-pressed={tab === "all"} onClick={() => setTab("all")}>All job cards</button>
@@ -110,17 +116,17 @@ export default function JobCards() {
   );
 }
 
-function NewJob({ onClose }: { onClose: () => void }) {
+function NewJob({ onClose, first }: { onClose: () => void; first: string }) {
   const { db, act, saving, user } = useStore();
   const router = useRouter();
   const lines = openOrderLines(db);
   const fill = (key: string) => {
     const row = lines.find((l) => l.key === key), r = row ? recipeFor(db, row.line.itemId) : undefined;
-    return { key, pcs: String(row?.free ?? ""), due: row?.order.deliveryDate ?? "", rawItemId: r?.rawItemId ?? "",
+    return { key, pcs: String(row?.free ?? ""), due: row ? jobDue(db, row.order, row.line, row.free) : "", rawItemId: r?.rawItemId ?? "",
       cutKg: r?.cutKg ? String(r.cutKg) : "", pieceKg: r?.pieceKg ? String(r.pieceKg) : "", unit: r?.unit ?? "HRC" as "HRC" | "BHN",
       lo: r?.lo ? String(r.lo) : "", hi: r?.hi ? String(r.hi) : "", needHt: r?.needHt ?? true };
   };
-  const [f, setF] = useState(() => fill(lines[0]?.key ?? ""));
+  const [f, setF] = useState(() => fill((lines.find((l) => l.key === first) ?? lines[0])?.key ?? ""));
   const [err, setErr] = useState<string | null>(null);
   const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = () => {

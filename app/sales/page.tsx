@@ -8,7 +8,7 @@ import FirmSelect from "@/components/FirmSelect";
 import { stampFirm } from "@/lib/firms";
 import {
   advanceBalance, isOpenOrder, orderBook, orderDispatchedTaxable,
-  orderOverdueDays, orderPendingTaxable, orderTaxable,
+  nextDelivery, orderOverdueDays, orderPendingTaxable, orderTaxable,
   invoiceOrderDispatches, uninvoicedDispatches,
 } from "@/lib/sales";
 
@@ -168,11 +168,11 @@ export default function SalesPage() {
         <div className="table-wrap"><table>
           <thead><tr><th>Order</th><th>Customer</th><th>Items — dispatched / total</th><th>Value / Pending</th><th>Advance</th><th>Status</th><th></th></tr></thead>
           <tbody>{orders.map((o) => {
-            const overdue = orderOverdueDays(o);
+            const overdue = orderOverdueDays(db, o);
             return (
               <tr key={o.id} className={overdue > 0 ? "row-low" : ""}>
                 <td><strong>{o.number}</strong><div className="muted">{fmtDate(o.date)} · Cust. order {o.customerOrderNumber}</div>
-                  <div className="muted">Delivery {fmtDate(o.deliveryDate)}{overdue > 0 && <span className="stock-low"> · {overdue} days OVERDUE</span>}</div></td>
+                  <div className="muted">{isOpenOrder(o) ? "Next delivery" : "Delivery"} {fmtDate(isOpenOrder(o) ? nextDelivery(db, o) : o.deliveryDate)}{overdue > 0 && <span className="stock-low"> · {overdue} days OVERDUE</span>}</div></td>
                 <td>{customer(o.customerId)}</td>
                 <td>{o.lines.map((l) => `${item(l.itemId)?.name}${l.gradeId ? " [" + ((db.grades ?? []).find((g) => g.id === l.gradeId)?.name ?? "") + "]" : ""}: ${l.dispatchedQty}/${l.qty} ${item(l.itemId)?.unit ?? ""}`).join(" · ")}</td>
                 <td>{inr(orderTaxable(o))}<div className="muted">pending {inr(orderPendingTaxable(o))} · dispatched {inr(orderDispatchedTaxable(o))}</div></td>
@@ -180,7 +180,7 @@ export default function SalesPage() {
                 <td><Badge tone={statusTone(o.status)}>{o.status}</Badge>
                   {o.closeReason && <div className="muted">{o.closeReason}</div>}</td>
                 <td><span className="flex">
-                  {isOpenOrder(o) && <Link className="btn btn-sm" href="/dispatch">Dispatch</Link>}
+                  {isOpenOrder(o) && <><Link className="btn btn-sm" href="/dispatch">Dispatch</Link><Link className="btn btn-sm btn-ghost" href={`/planning?order=${o.number}`}>Delivery dates</Link></>}
                   {uninvoicedDispatches(db, o.id).length > 0 &&
                     <button className="btn btn-sm btn-ghost" onClick={() => invoiceDraft(o.id)}>Create Invoice</button>}
                   {isOpenOrder(o) && <button className="btn btn-sm btn-ghost" onClick={() => addAdvance(o.id)}>Advance +</button>}

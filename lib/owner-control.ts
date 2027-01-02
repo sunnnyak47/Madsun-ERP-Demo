@@ -489,9 +489,9 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     key: "order-overdue",
     title: `Sales order delivery overdue — ${book.overdue.length} order`,
     detail: book.overdue.map((o) =>
-      `${o.number} ${db.customers.find((c) => c.id === o.customerId)?.name ?? ""} (${orderOverdueDays(o, today)} days overdue)`).join(" · "),
+      `${o.number} ${db.customers.find((c) => c.id === o.customerId)?.name ?? ""} (${orderOverdueDays(db, o, today)} days overdue)`).join(" · "),
     value: book.overdue.reduce((s, o) => s + orderPendingTaxable(o), 0),
-    days: Math.max(...book.overdue.map((o) => orderOverdueDays(o, today))),
+    days: Math.max(...book.overdue.map((o) => orderOverdueDays(db, o, today))),
     href: "/sales", action: "View order book", tone: "red",
   });
 
@@ -586,6 +586,6 @@ export function dailySummaryText(db: DB, showMoney: boolean, today = todayISO())
   } else {
     lines.push(`• Nothing is pending today`);
   }
-  lines.push(`— Madsun Factory ERP (DEMO)`);
+  lines.push(`— Madsun Factory ERP`);
   return lines.join("\n");
 }

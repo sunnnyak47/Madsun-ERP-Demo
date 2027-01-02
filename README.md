@@ -67,6 +67,25 @@ Naye database par default badalna ho to env var do, jaise `DEMO_NICHE=hand-tools
 Wazan, rate aur lot andaaze ke hain, kisi asli factory ke nahi.
 `lib/niche-presets.ts` ke purane teen preset sirf test ke liye hain.
 
+## Planning
+
+`/planning` mein teen hisse, hisaab `lib/planning.ts` mein:
+- **Deliveries** (sirf Manager): ek order ko kai tareekhon mein baanto. Har delivery par dikhta hai ki maal stock se aayega, kis job se, ya job banana baaki hai.
+- **Machine plan**: Manager job ko machine, ek din ke piece aur line mein jagah deta hai. Tareekh steel, chhutti ke din aur usi item ke pichhle job se banti hai.
+- **Steel needed**: kitna chahiye, store mein kitna, raaste mein kitna, aur kami par ek button se PR.
+
+Test: `npm run test:planning`.
+
+## Asli factory mein shuruaat (trial)
+
+Alag Vercel project aur alag database par, demo site par kabhi nahi.
+1. Backup & Audit mein backup, phir **START FRESH**. Demo ki company, machine, operator aur party khaate bhi hat jaate hain (`cleanDB`).
+2. Company Settings mein naam, pata, GSTIN. Iske bina invoice nahi banta.
+3. Import page ki Excel: HSN, GST, piece ka wazan, scrap item, steel ki har heat ki alag row, aur bakaya rakam.
+4. Accounts mein opening ke draft approve karo, bank aur cash ka ek journal daalo. Machine aur die jodo.
+
+Test: `npm run test:trial` (khali factory se pehle invoice tak).
+
 ## Chalana (local)
 
 Database chahiye: PostgreSQL. `DATABASE_URL` set karo, phir:
