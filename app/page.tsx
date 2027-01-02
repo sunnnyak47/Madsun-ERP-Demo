@@ -33,7 +33,7 @@ export default function Dashboard() {
       <div className="hero">
         <div>
           <p className="sub" style={{ margin: 0 }}>What stock we have, what is short, and what delivery is pending — at a glance.</p>
-          <p className="muted">Factory store, purchase, QC &amp; job-work control — DEMO data</p>
+          <p className="muted">Factory store, purchase, QC &amp; job-work control</p>
         </div>
       </div>
       <ControlTower db={db} showMoney={role !== "store_keeper"} />

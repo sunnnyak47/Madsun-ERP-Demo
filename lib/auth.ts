@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import type { PoolClient } from "pg";
 import { dbConfigured, getPool } from "./db";
@@ -19,6 +20,9 @@ import type { AuthUser, Role } from "./types";
  */
 export const SESSION_COOKIE = "boss_session";
 export const DEVICE_COOKIE = "boss_device";
+/** Ek computer par kai staff: har staff ki apni cookie, taaki doosre ke login se pehle wale ka approval na mite. */
+export const deviceCookieName = (username: string) =>
+  `${DEVICE_COOKIE}_${createHash("sha256").update(normalizeUsername(username)).digest("hex").slice(0, 16)}`;
 const SESSION_DAYS = 7;
 const DEVICE_DAYS = 730; // device binding cookie: 2 years
 const MAX_FAILURES = 5;

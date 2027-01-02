@@ -9,6 +9,8 @@ import { todayISO } from "./types";
 import { planImport, type ImportPlan, type SheetRows } from "./import";
 import { seedDB } from "./seed";
 import { getPool } from "./db";
+import { applyPatch, diffState, type Patch } from "./patch";
+import type { NicheId } from "./niche-presets";
 import { normalizeDB, runAutoPR } from "./phase2";
 import { runAccountingAuto, validateVoucher } from "./accounting";
 import { billProblem } from "./bills";
@@ -47,6 +49,13 @@ async function ensureTable(client: Q) {
        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
      )`
   );
+  await client.query(
+    `CREATE TABLE IF NOT EXISTS boss_app_mode (
+       id INTEGER PRIMARY KEY CHECK (id = 1),
+       live BOOLEAN NOT NULL,
+       changed_by TEXT NOT NULL DEFAULT '',
+       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+     )`);
   await ensureRelationalSchema(client);
     })().catch((e) => { schemaReady = null; throw e; });
   }
@@ -54,6 +63,32 @@ async function ensureTable(client: Q) {
 }
 
 export interface ServerState { db: DB; version: number; }
+
+/** Asli factory chal rahi hai? Haan to demo reset server par hi band hai. */
+const liveOn = async (client: Q) =>
+  (await client.query("SELECT live FROM boss_app_mode WHERE id = 1")).rows[0]?.live === true;
+const writeLive = (client: Q, live: boolean, actor: string) => client.query(
+  `INSERT INTO boss_app_mode (id, live, changed_by) VALUES (1, $1, $2)
+   ON CONFLICT (id) DO UPDATE SET live = EXCLUDED.live, changed_by = EXCLUDED.changed_by, updated_at = now()`,
+  [live, actor]);
+export async function factoryLive(): Promise<boolean> {
+  const client = await getPool().connect();
+  try { await ensureTable(client); return await liveOn(client); } finally { client.release(); }
+}
+export async function setFactoryLive(live: boolean, actor: string) {
+  const client = await getPool().connect();
+  try {
+    await ensureTable(client);
+    await client.query("BEGIN");
+    await writeLive(client, live, actor);
+    await audit(client, actor, "factory_live", "state", "",
+      live ? "Real factory mode ON: demo reset is blocked" : "Real factory mode OFF: demo reset is allowed");
+    await client.query("COMMIT");
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* closed */ }
+    throw e;
+  } finally { client.release(); }
+}
 
 /** Raise document counters to at least the highest number already used. */
 export function fixCounters(db: DB) {
@@ -156,6 +191,10 @@ export async function loadState(): Promise<ServerState> {
 export type SaveResult =
   | { ok: true; version: number; db: DB }
   | { ok: false; status: number; error: string };
+/** reply = browser ke paas jo hai usme server ne kya badla (role ke hisaab se chhupa kar). */
+export type PatchResult =
+  | { ok: true; version: number; db: DB; reply: Patch }
+  | { ok: false; status: number; error: string };
 
 /** Store Keeper never receives rates; restore them server-side on save. */
 export function maskRates(db: DB): DB {
@@ -199,14 +238,16 @@ export function maskForRole(db: DB, role: Role): DB {
   // accounts dikhte hain — sales, P&L, bank balance nahi.
   // Sales order mein customer + rate + advance hai — Manager-only.
   copy.salesOrders = [];
-  // Tax invoice ki copy mein customer + rate dono hain.
-  for (const d of copy.dispatches) delete d.invoice;
+  // Tax invoice ki copy mein customer + rate dono hain. Bikri ka rate bhi Manager-only.
+  for (const d of copy.dispatches) { delete d.invoice; for (const l of d.lines) delete l.rate; }
+  for (const r of copy.salesReturns) delete r.rate;
+  for (const g of copy.grades ?? []) g.saleRate = 0;
   // Forging: bill correction + GSTR-2B Manager-only. Store Keeper ko
   // grade rate / batch cost nahi dikhta (rate masking wala niyam).
   copy.billCorrections = [];
   copy.gstr2bLines = [];
   if (role === "store_keeper") {
-    for (const g of copy.grades ?? []) { g.valueRate = 0; g.saleRate = 0; }
+    for (const g of copy.grades ?? []) g.valueRate = 0;
     for (const e of copy.gradeStock ?? []) e.valueRate = 0;
     for (const b of copy.forgingBatches ?? []) {
       b.rawRatePerKg = 0; b.scrapRatePerKg = 0; b.dustRatePerKg = 0;
@@ -218,8 +259,9 @@ export function maskForRole(db: DB, role: Role): DB {
     for (const o of copy.forgingOps ?? []) { o.amount = 0; o.rate = 0; }
   }
   {
-    // Customer ka rate aur party ke bill Manager-only.
-    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind));
+    // Customer ka rate, party ke bill aur mazdoori Manager-only.
+    const hidden = hiddenOps(role);
+    copy.forgingOps = (copy.forgingOps ?? []).filter((o) => !hidden.has(o.kind));
   }
   if (role === "store_keeper") {
     copy.accounts = []; copy.vouchers = []; copy.fixedAssets = [];
@@ -237,7 +279,8 @@ export function maskForRole(db: DB, role: Role): DB {
   return copy;
 }
 
-const MANAGER_OPS = new Set(["CustomerGradeRate", "ServiceBill"]);
+const MANAGER_OPS = ["CustomerGradeRate", "ServiceBill", "PieceRatePayment"];
+const hiddenOps = (role: Role) => new Set<string>(role === "store_keeper" ? [...MANAGER_OPS, "Freight"] : MANAGER_OPS);
 
 function restoreCustomers(prev: DB, next: DB) {
   next.customers = JSON.parse(JSON.stringify(prev.customers));
@@ -287,6 +330,17 @@ function restoreSalesOrders(prev: DB, next: DB) {
     if (invoices.get(d.id)) d.invoice = JSON.parse(JSON.stringify(invoices.get(d.id)));
     else delete d.invoice;
   }
+  // Bikri ka rate browser ko bheja hi nahi tha.
+  const lines = new Map(prev.dispatches.map((d) => [d.id, d.lines]));
+  for (const d of next.dispatches) d.lines.forEach((l, i) => {
+    const old = lines.get(d.id)?.[i];
+    if (old?.rate !== undefined) l.rate = old.rate; else delete l.rate;
+  });
+  const returned = new Map(prev.salesReturns.map((r) => [r.id, r.rate]));
+  for (const r of next.salesReturns) {
+    const rate = returned.get(r.id);
+    if (rate !== undefined) r.rate = rate; else delete r.rate;
+  }
   next.salesOrders = JSON.parse(JSON.stringify(prev.salesOrders ?? []));
 }
 const FORGING_DRAFT_SOURCES = new Set([
@@ -316,7 +370,8 @@ function restoreAccounting(prev: DB, next: DB) {
 }
 /** Grade/packing config Manager set karta hai; correction/2B Manager-only.
  *  Grade stock + forging batch production entry sab role daal sakte hain. */
-function restoreForgingConfig(prev: DB, next: DB) {
+function restoreForgingConfig(prev: DB, next: DB, role: Role) {
+  const hidden = hiddenOps(role);
   next.grades = JSON.parse(JSON.stringify(prev.grades ?? []));
   next.packingRules = JSON.parse(JSON.stringify(prev.packingRules ?? []));
   next.billCorrections = JSON.parse(JSON.stringify(prev.billCorrections ?? []));
@@ -333,10 +388,10 @@ function restoreForgingConfig(prev: DB, next: DB) {
     }
   }
   // Manager-only entries — non-manager save par restore.
-  const prevRateOps = (prev.forgingOps ?? []).filter((o) => MANAGER_OPS.has(o.kind));
+  const prevRateOps = (prev.forgingOps ?? []).filter((o) => hidden.has(o.kind));
   next.forgingOps = [
     ...JSON.parse(JSON.stringify(prevRateOps)),
-    ...(next.forgingOps ?? []).filter((o) => !MANAGER_OPS.has(o.kind)),
+    ...(next.forgingOps ?? []).filter((o) => !hidden.has(o.kind)),
   ];
   const prevOp = new Map((prev.forgingOps ?? []).map((o) => [o.id, o]));
   for (const o of next.forgingOps ?? []) {
@@ -367,58 +422,82 @@ function restoreRates(prev: DB, next: DB) {
   }
 }
 
+/**
+ * Browser sirf badlaav bhejta hai. Server wahi badlaav us copy par lagata hai
+ * jo is role ko dikhti hai, phir saare niyam poore data par chalte hain.
+ * Version purana ho to 409: browser taaza data par wahi entry dobara karta hai.
+ */
 export async function saveState(
-  next: DB, expectedVersion: number, role: Role, reset: boolean, actor = ""
-): Promise<SaveResult> {
+  patch: Patch, expectedVersion: number, role: Role, actor = ""
+): Promise<PatchResult> {
+  const client = await getPool().connect();
+  const refuse = async (status: number, error: string): Promise<PatchResult> => {
+    await client.query("ROLLBACK");
+    return { ok: false, status, error };
+  };
+  try {
+    await ensureTable(client);
+    await client.query("BEGIN");
+    const { db: prev, version } = await currentState(client);
+    if (version !== expectedVersion) return await refuse(409, "Another user saved changes just now.");
+    let sent: string;
+    try {
+      const seen = normalizeDB(JSON.parse(JSON.stringify(maskForRole(prev, role))));
+      sent = JSON.stringify(applyPatch(seen, patch));
+    } catch { return await refuse(400, "Invalid request. Please reload the page."); }
+    const next = normalizeDB(JSON.parse(sent));
+    const tamper = customerTamperCheck(prev, next, role);
+    if (tamper) return await refuse(403, tamper);
+    if (role !== "manager") { restoreCustomers(prev, next); restoreAccounting(prev, next); restoreSalesOrders(prev, next); restoreForgingConfig(prev, next, role); }
+    if (role === "store_keeper") { restoreRates(prev, next); priceMaskedBatches(prev, next); priceMaskedHeatTreatment(prev, next); }
+    if (actor) stampActor(prev, next, actor);
+    const problem = validateTransition(prev, next, role);
+    if (problem) return await refuse(422, problem);
+    runAutoPR(next);
+    runAccountingAuto(next);
+    runJobAccounts(next);
+    runReturnAccounts(next);
+    fixCounters(next);
+    await syncRelational(client, next, { prev });
+    const upd = await client.query(
+      `UPDATE ${TABLE} SET data = $1::jsonb, version = version + 1, updated_at = now()
+       WHERE id = 1 RETURNING version`, [JSON.stringify(next)]);
+    await audit(client, actor || role, "save", "state", "",
+      diffSummary(prev, next), stateCounts(prev), stateCounts(next));
+    await client.query("COMMIT");
+    return { ok: true, version: upd.rows[0].version as number, db: next,
+      reply: diffState(JSON.parse(sent), maskForRole(next, role)) };
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* closed */ }
+    throw e;
+  } finally { client.release(); }
+}
+
+/** Demo data wapas. Asli factory mein band; demo mein bhi pehle backup banta hai. */
+export async function resetToDemo(actor: string, niche?: NicheId): Promise<SaveResult> {
   const client = await getPool().connect();
   try {
     await ensureTable(client);
     await client.query("BEGIN");
     const { db: prev, version } = await currentState(client);
-    normalizeDB(next);
-    if (version !== expectedVersion) {
+    if (await liveOn(client)) {
       await client.query("ROLLBACK");
-      return { ok: false, status: 409, error: "Another user saved changes just now. The latest data has been reloaded — please check and try again." };
+      return { ok: false, status: 403, error: "This is a real factory. Demo reset is blocked, nothing was changed." };
     }
-    if (reset && role !== "manager") {
+    await snapshotLocked(client, actor, "pre-reset", prev, version);
+    const next = normalizeDB(seedDB(niche));
+    const problem = validateTransition(next, next, "manager");
+    if (problem) {
       await client.query("ROLLBACK");
-      return { ok: false, status: 403, error: "Only the Manager can reset the live data." };
-    }
-    if (!reset) {
-      const tamper = customerTamperCheck(prev, next, role);
-      if (tamper) {
-        await client.query("ROLLBACK");
-        return { ok: false, status: 403, error: tamper };
-      }
-      if (role !== "manager") { restoreCustomers(prev, next); restoreAccounting(prev, next); restoreSalesOrders(prev, next); restoreForgingConfig(prev, next); }
-    }
-    if (role === "store_keeper" && !reset) { restoreRates(prev, next); priceMaskedBatches(prev, next); priceMaskedHeatTreatment(prev, next); }
-    if (!reset && actor) stampActor(prev, next, actor);
-    if (!reset) {
-      const problem = validateTransition(prev, next, role);
-      if (problem) {
-        await client.query("ROLLBACK");
-        return { ok: false, status: 422, error: problem };
-      }
-      runAutoPR(next);
-      runAccountingAuto(next);
-      runJobAccounts(next);
-      runReturnAccounts(next);
-    } else {
-      const problem = validateTransition(next, next, role);
-      if (problem) {
-        await client.query("ROLLBACK");
-        return { ok: false, status: 422, error: problem };
-      }
+      return { ok: false, status: 422, error: problem };
     }
     fixCounters(next);
-    await syncRelational(client, next, { forceLedgerRewrite: reset, prev: reset ? undefined : prev });
+    await syncRelational(client, next, { forceLedgerRewrite: true });
     const upd = await client.query(
       `UPDATE ${TABLE} SET data = $1::jsonb, version = version + 1, updated_at = now()
        WHERE id = 1 RETURNING version`, [JSON.stringify(next)]);
-    await audit(client, actor || role, reset ? "reset_demo" : "save", "state", "",
-      reset ? "Manager reset data to seed" : diffSummary(prev, next),
-      stateCounts(prev), stateCounts(next));
+    await audit(client, actor, "reset_demo", "state", "",
+      "Manager reset data to demo (backup snapshot saved first)", stateCounts(prev), stateCounts(next));
     await client.query("COMMIT");
     return { ok: true, version: upd.rows[0].version as number, db: next };
   } catch (e) {
@@ -708,6 +787,8 @@ export async function cleanStart(actor: string): Promise<{ version: number; clea
     const upd = await client.query(
       `UPDATE ${TABLE} SET data = $1::jsonb, version = version + 1, updated_at = now()
        WHERE id = 1 RETURNING version`, [JSON.stringify(next)]);
+    // Ab asli data aayega: demo reset hamesha ke liye band.
+    await writeLive(client, true, actor);
     await audit(client, actor, "clean_start", "state", "",
       "Manager cleared all business data for a fresh start (users and audit kept; backup downloaded first)",
       cleared, stateCounts(next));

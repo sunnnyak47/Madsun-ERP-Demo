@@ -61,7 +61,7 @@ export default function AccountsPage() {
       <h1>Accounts — Full Accounting</h1>
       <p className="sub">Double-entry accounting: vouchers, ledger, Trial Balance, P&amp;L,
         Balance Sheet, GST, outstanding ageing. Posted vouchers cannot be edited —
-        corrections are made through reversals. DEMO data.</p>
+        corrections are made through reversals.</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
       {drafts.length > 0 && (

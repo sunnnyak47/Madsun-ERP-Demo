@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { captureError, monitoringStats, recentErrors } from "@/lib/monitoring";
 import { envInfo } from "@/lib/env";
 import { getCurrentUser } from "@/lib/auth";
-import { cleanStart, createBackupSnapshot, dbConfigured, restoreSnapshot, systemStatus } from "@/lib/server-state";
+import { cleanStart, createBackupSnapshot, dbConfigured, factoryLive, restoreSnapshot, setFactoryLive, systemStatus } from "@/lib/server-state";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,9 +22,9 @@ export async function GET() {
   const { user, error } = await manager();
   if (error || !user) return error;
   try {
-    const [status, errors, monitoring] = await Promise.all([
-      systemStatus(), recentErrors(50).catch(() => []), monitoringStats()]);
-    return NextResponse.json({ ...status, ...envInfo(), errors, monitoring });
+    const [status, live, errors, monitoring] = await Promise.all([
+      systemStatus(), factoryLive(), recentErrors(50).catch(() => []), monitoringStats()]);
+    return NextResponse.json({ ...status, live, ...envInfo(), errors, monitoring });
   } catch (e) {
     void captureError("/api/admin: system status failed", e);
     return NextResponse.json({ error: "Could not read system status." }, { status: 500 });
@@ -36,12 +36,13 @@ export async function GET() {
  *  {action:"backup-now"} — server backup snapshot now
  *  {action:"restore-snapshot", snapshotId, confirm:"RESTORE"}
  *  {action:"clean-start", confirm:"START FRESH", backupDownloaded:true}
+ *  {action:"factory-live", live:true, confirm:"REAL FACTORY"} / {live:false, confirm:"DEMO MODE"}
  *  {action:"simulate-error"} — monitoring self-test (test error record)
  */
 export async function POST(req: Request) {
   const { user, error } = await manager();
   if (error || !user) return error;
-  let body: { action?: string; confirm?: string; backupDownloaded?: boolean; snapshotId?: string };
+  let body: { action?: string; confirm?: string; backupDownloaded?: boolean; snapshotId?: string; live?: boolean };
   try { body = await req.json(); } catch {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
@@ -66,6 +67,18 @@ export async function POST(req: Request) {
     } catch (e) {
       void captureError("/api/admin: snapshot restore failed", e);
       return NextResponse.json({ error: "Snapshot restore failed. Nothing was changed." }, { status: 500 });
+    }
+  }
+  if (body.action === "factory-live") {
+    const word = body.live ? "REAL FACTORY" : "DEMO MODE";
+    if (typeof body.live !== "boolean" || body.confirm !== word)
+      return NextResponse.json({ error: `Type ${word} exactly to confirm.` }, { status: 400 });
+    try {
+      await setFactoryLive(body.live, user.username);
+      return NextResponse.json({ ok: true, live: body.live });
+    } catch (e) {
+      void captureError("/api/admin: factory mode change failed", e);
+      return NextResponse.json({ error: "Could not change the setting. Try again." }, { status: 500 });
     }
   }
   if (body.action === "simulate-error") {

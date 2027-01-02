@@ -113,7 +113,7 @@ export default function OwnerControl() {
       <h1>Owner Control — Factory at a Glance</h1>
       <p className="sub">
         Where money is stuck, where it is leaking, and which machine/job is held up —
-        all on one screen{showMoney ? ", with ₹ values" : ""}. DEMO data.
+        all on one screen{showMoney ? ", with ₹ values" : ""}.
       </p>
       {err && <div className="alert alert-error" role="alert">{err}</div>}
       {msg && <div className="alert alert-ok" role="status">{msg}</div>}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { captureError } from "@/lib/monitoring";
 import {
-  getCurrentUser, setManagerDeviceLock, DEVICE_COOKIE, deviceCookieOptions,
+  getCurrentUser, setManagerDeviceLock, DEVICE_COOKIE, deviceCookieName, deviceCookieOptions,
 } from "@/lib/auth";
 import { writeAudit } from "@/lib/server-state";
 
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
     const result = await setManagerDeviceLock(actor, body.enabled, {
       userAgent: req.headers.get("user-agent") || "",
-      deviceToken: cookieValue(req, DEVICE_COOKIE),
+      deviceToken: cookieValue(req, deviceCookieName(actor.username)) ?? cookieValue(req, DEVICE_COOKIE),
       ip,
     });
     if (!result.ok)
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
       `Manager device lock ${body.enabled ? "ON" : "OFF"}`);
     const res = NextResponse.json({ ok: true, managerDeviceLock: body.enabled });
     if (result.deviceToken)
-      res.cookies.set(DEVICE_COOKIE, result.deviceToken, deviceCookieOptions);
+      res.cookies.set(deviceCookieName(actor.username), result.deviceToken, deviceCookieOptions);
     return res;
   } catch (e) {
     void captureError("/api/users/device-lock: toggle failed", e);

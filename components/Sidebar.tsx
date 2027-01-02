@@ -68,10 +68,15 @@ const MANAGER_LINKS: [string, string, string][] = [
 
 export default function Sidebar() {
   const pathname = usePathname() || "/";
-  const { user, resetDemo, mode } = useStore();
+  const { user, resetDemo, mode, live, saving } = useStore();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const reset = async () => {
+    const word = prompt(`This REMOVES all current data and puts ${NICHE_LABEL[niche]} demo data. A backup is saved first.\nType RESET to continue:`);
+    if (word === null) return;
+    alert((await resetDemo(niche, word.trim())) ?? "Demo data is ready. The old data is in Backup & Audit.");
+  };
   const [niche, setNiche] = useState<NicheId>(() => defaultNiche());
 
   useEffect(() => {
@@ -135,7 +140,7 @@ export default function Sidebar() {
           <div className="brand-mark brand-mark-sm">M</div>
           <div>
             <div className="brand-name">{COMPANY.name}</div>
-            <div className="brand-sub">Factory ERP — DEMO</div>
+            <div className="brand-sub">{live ? "Factory ERP" : "Factory ERP — DEMO"}</div>
           </div>
         </div>
         <LanguageSwitcher compact />
@@ -154,7 +159,7 @@ export default function Sidebar() {
           <div className="brand-mark">M</div>
           <div className="sidebar-brand-text">
             <div className="brand-name">{COMPANY.name}</div>
-            <div className="brand-sub">{COMPANY.tagline}</div>
+            <div className="brand-sub">{live ? COMPANY.tagline.replace(" — DEMO", "") : COMPANY.tagline}</div>
           </div>
           <button
             type="button"
@@ -205,7 +210,7 @@ export default function Sidebar() {
             <Link href="/change-password" className="sidebar-action" title="Change password">
               <NavIcon name="key" /><span className="sidebar-label">Change password</span>
             </Link>
-            {user.role === "manager" && (
+            {user.role === "manager" && !live && (
               <>
                 <label className="sidebar-action" title="Choose a demo niche, then reset the demo">
                   <NavIcon name="factory" />
@@ -224,7 +229,8 @@ export default function Sidebar() {
                   type="button"
                   className="sidebar-action"
                   title="Reset demo data"
-                  onClick={() => { if (confirm(`Reset demo data to the ${NICHE_LABEL[niche]} niche?`)) resetDemo(niche); }}
+                  disabled={saving}
+                  onClick={() => void reset()}
                 >
                   <NavIcon name="reset" /><span className="sidebar-label">Reset demo</span>
                 </button>

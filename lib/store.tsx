@@ -5,6 +5,7 @@ import type { AuthUser, DB, Item, Role } from "./types";
 import { todayISO } from "./types";
 import { seedDB } from "./seed";
 import type { NicheId } from "./niche-presets";
+import { applyPatch, diffState } from "./patch";
 import { normalizeDB } from "./phase2";
 
 /**
@@ -32,7 +33,10 @@ interface Ctx {
   /** True while any save / backend request is in flight (buttons disabled). */
   saving: boolean;
   act: (fn: (db: DB) => string | void, label?: string) => string | null; // returns error message or null
-  resetDemo: (niche?: NicheId) => void;
+  /** Asli factory chal rahi hai: demo ki patti aur reset band. */
+  live: boolean;
+  /** null = ho gaya, warna error. */
+  resetDemo: (niche: NicheId, confirm: string) => Promise<string | null>;
 }
 const StoreCtx = createContext<Ctx | null>(null);
 export const useStore = () => {
@@ -41,7 +45,7 @@ export const useStore = () => {
   return c;
 };
 
-export function StoreProvider({ children, user }: { children: React.ReactNode; user: AuthUser | null }) {
+export function StoreProvider({ children, user, live = false }: { children: React.ReactNode; user: AuthUser | null; live?: boolean }) {
   const [db, setDb] = useState<DB>(() => seedDB("auto-parts")); // server ka data aane tak halka khaali data
   const role: Role = user?.role ?? "store_keeper";
   const [ready, setReady] = useState(false);
@@ -164,25 +168,31 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
     return () => { document.removeEventListener("click", onClick, true); observer.disconnect(); };
   }, []);
 
-  const loadFromServer = useCallback(async (probe = false): Promise<boolean> => {
+  /** Server ka data. DB = naya data, "same" = kuch nahi badla, null = nahi mila. */
+  const fetchLatest = useCallback(async (probe = false): Promise<DB | "same" | null> => {
     try {
       // Refresh probe: send known version — server replies "unchanged"
       // with one tiny query instead of the whole state (speed fix).
       const url = probe && versionRef.current > 0
         ? `/api/state?version=${versionRef.current}` : "/api/state";
       const res = await fetch(url, { cache: "no-store" });
-      if (res.status === 401) { window.location.href = "/login"; return false; }
+      if (res.status === 401) { window.location.href = "/login"; return null; }
       const data = await res.json();
-      if (data.unchanged) return true;
+      if (data.unchanged) return "same";
+      // Beech mein save shuru ho gaya ho to purana jawab uske upar mat rakho.
+      if (probe && savingRef.current) return "same";
       if (data.mode === "database" && data.db) {
         versionRef.current = data.version;
-        setDb(normalizeDB(data.db));
-        setMode("database");
-        return true;
+        return normalizeDB(data.db);
       }
-    } catch { /* fall through to demo */ }
-    return false;
+    } catch { /* caller decides */ }
+    return null;
   }, []);
+  const loadFromServer = useCallback(async (probe = false): Promise<boolean> => {
+    const fresh = await fetchLatest(probe);
+    if (fresh && fresh !== "same") { setDb(fresh); setMode("database"); }
+    return fresh !== null;
+  }, [fetchLatest]);
 
   useEffect(() => {
     (async () => {
@@ -223,39 +233,68 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
     };
   }, [refreshLatest]);
 
-  const saveToServer = useCallback(async (next: DB, reset = false) => {
+  /** Sirf badlaav bhejo. Beech mein kisi aur ne save kiya ho to taaza data par
+   *  wahi entry dobara chalao: stock kam ho gaya ho to niyam khud rok dega. */
+  const saveToServer = useCallback(async (start: DB, made: DB, redo: (db: DB) => string | void) => {
+    let base = start, next = made;
+    const giveUp = async (message: string) => {
+      setSaveError(message);
+      // Jo save nahi hua wo screen par saved jaisa nahi dikhna chahiye.
+      if (!(await loadFromServer())) setDb(base);
+    };
     try {
-      const res = await fetch("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ db: next, version: versionRef.current, reset }),
-      });
-      if (res.status === 401) { window.location.href = "/login"; return; }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setSaveError((data.error || "Save failed.") + " The latest data has been reloaded — please make the entry again.");
-        await loadFromServer();
-        return;
+      for (let attempt = 1; ; attempt++) {
+        const res = await fetch("/api/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ patch: diffState(base, next), version: versionRef.current }),
+        });
+        if (res.status === 401) { window.location.href = "/login"; return; }
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.patch) {
+          setSaveError(null);
+          versionRef.current = data.version;
+          // Server may have added auto-PRs / drafts — wahi sach hai.
+          setDb(normalizeDB(applyPatch(next, data.patch)));
+          return;
+        }
+        if (res.status !== 409 || attempt >= 6)
+          return await giveUp((data.error || "Save failed.") + " The latest data has been reloaded — please make the entry again.");
+        await new Promise((r) => window.setTimeout(r, 80 * attempt + Math.random() * 200));
+        const fresh = await fetchLatest();
+        if (!fresh || fresh === "same") throw new Error("offline");
+        base = fresh; next = JSON.parse(JSON.stringify(fresh));
+        let problem: string | void;
+        try { problem = redo(next); } catch (e) { problem = e instanceof Error ? e.message : "Something went wrong"; }
+        if (problem) return await giveUp(`Another user saved changes first, so this entry was not saved. ${problem}`);
+        setDb(next);
       }
-      setSaveError(null);
-      if (typeof data.version === "number") versionRef.current = data.version;
-      // Server may have added auto-PRs — take its copy as truth.
-      if (data.db) setDb(normalizeDB(data.db));
     } catch {
-      setSaveError("Could not reach the server. The change may not have been saved — check your connection and reload the page.");
+      await giveUp("Could not reach the server. Check your connection, then look if the entry is there before making it again.");
     }
-  }, [loadFromServer]);
+  }, [fetchLatest, loadFromServer]);
 
-  const persist = useCallback((next: DB, reset = false) => {
+  const persist = useCallback((base: DB, next: DB, redo: (db: DB) => string | void) => {
     setDb(next);
     if (mode === "database") {
       savingRef.current = true;
       // Busy (Please wait + disabled buttons) poori save tak rahe — sirf
       // fetch headers tak nahi, warna agla click "saving previous" par atakta tha.
       beginBusy(busyLabelRef.current);
-      void saveToServer(next, reset).finally(() => { savingRef.current = false; endBusy(); });
+      void saveToServer(base, next, redo).finally(() => { savingRef.current = false; endBusy(); });
     }
   }, [mode, saveToServer]);
+
+  const resetDemo: Ctx["resetDemo"] = async (niche, confirm) => {
+    if (savingRef.current) return "Saving the previous entry… please wait a second and try again.";
+    const res = await fetch("/api/state", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reset: true, niche, confirm }),
+    }).catch(() => null);
+    if (!res?.ok) return (await res?.json().catch(() => null))?.error || "Demo reset failed. Nothing was changed.";
+    await loadFromServer();
+    return null;
+  };
 
   const act: Ctx["act"] = (fn, label) => {
     if (savingRef.current) return "Saving the previous entry… please wait a second and try again.";
@@ -266,15 +305,15 @@ export function StoreProvider({ children, user }: { children: React.ReactNode; u
       const err = fn(draft);
       if (typeof err === "string" && err) return err;
     } catch (e) { return e instanceof Error ? e.message : "Something went wrong"; }
-    persist(draft);
+    persist(db, draft, fn);
     return null;
   };
 
   const value = useMemo<Ctx>(() => ({
     db, user, role, ready, mode, saving: busyCount > 0, act,
-    resetDemo: (niche?: NicheId) => persist(seedDB(niche), true),
+    live, resetDemo,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [db, user, role, ready, mode, busyCount]);
+  }), [db, user, role, ready, mode, busyCount, live]);
 
   return (
     <StoreCtx.Provider value={value}>

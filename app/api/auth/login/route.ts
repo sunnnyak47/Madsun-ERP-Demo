@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { captureError } from "@/lib/monitoring";
 import {
   login, SESSION_COOKIE, sessionCookieOptions,
-  DEVICE_COOKIE, deviceCookieOptions,
+  DEVICE_COOKIE, deviceCookieName, deviceCookieOptions,
 } from "@/lib/auth";
 import { writeAudit } from "@/lib/server-state";
 
@@ -24,10 +24,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  const deviceCookie = deviceCookieName(body.username || "");
   try {
     const result = await login(body.username || "", body.password || "", ip, {
       userAgent: req.headers.get("user-agent") || "",
-      deviceToken: cookieValue(req, DEVICE_COOKIE),
+      deviceToken: cookieValue(req, deviceCookie) ?? cookieValue(req, DEVICE_COOKIE),
       existingSessionToken: cookieValue(req, SESSION_COOKIE),
     });
     if (!result.ok) {
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
         { error: result.error, code: result.code }, { status: result.status });
       // Pending-device token: approve hote hi isi browser se login hoga.
       if (result.deviceToken)
-        res.cookies.set(DEVICE_COOKIE, result.deviceToken, deviceCookieOptions);
+        res.cookies.set(deviceCookie, result.deviceToken, deviceCookieOptions);
       return res;
     }
     await writeAudit(result.user.username, "login", "auth",
@@ -46,7 +47,7 @@ export async function POST(req: Request) {
     const res = NextResponse.json({ ok: true, user: result.user });
     res.cookies.set(SESSION_COOKIE, result.token, sessionCookieOptions);
     if (result.deviceToken)
-      res.cookies.set(DEVICE_COOKIE, result.deviceToken, deviceCookieOptions);
+      res.cookies.set(deviceCookie, result.deviceToken, deviceCookieOptions);
     return res;
   } catch (e) {
     void captureError("/api/auth/login: login failed", e);

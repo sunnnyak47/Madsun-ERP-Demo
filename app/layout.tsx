@@ -4,17 +4,20 @@ import { redirect } from "next/navigation";
 import { StoreProvider } from "@/lib/store";
 import { COMPANY } from "@/lib/types";
 import { dbConfigured, getCurrentUser, userCount } from "@/lib/auth";
+import { factoryLive } from "@/lib/server-state";
 import Sidebar from "@/components/Sidebar";
 import LanguageProvider, { LanguageSwitcher } from "@/components/LanguageProvider";
 
-export const metadata = {
-  title: `${COMPANY.name} — Demo`,
-  description: "Madsun Factory ERP demo — store, purchase, QC and job-work control with dummy data",
+export async function generateMetadata() {
+  const live = await factoryLive().catch(() => false);
+  return {
+  title: live ? COMPANY.name : `${COMPANY.name} — Demo`,
+  description: live ? "Store, purchase, QC and job-work control" : "Madsun Factory ERP demo — store, purchase, QC and job-work control with dummy data",
   icons: { icon: "/icon.svg", apple: "/icon.svg" },
   manifest: "/manifest.webmanifest",
-  themeColor: "#0a2e4f",
   appleWebApp: { capable: true, title: "Madsun ERP", statusBarStyle: "default" as const },
-};
+  };
+}
 
 export const viewport = {
   width: "device-width",
@@ -65,9 +68,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     );
   }
 
-  const [count, user] = await Promise.all([
+  const [count, user, live] = await Promise.all([
     userCount().catch(() => 0),
     getCurrentUser().catch(() => null),
+    factoryLive().catch(() => false),
   ]);
 
   // First run: no staff accounts yet — only the setup page is open.
@@ -87,22 +91,22 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <LanguageProvider>
-        <StoreProvider user={user}>
+        <StoreProvider user={user} live={live}>
           {showChrome ? (
             <div className="app-shell">
               <Sidebar />
               <div className="main-wrap">
-                {stagingBanner}
+                {!live && stagingBanner}
                 <main className="container">{children}</main>
-                <footer className="footer no-print">{COMPANY.name} · Demo data · Madsun Media, Ludhiana</footer>
+                <footer className="footer no-print">{COMPANY.name}{live ? "" : " · Demo data"} · Madsun Media, Ludhiana</footer>
               </div>
             </div>
           ) : (
             <>
-              {stagingBanner}
+              {!live && stagingBanner}
               <div className="auth-lang no-print"><LanguageSwitcher /></div>
               <main className="container">{children}</main>
-              <footer className="footer no-print">{COMPANY.name} · Demo data · Madsun Media, Ludhiana</footer>
+              <footer className="footer no-print">{COMPANY.name}{live ? "" : " · Demo data"} · Madsun Media, Ludhiana</footer>
             </>
           )}
         </StoreProvider>

@@ -1,4 +1,6 @@
+import { gunzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
+import { jsonStream } from "@/lib/json-stream";
 import { getCurrentUser } from "@/lib/auth";
 import { dbConfigured, exportBackup, restoreBackup } from "@/lib/server-state";
 import type { DB } from "@/lib/types";
@@ -14,12 +16,8 @@ export async function GET() {
   if (!dbConfigured()) return NextResponse.json({ error: "Database not connected." }, { status: 503 });
   const backup = await exportBackup(user.username);
   const date = new Date().toISOString().slice(0, 10);
-  return new NextResponse(JSON.stringify(backup, null, 2), {
-    headers: {
-      "Content-Type": "application/json",
-      "Content-Disposition": `attachment; filename="madsun-factory-erp-backup-${date}.json"`,
-      "Cache-Control": "no-store",
-    },
+  return jsonStream(backup, {
+    "Content-Disposition": `attachment; filename="madsun-factory-erp-backup-${date}.json"`,
   });
 }
 
@@ -30,7 +28,12 @@ export async function POST(req: Request) {
   if (user.role !== "manager")
     return NextResponse.json({ error: "Only the Manager can restore a backup." }, { status: 403 });
   let body: { confirm?: string; backup?: { db?: DB } };
-  try { body = await req.json(); } catch {
+  try {
+    // Browser file ko gzip karke bhejta hai, warna badi file upload ki had par rukti hai.
+    body = req.headers.get("content-type") === "application/gzip"
+      ? JSON.parse(gunzipSync(Buffer.from(await req.arrayBuffer()), { maxOutputLength: 200 * 1024 * 1024 }).toString("utf8"))
+      : await req.json();
+  } catch {
     return NextResponse.json({ error: "Invalid backup file." }, { status: 400 });
   }
   if (body.confirm !== "RESTORE")
@@ -39,5 +42,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Backup file has no data. Use a file downloaded from this software." }, { status: 400 });
   const result = await restoreBackup(body.backup.db, user.username);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
-  return NextResponse.json({ ok: true, version: result.version, db: result.db });
+  return NextResponse.json({ ok: true, version: result.version });
 }

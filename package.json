@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "next": "15.5.9",
+    "next": "15.5.31",
     "nodemailer": "^11.4.0",
     "pg": "^8.23.1",
     "react": "19.1.0",
@@ -30,7 +30,12 @@
     "test:job-card": "node scripts/job-card-check.mjs",
     "test:forging-demo": "node --experimental-strip-types --no-warnings scripts/forging-demo-check.mjs",
     "test:i18n": "node --experimental-strip-types scripts/i18n-check.mjs",
-    "test:interconnection": "node scripts/interconnection-check.mjs"
+    "test:interconnection": "node scripts/interconnection-check.mjs",
+    "test:save": "node scripts/save-check.mjs"
   },
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "overrides": {
+    "postcss": "^8.5.23",
+    "sharp": "^0.35.5"
+  }
 }

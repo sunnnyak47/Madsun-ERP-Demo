@@ -4,7 +4,7 @@ import { useStore } from "@/lib/store";
 
 interface AuditEntry { id: string; actor: string; action: string; entity: string; summary: string; createdAt: string; }
 interface SystemStatus {
-  ok: boolean; database: string; version: number;
+  ok: boolean; database: string; version: number; live?: boolean;
   counts: Record<string, number>;
   users: { total: number; active: number };
   lastBackupExportAt: string | null; lastImportAt: string | null;
@@ -29,6 +29,8 @@ export default function Admin() {
   const [busy, setBusy] = useState(false);
   const [backupDone, setBackupDone] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+  const [modeText, setModeText] = useState("");
+  const modeWord = status?.live ? "DEMO MODE" : "REAL FACTORY";
 
   useEffect(() => {
     fetch("/api/audit").then((r) => r.json()).then((d) => setEntries(d.entries ?? [])).catch(() => undefined);
@@ -47,8 +49,9 @@ export default function Admin() {
     try {
       const backup = JSON.parse(await file.text());
       const res = await fetch("/api/backup", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "RESTORE", backup }),
+        method: "POST", headers: { "Content-Type": "application/gzip" },
+        body: await new Response(new Blob([JSON.stringify({ confirm: "RESTORE", backup })])
+          .stream().pipeThrough(new CompressionStream("gzip"))).blob(),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Restore failed.");
@@ -56,6 +59,22 @@ export default function Admin() {
       setTimeout(() => window.location.reload(), 800);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Restore failed. Check the file.");
+    } finally { setBusy(false); }
+  };
+
+  const switchMode = async () => {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "factory-live", live: !status?.live, confirm: modeText }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not change the setting.");
+      setMsg("Saved. Reloading…");
+      setTimeout(() => window.location.reload(), 800);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not change the setting.");
     } finally { setBusy(false); }
   };
 
@@ -148,6 +167,19 @@ export default function Admin() {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void restore(f); e.target.value = ""; }} />
         {busy && <p className="muted">Working… do not close this page.</p>}
       </section>
+
+      {status && <section className="card mt">
+        <h2>{status.live ? "Real factory: demo reset is locked" : "Demo software"}</h2>
+        <p>{status.live
+          ? "The Reset demo button is removed and the server refuses a reset. Go back to demo only if this software is not used for real work."
+          : "Reset demo can replace all data. Before real work starts, lock it here. Clean start below also locks it."}</p>
+        <div className="form-grid">
+          <label className="field"><span>{`Type ${modeWord} to confirm`}</span>
+            <input value={modeText} disabled={busy} placeholder={modeWord} onChange={(e) => setModeText(e.target.value)} /></label>
+        </div>
+        <button className={status.live ? "btn btn-ghost" : "btn"} disabled={busy || modeText !== modeWord} onClick={() => void switchMode()}>
+          {status.live ? "Go back to demo" : "Lock as real factory"}</button>
+      </section>}
 
       <section className="card mt">
         <h2>Clean start — clear demo data (customer handover)</h2>
