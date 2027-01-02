@@ -20,7 +20,7 @@ for (const f of ["server.js", "package.json", "node_modules", ".next-desktop"])
   copy(path.join(standalone, f), path.join(out, "server", f), (src) => !/(^|[\\/])\.env|node_modules[\\/](typescript|sharp|@img)([\\/]|$)/.test(src));
 copy(path.join(root, ".next-desktop/static"), path.join(out, "server/.next-desktop/static"));
 copy(path.join(root, "public"), path.join(out, "server/public"));
-const pg = path.join(here, "node_modules/@embedded-postgres", target, "native");
+const pg = path.join(here, "node_modules/@embedded-postgres", target.replace("win32", "windows"), "native");
 if (!existsSync(pg)) throw new Error(`Database files for ${target} are not installed.`);
 // initdb ko share chahiye; header aur static library nahi.
 copy(pg, path.join(out, "postgres"), (src) => !/\.(a|h|sql\.sample|lib)$|[\\/](include|pkgconfig|pgxs|doc|man|locale)([\\/]|$)/.test(src));
