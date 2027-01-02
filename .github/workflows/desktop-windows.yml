@@ -102,18 +102,18 @@ jobs:
         shell: pwsh
         run: |
           $data = "$env:LOCALAPPDATA\Madsun ERP"
-          Start-Process $env:MADSUN_EXE
-          for ($i = 0; $i -lt 60 -and -not (Select-String -Path "$data\logs\app.log" -Pattern ' ready ' -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
-          if ($i -ge 60) { Get-Content "$data\logs\*.log"; throw 'app did not open from the normal folder' }
+          function Opened { if (Test-Path "$data\logs\app.log") { @(Select-String -Path "$data\logs\app.log" -Pattern ' ready ').Count } else { 0 } }
+          function Open-App($what) {
+            $n = Opened; Start-Process $env:MADSUN_EXE
+            for ($i = 0; $i -lt 90 -and (Opened) -le $n; $i++) { Start-Sleep 1 }
+            if ((Opened) -le $n) { Get-ChildItem $data -Recurse -Depth 1 | Select-Object FullName; Get-Content "$data\logs\app.log" -Tail 40 -ErrorAction SilentlyContinue; throw "app did not open: $what" }
+            "PASS $what" }
+          Open-App 'aam folder mein khula'
           $setup = Get-ChildItem setup/*.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
           "reinstall exit $($p.ExitCode)"
           if ($p.ExitCode -or -not (Test-Path $env:MADSUN_EXE)) { throw 'reinstall over the open app failed' }
-          $n = @(Select-String -Path "$data\logs\app.log" -Pattern ' ready ').Count
-          Start-Process $env:MADSUN_EXE
-          for ($i = 0; $i -lt 60 -and @(Select-String -Path "$data\logs\app.log" -Pattern ' ready ').Count -le $n; $i++) { Start-Sleep 1 }
-          if ($i -ge 60) { Get-Content "$data\logs\*.log" -Tail 40; throw 'app did not open after reinstall' }
-          'PASS dobara install ke baad khula'
+          Open-App 'dobara install ke baad khula'
           (Get-Process 'Madsun ERP' | Where-Object MainWindowHandle -ne 0) | ForEach-Object { $_.CloseMainWindow() | Out-Null }
           Start-Sleep 12
           $un = Get-ChildItem (Split-Path $env:MADSUN_EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
