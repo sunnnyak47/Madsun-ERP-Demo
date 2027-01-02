@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { jsonStream } from "@/lib/json-stream";
 import { getCurrentUser } from "@/lib/auth";
 import { dbConfigured, exportBackup, restoreBackup } from "@/lib/server-state";
-import type { DB } from "@/lib/types";
+import { indiaDay, type DB } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -15,7 +15,7 @@ export async function GET() {
     return NextResponse.json({ error: "Only the Manager can export a backup." }, { status: 403 });
   if (!dbConfigured()) return NextResponse.json({ error: "Database not connected." }, { status: 503 });
   const backup = await exportBackup(user.username);
-  const date = new Date().toISOString().slice(0, 10);
+  const date = indiaDay();
   return jsonStream(backup, {
     "Content-Disposition": `attachment; filename="madsun-factory-erp-backup-${date}.json"`,
   });

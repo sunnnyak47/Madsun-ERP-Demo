@@ -15,5 +15,10 @@
   ],
   "regions": [
     "bom1"
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "desktop-app": false
+    }
+  }
 }

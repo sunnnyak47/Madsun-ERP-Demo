@@ -1,3 +1,4 @@
+import { OFFLINE } from "./offline";
 import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import type { PoolClient } from "pg";
@@ -33,7 +34,7 @@ export { dbConfigured };
 type Queryable = Pick<PoolClient, "query">;
 
 let authSchemaReady: Promise<void> | null = null;
-async function ensureAuthTables(client: Queryable) {
+export async function ensureAuthTables(client: Queryable) {
   if (!authSchemaReady) {
     authSchemaReady = (async () => { await client.query(`
     CREATE TABLE IF NOT EXISTS boss_users (
@@ -137,7 +138,7 @@ async function createSession(
 
 export const deviceCookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
+  secure: process.env.NODE_ENV === "production" && !OFFLINE,
   sameSite: "lax" as const,
   path: "/",
   maxAge: DEVICE_DAYS * 24 * 60 * 60,
@@ -196,7 +197,7 @@ async function insertDevice(
 
 export const sessionCookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
+  secure: process.env.NODE_ENV === "production" && !OFFLINE,
   sameSite: "lax" as const,
   path: "/",
   maxAge: SESSION_DAYS * 24 * 60 * 60,

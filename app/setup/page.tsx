@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import AuthShell, { postJson } from "@/components/AuthShell";
 import { Field } from "@/components/ui";
 import { COMPANY } from "@/lib/types";
+import { RestoreFile } from "@/components/OfflineBackup";
 
 /**
  * First-run setup. Shown only while zero staff accounts exist.
@@ -55,6 +56,7 @@ export default function SetupPage() {
           {busy ? "Creating account…" : "Create Manager account & enter"}
         </button>
       </form>
+      <RestoreFile />
       <p className="muted mt">
         Remember this password — it is stored safely (hashed) and cannot be
         shown again. After login, create staff accounts from <strong>Staff Users</strong>.

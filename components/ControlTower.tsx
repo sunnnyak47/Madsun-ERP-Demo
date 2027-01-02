@@ -1,4 +1,5 @@
 "use client";
+import { useStore } from "@/lib/store";
 import Link from "next/link";
 import { useState } from "react";
 import type { DB } from "@/lib/types";
@@ -41,6 +42,7 @@ export function ControlTower({ db, showMoney }: { db: DB; showMoney: boolean }) 
 
 /** Daily Owner Summary — WhatsApp-ready text from one button (no paid API). */
 export function DailySummary({ db, showMoney }: { db: DB; showMoney: boolean }) {
+  const { offline } = useStore();
   const text = dailySummaryText(db, showMoney);
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -61,7 +63,7 @@ export function DailySummary({ db, showMoney }: { db: DB; showMoney: boolean }) 
       <h2>Daily Owner Summary — 6 PM Report</h2>
       <p className="muted">
         Today's purchases, issues, production, low stock, job-worker balances and
-        pending items — one ready-to-send message. Copy it or send it directly on WhatsApp.
+        pending items — one ready-to-send message. {offline ? "Copy it from here." : "Copy it or send it directly on WhatsApp."}
       </p>
       <textarea id="daily-summary-text" readOnly value={text} rows={12}
         style={{ width: "100%", fontFamily: "inherit", padding: 10, borderRadius: 8 }}
@@ -70,9 +72,9 @@ export function DailySummary({ db, showMoney }: { db: DB; showMoney: boolean }) 
         <button type="button" className="btn" onClick={copy}>
           {copied ? "Copied" : "Copy Summary"}
         </button>
-        <a className="btn btn-ghost" href={waLink(undefined, text)} target="_blank" rel="noreferrer">
+        {!offline && <a className="btn btn-ghost" href={waLink(undefined, text)} target="_blank" rel="noreferrer">
           Send on WhatsApp
-        </a>
+        </a>}
       </div>
     </section>
   );

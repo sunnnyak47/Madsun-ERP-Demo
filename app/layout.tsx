@@ -5,6 +5,7 @@ import { StoreProvider } from "@/lib/store";
 import { COMPANY } from "@/lib/types";
 import { dbConfigured, getCurrentUser, userCount } from "@/lib/auth";
 import { factoryLive } from "@/lib/server-state";
+import { OFFLINE } from "@/lib/offline";
 import Sidebar from "@/components/Sidebar";
 import LanguageProvider, { LanguageSwitcher } from "@/components/LanguageProvider";
 
@@ -43,11 +44,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   if (!dbConfigured()) {
     return (
       <html lang="en">
-        <head>
-          <link rel="preconnect" href="https://fonts.googleapis.com" />
-          <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-          <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&display=swap" rel="stylesheet" />
-        </head>
         <body>
           {stagingBanner}
           <main className="container">
@@ -84,14 +80,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&display=swap" rel="stylesheet" />
-      </head>
       <body>
         <LanguageProvider>
-        <StoreProvider user={user} live={live}>
+        <StoreProvider user={user} live={live} offline={OFFLINE}>
           {showChrome ? (
             <div className="app-shell">
               <Sidebar />

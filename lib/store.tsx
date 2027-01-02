@@ -35,6 +35,8 @@ interface Ctx {
   act: (fn: (db: DB) => string | void, label?: string) => string | null; // returns error message or null
   /** Asli factory chal rahi hai: demo ki patti aur reset band. */
   live: boolean;
+  /** Desktop app: internet wale button (WhatsApp, email) nahi dikhte. */
+  offline: boolean;
   /** null = ho gaya, warna error. */
   resetDemo: (niche: NicheId, confirm: string) => Promise<string | null>;
 }
@@ -45,7 +47,7 @@ export const useStore = () => {
   return c;
 };
 
-export function StoreProvider({ children, user, live = false }: { children: React.ReactNode; user: AuthUser | null; live?: boolean }) {
+export function StoreProvider({ children, user, live = false, offline = false }: { children: React.ReactNode; user: AuthUser | null; live?: boolean; offline?: boolean }) {
   const [db, setDb] = useState<DB>(emptyDB); // server ka data aane tak khaali
   const role: Role = user?.role ?? "store_keeper";
   const [ready, setReady] = useState(false);
@@ -297,6 +299,8 @@ export function StoreProvider({ children, user, live = false }: { children: Reac
   };
 
   const act: Ctx["act"] = (fn, label) => {
+    // Data aane se pehle ki entry server tak nahi jaati, isliye use saved mat dikhao.
+    if (mode === "loading") return "Your data is still opening… please wait a second and try again.";
     if (savingRef.current) return "Saving the previous entry… please wait a second and try again.";
     busyLabelRef.current = label || "Please wait… saving";
     setBusyLabel(busyLabelRef.current);
@@ -311,9 +315,9 @@ export function StoreProvider({ children, user, live = false }: { children: Reac
 
   const value = useMemo<Ctx>(() => ({
     db, user, role, ready, mode, saving: busyCount > 0, act,
-    live, resetDemo,
+    live, offline, resetDemo,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [db, user, role, ready, mode, busyCount, live]);
+  }), [db, user, role, ready, mode, busyCount, live, offline]);
 
   return (
     <StoreCtx.Provider value={value}>

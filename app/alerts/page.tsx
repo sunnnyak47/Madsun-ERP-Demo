@@ -20,7 +20,7 @@ interface Notif { id: string; type: string; title: string; body: string; link: s
 interface LogRow { id: string; type: string; subject: string; recipients: string[]; status: string; error: string; attempts: number; createdAt: string; }
 
 export default function Alerts() {
-  const { user } = useStore();
+  const { user, offline } = useStore();
   const [notifs, setNotifs] = useState<Notif[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [emailInfo, setEmailInfo] = useState<{ configured: boolean; provider: string; from: string } | null>(null);
@@ -120,6 +120,7 @@ export default function Alerts() {
             <p className="muted">
               Email status: <b>{emailInfo?.configured
                 ? `Configured (${emailInfo.provider}, from ${emailInfo.from})`
+                : offline ? "Off. This app works without internet, so alerts appear only inside the software."
                 : "Not configured — alerts will appear only inside the software. To enable email, set RESEND_API_KEY + EMAIL_FROM or SMTP_HOST/SMTP_USER/SMTP_PASS + EMAIL_FROM in Vercel env and redeploy."}</b>
             </p>
             {(Object.keys(LABELS) as AlertType[]).map((t) => (

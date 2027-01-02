@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
+import OfflineBackup from "@/components/OfflineBackup";
 
 interface AuditEntry { id: string; actor: string; action: string; entity: string; summary: string; createdAt: string; }
 interface SystemStatus {
@@ -21,7 +22,7 @@ const when = (iso: string | null) =>
 
 /** Manager-only: system status, backup, restore, clean-start, audit log. */
 export default function Admin() {
-  const { user } = useStore();
+  const { user, offline } = useStore();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -98,12 +99,15 @@ export default function Admin() {
   return (
     <>
       <h1>Backup, Restore &amp; Audit Log</h1>
-      <p className="sub">Manager only. Download a backup regularly and keep it outside this computer
-        (pen drive / Google Drive). An automatic daily backup snapshot is also created every night at 2:00 AM (last 14 are kept).</p>
+      <p className="sub">Manager only. {offline ? "Keep a copy of the backup" : "Download a backup regularly and keep it"} outside this computer
+        {offline ? " (pen drive). A full backup is also made by itself every day, and when you close the app."
+          : " (pen drive / Google Drive). An automatic daily backup snapshot is also created every night at 2:00 AM (last 14 are kept)."}</p>
       {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-ok">{msg}</div>}
 
-      <section className="card">
+      {offline && <OfflineBackup onBackup={() => setBackupDone(true)} />}
+
+      <section className="card mt">
         <h2>System status</h2>
         {status ? (
           <div className="table-wrap"><table><tbody>
@@ -113,16 +117,17 @@ export default function Admin() {
             <tr><td>Last backup download</td><td>{when(status.lastBackupExportAt)}</td></tr>
             <tr><td>Last master import</td><td>{when(status.lastImportAt)}</td></tr>
             <tr><td>App version</td><td>{status.appVersion}{status.commit ? ` · commit ${status.commit}` : ""} · {status.environment}{status.staging ? " (STAGING/TEST — not live)" : ""}</td></tr>
-            <tr><td>Alert email</td><td>{status.emailSuppressed ? "Off on staging (logged only)" : "Production — email can be sent (if configured)"}</td></tr>
+            <tr><td>Alert email</td><td>{offline ? "Off — this app works without internet" : status.emailSuppressed ? "Off on staging (logged only)" : "Production — email can be sent (if configured)"}</td></tr>
             <tr><td>Server errors</td><td>{status.monitoring ? `last 24h: ${status.monitoring.errorsLast24h} · last 1h: ${status.monitoring.errorsLastHour} · last: ${when(status.monitoring.lastErrorAt)}` : "-"}</td></tr>
             <tr><td>Last automatic backup</td><td>{when(status.monitoring?.lastBackupAt ?? null)}</td></tr>
             <tr><td>Last alert run</td><td>{when(status.monitoring?.lastAlertRunAt ?? null)}</td></tr>
-            <tr><td>Sentry (optional)</td><td>{status.monitoring?.sentryConfigured ? "Connected (SENTRY_DSN set)" : "Not set — built-in monitoring is active"}</td></tr>
+            {!offline && <tr><td>Sentry (optional)</td><td>{status.monitoring?.sentryConfigured ? "Connected (SENTRY_DSN set)" : "Not set — built-in monitoring is active"}</td></tr>}
           </tbody></table></div>
         ) : <p className="muted">Loading system status…</p>}
       </section>
 
-      <section className="card mt">
+      {/* Desktop app mein upar wala poora backup hi kaafi hai; do tareeke uljhaate hain. */}
+      {!offline && <section className="card mt">
         <h2>Backup</h2>
         <p>Full data backup (items, stock ledger, documents — everything) as one JSON file.</p>
         <span className="flex"><a className="btn" href="/api/backup" onClick={() => setBackupDone(true)}>Download backup</a>
@@ -139,7 +144,7 @@ export default function Admin() {
           finally { setBusy(false); }
         }}>Backup now (server snapshot)</button></span>
         <h2 className="mt">Automatic daily backups (last 14)</h2>
-        <p className="muted">An automatic snapshot is created every night at 2:00 AM IST. You can restore from any snapshot —
+        <p className="muted">{offline ? "An automatic snapshot is created once a day when the app is open." : "An automatic snapshot is created every night at 2:00 AM IST."} You can restore from any snapshot —
           a safety snapshot of current data is created automatically before restoring.</p>
         {status?.snapshots?.length ? <div className="table-wrap"><table>
           <thead><tr><th>Time</th><th>Source</th><th>By</th><th>Records</th><th>Checksum</th><th></th></tr></thead>
@@ -166,7 +171,7 @@ export default function Admin() {
         <input type="file" accept="application/json,.json" disabled={busy}
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void restore(f); e.target.value = ""; }} />
         {busy && <p className="muted">Working… do not close this page.</p>}
-      </section>
+      </section>}
 
       {status && <section className="card mt">
         <h2>{status.live ? "Real factory: demo reset is locked" : "Demo software"}</h2>
@@ -187,14 +192,14 @@ export default function Admin() {
           challans, and resets document numbers to start from 001. <b>Staff logins and the audit log
           stay safe.</b> Use this once, after practice with demo data and before importing real factory data.</p>
         <ol>
-          <li>First <b>download the backup</b> above and keep the file safe.
-            {backupDone ? " Backup download started." : ""}</li>
+          <li>{offline ? <>First press <b>Back up now</b> above.{backupDone ? " Backup saved." : ""}</>
+            : <>First <b>download the backup</b> above and keep the file safe.{backupDone ? " Backup download started." : ""}</>}</li>
           <li>Then type <b>START FRESH</b> below and press the button.</li>
         </ol>
         <div className="form-grid">
           <label className="field"><span>Type START FRESH to confirm</span>
             <input value={confirmText} disabled={!backupDone || busy}
-              placeholder={backupDone ? "START FRESH" : "Download backup first"}
+              placeholder={backupDone ? "START FRESH" : offline ? "Back up first" : "Download backup first"}
               onChange={(e) => setConfirmText(e.target.value)} /></label>
         </div>
         <button className="btn btn-danger" disabled={busy || !backupDone || confirmText !== "START FRESH"}

@@ -5,3 +5,6 @@ node_modules/
 .vercel/
 *.log
 *.tsbuildinfo
+.next-desktop/
+desktop/build/
+desktop/dist/

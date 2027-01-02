@@ -1,0 +1,72 @@
+{
+  "name": "madsun-erp-desktop",
+  "productName": "Madsun ERP",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Madsun Factory ERP, fully offline",
+  "author": "Madsun Media",
+  "main": "main.js",
+  "devDependencies": {
+    "@fontsource-variable/inter": "6.0.3",
+    "@fontsource-variable/noto-sans-devanagari": "6.0.1",
+    "@fontsource-variable/noto-sans-gurmukhi": "6.0.1",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "electron .",
+    "pack:mac": "node scripts/build.mjs && electron-builder --mac dmg --arm64 --publish never",
+    "pack:win": "node scripts/build.mjs && electron-builder --win nsis --x64 --publish never",
+    "test:clock": "node test/clock-check.mjs",
+    "test:app": "node --experimental-strip-types --no-warnings test/app-check.mjs"
+  },
+  "build": {
+    "appId": "com.madsunmedia.erp",
+    "productName": "Madsun ERP",
+    "copyright": "Madsun Media",
+    "icon": "icon.png",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "*.js",
+      "*.html",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "electronLanguages": [
+      "en",
+      "hi"
+    ],
+    "mac": {
+      "category": "public.app-category.business",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.0"
+    },
+    "dmg": {
+      "title": "Madsun ERP",
+      "artifactName": "Madsun-ERP-${version}-mac-${arch}.dmg"
+    },
+    "afterPack": "scripts/after-pack.js",
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "shortcutName": "Madsun ERP",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Madsun-ERP-${version}-windows-setup.exe"
+    }
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/darwin-arm64": "17.12.0-beta.19",
+    "@embedded-postgres/windows-x64": "17.12.0-beta.19"
+  }
+}

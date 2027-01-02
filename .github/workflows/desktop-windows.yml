@@ -1,0 +1,113 @@
+name: Desktop app (Windows)
+# Sirf desktop-app branch par. .exe asli Windows par banta hai, phir doosre saaf Windows computer par install hokar chalta hai.
+on:
+  push:
+    branches: [desktop-app]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+        working-directory: desktop
+      - name: Microsoft runtime ka folder dhoondho
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "VC runtime not found in $vs" }
+          "MADSUN_VCREDIST=$($crt.FullName)" | Tee-Object -Append $env:GITHUB_ENV
+      - run: npm run pack:win
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: desktop/dist/*-windows-setup.exe
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-setup, path: setup }
+      - name: Test ka driver
+        shell: pwsh
+        run: |
+          $v = (Get-Content desktop/package.json | ConvertFrom-Json).devDependencies.'playwright-core'
+          New-Item -ItemType Directory desktop/node_modules -Force | Out-Null
+          npm install --prefix "$env:RUNNER_TEMP/pw" "playwright-core@$v" --no-audit --no-fund
+          Copy-Item "$env:RUNNER_TEMP/pw/node_modules/playwright-core" desktop/node_modules/playwright-core -Recurse
+      - name: Install, jaise user karega
+        shell: pwsh
+        run: |
+          tzutil /s "India Standard Time"
+          $setup = Get-ChildItem setup/*.exe | Select-Object -First 1
+          "{0:N0} MB" -f ($setup.Length / 1MB)
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($p.ExitCode) { throw "installer exit $($p.ExitCode)" }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Madsun ERP.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'app not installed' }
+          "MADSUN_EXE=$($exe.FullName)" | Tee-Object -Append $env:GITHUB_ENV
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Madsun ERP.lnk")) { throw 'no desktop shortcut' }
+          # Microsoft ki runtime app ke andar honi chahiye, sirf is computer ki nahi
+          foreach ($f in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll') {
+            if (-not (Test-Path "$($exe.DirectoryName)\resources\postgres\bin\$f")) { throw "$f missing" } }
+      - name: App ka internet kaato
+        shell: pwsh
+        run: |
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled True
+          $root = Split-Path $env:MADSUN_EXE
+          Get-ChildItem $root -Recurse -Filter *.exe | ForEach-Object {
+            New-NetFirewallRule -DisplayName "cut $($_.Name)" -Direction Outbound -Program $_.FullName -Action Block | Out-Null }
+          Get-NetFirewallRule -DisplayName 'cut *' | Select-Object DisplayName, Enabled, Action | Format-Table
+      - name: App ko chala kar jaancho
+        shell: pwsh
+        env: { MADSUN_OUT: '${{ github.workspace }}/out' }
+        working-directory: desktop
+        run: node --experimental-strip-types --no-warnings test/app-check.mjs
+      - name: Khuli app ke upar dobara install, phir hatana; data bachna chahiye
+        shell: pwsh
+        run: |
+          $data = "$env:LOCALAPPDATA\Madsun ERP"
+          Start-Process $env:MADSUN_EXE
+          for ($i = 0; $i -lt 60 -and -not (Select-String -Path "$data\logs\app.log" -Pattern ' ready ' -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if ($i -ge 60) { Get-Content "$data\logs\*.log"; throw 'app did not open from the normal folder' }
+          $setup = Get-ChildItem setup/*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          "reinstall exit $($p.ExitCode)"
+          if ($p.ExitCode -or -not (Test-Path $env:MADSUN_EXE)) { throw 'reinstall over the open app failed' }
+          $n = @(Select-String -Path "$data\logs\app.log" -Pattern ' ready ').Count
+          Start-Process $env:MADSUN_EXE
+          for ($i = 0; $i -lt 60 -and @(Select-String -Path "$data\logs\app.log" -Pattern ' ready ').Count -le $n; $i++) { Start-Sleep 1 }
+          if ($i -ge 60) { Get-Content "$data\logs\*.log" -Tail 40; throw 'app did not open after reinstall' }
+          'PASS dobara install ke baad khula'
+          (Get-Process 'Madsun ERP' | Where-Object MainWindowHandle -ne 0) | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+          Start-Sleep 12
+          $un = Get-ChildItem (Split-Path $env:MADSUN_EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList '/S' -Wait; Start-Sleep 8
+          if (Test-Path $env:MADSUN_EXE) { throw 'uninstall left the app' }
+          if (-not (Test-Path "$data\database\PG_VERSION")) { throw 'uninstall removed the data' }
+          'PASS app hati, data bacha'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screens-${{ matrix.os }}', path: out, retention-days: 3, if-no-files-found: ignore }

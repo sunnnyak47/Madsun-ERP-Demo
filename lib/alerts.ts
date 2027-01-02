@@ -52,7 +52,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const validEmail = (e: string) => EMAIL_RE.test(e.trim());
 
 let schemaReady: Promise<void> | null = null;
-async function ensureAlertTables() {
+export async function ensureAlertTables() {
   if (!schemaReady) {
     schemaReady = (async () => {
       await getPool().query(`

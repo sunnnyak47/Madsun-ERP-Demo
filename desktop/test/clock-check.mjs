@@ -1,0 +1,13 @@
+import { createRequire } from "node:module";
+const { clockProblem, clockText } = createRequire(import.meta.url)("../clock.js");
+const D = 86400_000, now = Date.parse("2027-01-02T10:00:00+05:30"), ok = { now, offsetMinutes: 330, builtAt: now - 30 * D };
+const t = (n, got, want) => { console.log(got === want ? "PASS" : "FAIL", n, got === want ? "" : got); if (got !== want) process.exitCode = 1; };
+t("pehli baar", clockProblem(ok), null);
+t("kal chali thi", clockProblem({ ...ok, lastSeen: now - D }), null);
+t("bios ne saal badal diya", clockProblem({ ...ok, now: Date.parse("2015-01-01"), lastSeen: now }), "old");
+t("do din peeche", clockProblem({ ...ok, lastSeen: now + 2 * D }), "back");
+t("5 minute ka farak chalega", clockProblem({ ...ok, lastSeen: now + 5 * 60000 }), null);
+t("3 mahine aage", clockProblem({ ...ok, lastSeen: now - 90 * D }), "ahead");
+t("Amerika ka samay", clockProblem({ ...ok, offsetMinutes: -480 }), "zone");
+t("user ne haan kaha", clockProblem({ ...ok, offsetMinutes: -480, offsetAccepted: -480 }), null);
+t("sandesh mein tareekh", /2 January 2027|January 2, 2027/.test(clockText({ problem: "back", lastSeen: now, offsetMinutes: 330 }, now).message), true);

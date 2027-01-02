@@ -36,7 +36,7 @@ export function sanitiseErrorMessage(raw: string): string {
 }
 
 let schemaReady: Promise<void> | null = null;
-async function ensureErrorTable() {
+export async function ensureErrorTable() {
   if (!schemaReady) {
     schemaReady = (async () => {
       await getPool().query(`

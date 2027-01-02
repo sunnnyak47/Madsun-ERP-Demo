@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { useStore } from "@/lib/store";
 
 interface SentRow {
   id: string; channel: string; recipient: string; status: string;
@@ -18,6 +19,7 @@ const STATUS_LABEL: Record<string, string> = {
 export default function PoSend({ poId, poNumber, supplierEmail, supplierWhatsapp }: {
   poId: string; poNumber: string; supplierEmail: string; supplierWhatsapp: string;
 }) {
+  const { offline } = useStore();
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState(supplierEmail || "");
   const [whatsapp, setWhatsapp] = useState(supplierWhatsapp || "");
@@ -58,15 +60,15 @@ export default function PoSend({ poId, poNumber, supplierEmail, supplierWhatsapp
   return (
     <span className="photo-attach">
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(!open)}>
-        Send to supplier{sent ? " (sent)" : ""}
+        {offline ? "PO PDF" : `Send to supplier${sent ? " (sent)" : ""}`}
       </button>
       {sent && <span className="badge badge-green" style={{ marginLeft: 6 }}>Sent to supplier</span>}
       {open && (
         <span className="po-send-panel" style={{ display: "block" }}>
-          <strong>Send {poNumber} to supplier</strong>
+          <strong>{offline ? `${poNumber} PDF` : `Send ${poNumber} to supplier`}</strong>
           {err && <span className="alert alert-error photo-err" style={{ display: "block", marginTop: 8 }}>{err}</span>}
           {msg && <span className="alert alert-ok photo-err" style={{ display: "block", marginTop: 8 }}>{msg}</span>}
-          <label className="field" style={{ marginTop: 10 }}><span>Supplier Email</span>
+          {!offline && <><label className="field" style={{ marginTop: 10 }}><span>Supplier Email</span>
             <input type="email" inputMode="email" autoComplete="email" value={email}
               onChange={(e) => setEmail(e.target.value)} placeholder="supplier@example.com" /></label>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void send("email")}>
@@ -74,19 +76,19 @@ export default function PoSend({ poId, poNumber, supplierEmail, supplierWhatsapp
           </button>
           <label className="field" style={{ marginTop: 12 }}><span>Supplier WhatsApp Number</span>
             <input type="tel" inputMode="tel" autoComplete="tel" value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)} placeholder="98140 00000" /></label>
+              onChange={(e) => setWhatsapp(e.target.value)} placeholder="98140 00000" /></label></>}
           <span className="flex" style={{ flexWrap: "wrap", gap: 8 }}>
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void send("whatsapp")}>
+            {!offline && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void send("whatsapp")}>
               Send on WhatsApp
-            </button>
+            </button>}
             <a className="btn btn-ghost btn-sm" href={`/api/po/${poId}/pdf`}
               onClick={() => setTimeout(() => void loadLog(), 1500)}>
               Download PO PDF
             </a>
           </span>
           <span className="muted photo-note">
-            A ready message will open on WhatsApp; download the PDF and attach it in the chat
-            (the WhatsApp link does not attach the PDF automatically).
+            {offline ? "This software works without internet. Print the PDF, or copy it to a pen drive."
+              : "A ready message will open on WhatsApp; download the PDF and attach it in the chat (the WhatsApp link does not attach the PDF automatically)."}
           </span>
           {log.length > 0 && (
             <span className="po-sent-log" style={{ display: "block" }}>

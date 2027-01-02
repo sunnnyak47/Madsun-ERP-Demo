@@ -424,4 +424,6 @@ export const fmtDate = (iso: string) => new Date(iso + "T00:00:00").toLocaleDate
 let demoDay = "";
 export const setDemoDay = (day: string) => { demoDay = day; };
 export const demoDayNow = () => demoDay;
-export const todayISO = () => demoDay || new Date().toISOString().slice(0, 10);
+/** India ka aaj. Sirf toISOString() UTC deta hai: raat 12 se 5:30 tak kal ki tareekh lagti thi. */
+export const indiaDay = (at = Date.now()) => new Date(at + 330 * 60000).toISOString().slice(0, 10);
+export const todayISO = () => demoDay || indiaDay();

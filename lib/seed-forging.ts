@@ -77,7 +77,7 @@ const volume = (D: ForgeDemo) => {
   }
   return sum;
 };
-export function seedForgeFactory(today = new Date().toISOString().slice(0, 10), id: DemoId = "forging"): DB {
+export function seedForgeFactory(today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), id: DemoId = "forging"): DB {
   try { return build(today, FORGE_DEMOS[id]); } finally { setDemoDay(""); }
 }
 

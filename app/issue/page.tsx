@@ -143,7 +143,7 @@ export default function Issue() {
           <tbody>{db.movements.map((m) => (
             <tr key={m.id}><td><Link href={`/print/issue/${m.id}`}>{m.number}</Link></td><td>{fmtDate(m.date)}</td><td><Badge>{m.type}</Badge></td>
               <td>{db.items.find((i) => i.id === m.itemId)?.name}</td><td>{m.qty}</td>
-              <td className="muted">{m.jobId ? jobName(m.jobId) : m.receiver ? `${m.receiver} — ${m.department}` : m.reason ?? ""}</td>
+              <td className="muted">{m.jobId ? jobName(m.jobId) : m.receiver ? [m.receiver, m.department].filter(Boolean).join(" — ") : m.reason ?? ""}</td>
               <td className="muted">{m.createdBy ? `@${m.createdBy}` : ""}</td></tr>))}
           </tbody></table></div>
       </section>

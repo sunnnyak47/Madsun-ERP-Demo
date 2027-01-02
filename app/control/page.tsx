@@ -16,7 +16,7 @@ import { ControlTower, DailySummary } from "@/components/ControlTower";
  * Store Keeper ko ₹ values nahi dikhte (server rates mask karke bhejta hai).
  */
 export default function OwnerControl() {
-  const { db, act, role, user, saving } = useStore();
+  const { db, act, role, user, saving, offline } = useStore();
   const showMoney = role !== "store_keeper";
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -156,8 +156,8 @@ export default function OwnerControl() {
                 <td><Badge tone={r.daysOut >= 30 ? "red" : r.daysOut >= 15 ? "amber" : "green"}>{r.daysOut} days</Badge></td>
                 <td>{fmtDate(r.expectedReturnDate)}
                   {r.daysOverdue > 0 && <div className="stock-low">{r.daysOverdue} days OVERDUE</div>}</td>
-                <td><a className="btn btn-sm" href={r.reminderLink} target="_blank" rel="noreferrer">
-                  WhatsApp Reminder</a></td>
+                <td>{!offline && <a className="btn btn-sm" href={r.reminderLink} target="_blank" rel="noreferrer">
+                  WhatsApp Reminder</a>}</td>
               </tr>))}
             </tbody>
           </table></div>)}
@@ -404,8 +404,8 @@ export default function OwnerControl() {
                   <button type="button" className="btn btn-sm" disabled={saving}
                     onClick={() => createAutoPR(r.item.id)}>
                     {saving ? "Please wait…" : "Create Auto PR"}</button>
-                  <a className="btn btn-sm btn-ghost" href={r.poLink} target="_blank" rel="noreferrer">
-                    PO Message to Supplier</a>
+                  {!offline && <a className="btn btn-sm btn-ghost" href={r.poLink} target="_blank" rel="noreferrer">
+                    PO Message to Supplier</a>}
                 </span></td>
               </tr>))}
             </tbody>
