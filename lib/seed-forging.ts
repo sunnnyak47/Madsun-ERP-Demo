@@ -4,10 +4,12 @@ import {
   accByCode, balanceOf, ensureChart, ensurePartyAccount, nextVoucherNumber, r2, runAccountingAuto, validateVoucher,
 } from "./accounting.ts";
 import { saveBill, samePartyWork, type BillType } from "./bills.ts";
-import { ensureGrades, itemStockOf, recordGradeSale } from "./forging.ts";
+import { ensureGrades, itemStockOf, r3, recordGradeSale } from "./forging.ts";
 import {
   setCustomerGradeRate, addDie, addTool, dieStatus, issueTool, pieceRateWagesDraft, recordFreight, recordFuelEntry, recordHeatLot, recordPowerEntry, recordScrapSale,
 } from "./forging-modules.ts";
+import { quoteDefaults, quoteLost, saveQuote, type CostInput } from "./costing.ts";
+import { BASE_LOT, FORGE_DEMOS, type DemoId, type ForgeDemo, type PartKey } from "./forging-demos.ts";
 import { runJobAccounts } from "./job-accounts.ts";
 import { closeJob, createJob, dataOf, heatTreatAgain, jobByNumber, openOrderLines, reworkOpen, saveRework, saveStage, stageCalc, type Input } from "./job-card.ts";
 import { heatBalance } from "./lot-hold.ts";
@@ -16,6 +18,7 @@ import { doService, openRepair, planService, receiveDie, sendDie, servicesOf, st
 
 /**
  * Forging factory ka demo: teen mahine ka asli jaisa kaam.
+ * Kaunsi factory (chhoti dukaan se badi tak) lib/forging-demos.ts se aati hai.
  *
  * Yahan koi rakam haath se nahi likhi. Opening stock ke baad har din ka kaam
  * unhi functions se hota hai jo app ke button chalate hain: steel aaya, job
@@ -25,11 +28,6 @@ import { doService, openRepair, planService, receiveDie, sendDie, servicesOf, st
 type Row = [code: string, name: string, category: Category, unit: string, rate: number, opening: number, reorder: number, hsn: string, kind?: Item["forgingKind"]];
 const RAW = "Raw Material" as Category, CON = "Consumable" as Category, BUY = "Bought-Out" as Category, FIN = "Finished Good" as Category;
 const ROWS: Row[] = [
-  ["EN8-40", "EN8 round bar 40 mm", RAW, "Kg", 63, 0, 1500, "7214"],
-  ["EN8-63", "EN8 round bar 63 mm", RAW, "Kg", 63, 0, 2000, "7214"],
-  ["C45-50", "C45 round bar 50 mm", RAW, "Kg", 61, 0, 2500, "7214"],
-  ["20MNCR5-55", "20MnCr5 round bar 55 mm", RAW, "Kg", 82, 0, 2000, "7228"],
-  ["42CRMO4-45", "42CrMo4 round bar 45 mm", RAW, "Kg", 94, 0, 1500, "7228"],
   ["EN9-75", "EN9 round bar 75 mm", RAW, "Kg", 65, 640, 0, "7214"],
   ["SCRAP-MS", "Forging scrap (flash and end pieces)", RAW, "Kg", 34, 1850, 0, "7204", "Scrap"],
   ["SCALE", "Iron scale", RAW, "Kg", 6, 420, 0, "2619", "Iron Dust"],
@@ -45,47 +43,17 @@ const ROWS: Row[] = [
   ["VBELT-C120", "V belt C120", BUY, "Nos", 780, 14, 8, "4010"],
   ["THERMO-K", "Thermocouple type K", BUY, "Nos", 1250, 5, 3, "9025"],
 ];
-const HRC = { unit: "HRC" as const, lo: 28, hi: 34 }, BHN = { unit: "BHN" as const, lo: 229, hi: 277 };
-/** cut = billet ka wazan, piece = taiyar piece, sale = tay rate, box = ek dabbe mein piece. */
-const PARTS = {
-  CR: { code: "CR-180", name: "Connecting rod 180 mm", steel: "42CRMO4-45", cut: 1.62, piece: 1.25, sale: 238, test: HRC, box: "CRATE-M", per: 80, tare: 7.5, life: 7000, die: 148000, hsn: "8483", opening: 180 },
-  GB: { code: "GB-125", name: "Gear blank 125 mm", steel: "20MNCR5-55", cut: 2.45, piece: 2.02, sale: 308, test: BHN, box: "CRATE-M", per: 50, tare: 7.5, life: 8000, die: 126000, hsn: "8483", opening: 420 },
-  FY: { code: "FY-60", name: "Fork yoke 60 mm", steel: "C45-50", cut: 1.9, piece: 1.5, sale: 192, test: BHN, box: "CRATE-M", per: 60, tare: 7.5, life: 7500, die: 118000, hsn: "8708", opening: 90 },
-  AX: { code: "AX-420", name: "Axle shaft 420 mm", steel: "EN8-63", cut: 4.3, piece: 3.6, sale: 442, test: BHN, box: "CRATE-M", per: 28, tare: 7.5, life: 5000, die: 164000, hsn: "8708", opening: 40 },
-  FL: { code: "FL-110", name: "Flange 110 mm", steel: "C45-50", cut: 1.55, piece: 1.24, sale: 153, test: BHN, box: "CRATE-M", per: 80, tare: 7.5, life: 9000, die: 92000, hsn: "7307", opening: 260 },
-  TR: { code: "TR-22", name: "Tie rod end 22 mm", steel: "EN8-40", cut: 0.72, piece: 0.55, sale: 56, test: HRC, box: "BOX-S", per: 50, tare: 0.6, life: 12000, die: 84000, hsn: "8708", opening: 300 },
-  KP: { code: "KP-38", name: "King pin 38 mm", steel: "20MNCR5-55", cut: 1.15, piece: 0.96, sale: 150, test: BHN, box: "BOX-S", per: 25, tare: 0.6, life: 10000, die: 78000, hsn: "8708", opening: 150 },
-  SP: { code: "SP-32", name: "Spanner blank 32 mm", steel: "C45-50", cut: 0.68, piece: 0.52, sale: 71, test: HRC, box: "BOX-S", per: 50, tare: 0.6, life: 14000, die: 96000, hsn: "8204", opening: 500 },
-};
-type PartKey = keyof typeof PARTS;
-const CUSTOMERS: [string, string, string, string, number, number][] = [ // naam, pata, GSTIN, pin, udhaar din, der
-  ["Demo Tractors Ltd.", "Industrial Area, Mohali, Punjab", "03DEMOC2001A1Z5", "160055", 30, 3],
-  ["Demo Gears Pvt. Ltd.", "Sector 24, Faridabad, Haryana", "06DEMOC2002A1Z5", "121005", 45, 6],
-  ["Demo Driveline Parts", "Focal Point Phase 7, Ludhiana, Punjab", "03DEMOC2003A1Z5", "141010", 30, 12],
-  ["Demo Axles India", "IMT Manesar, Gurugram, Haryana", "06DEMOC2004A1Z5", "122051", 45, 2],
-  ["Demo Auto Spares", "Transport Nagar, Ludhiana, Punjab", "03DEMOC2005A1Z5", "141008", 30, 40],
-  ["Demo Hand Tools Exports", "Industrial Estate, Jalandhar, Punjab", "03DEMOC2006A1Z5", "144004", 30, 5],
-  ["Demo Scrap Traders", "Mandi Gobindgarh, Punjab", "03DEMOC2007A1Z5", "147301", 7, 0],
-];
-const BUYER: Record<PartKey, number> = { CR: 0, GB: 1, FY: 2, AX: 3, FL: 1, TR: 4, KP: 0, SP: 5 };
-const KM = [98, 312, 9, 345, 14, 62, 58];
 const SUPPLIERS: [string, string, string][] = [
   ["Demo Steel Traders", "Focal Point, Ludhiana", "03DEMOS1001A1Z5"], ["Demo Alloy Steels", "Mandi Gobindgarh, Punjab", "03DEMOS1002A1Z5"],
   ["Demo Packwell", "Jugiana, Ludhiana", "03DEMOS1003A1Z5"], ["Demo Industrial Stores", "Gill Road, Ludhiana", "03DEMOS1004A1Z5"],
   ["Demo Furnace Oil Agency", "Dhandari Kalan, Ludhiana", "03DEMOS1005A1Z5"], ["State Power Board (Demo)", "Ludhiana", ""],
 ];
 const HT = [["Demo Heat Treaters", "03DEMOH3001A1Z5", 8.5], ["Demo Thermal Works", "03DEMOH3002A1Z5", 9]] as const;
+/** Scrap kharidne wala har demo mein ek hi hai: [naam, pata, state, pin, udhaar din, der, km] */
+const SCRAP_BUYER: ForgeDemo["customers"][0] = ["Demo Scrap Traders", "Mandi Gobindgarh, Punjab", "03", "147301", 7, 0, 58];
+const BUYER: Record<PartKey, number> = { CR: 0, GB: 1, FY: 2, AX: 3, FL: 1, TR: 4, KP: 0, SP: 5 };
 const DIE_SHOP = "Demo Die Works", MACHINE_SHOP = "Demo Machine Service", GST_OF: Record<string, string> = { [DIE_SHOP]: "03DEMOD4001A1Z5", [MACHINE_SHOP]: "03DEMOD4002A1Z5" };
-const HAMMER = "Hammer 1.5 ton", SMALL = "Hammer 1 ton", PRESS = "Press 1000 ton";
-const MACHINES = [HAMMER, SMALL, PRESS, "Trimming press", "Bandsaw 1", "Shot blast"];
-const MACHINE_OF: Record<PartKey, string> = { CR: PRESS, GB: PRESS, FY: HAMMER, AX: HAMMER, FL: PRESS, TR: SMALL, KP: SMALL, SP: SMALL };
 const OPERATORS = ["Operator A", "Operator B", "Operator C", "Operator D", "Operator E"];
-const CHEM: Record<string, Record<string, string>> = {
-  "EN8-40": { C: "0.41", Mn: "0.76", Si: "0.22", S: "0.021", P: "0.019" }, "EN8-63": { C: "0.42", Mn: "0.78", Si: "0.24", S: "0.020", P: "0.018" },
-  "C45-50": { C: "0.45", Mn: "0.71", Si: "0.25", S: "0.018", P: "0.017" }, "20MNCR5-55": { C: "0.19", Mn: "1.24", Si: "0.26", S: "0.014", P: "0.016", Cr: "1.12" },
-  "42CRMO4-45": { C: "0.42", Mn: "0.74", Si: "0.27", S: "0.012", P: "0.014", Cr: "1.06", Mo: "0.19" },
-};
-
 /** Job ka plan: [piece, kitne, kis kaam ke din shuru]. 0 = aaj, -10 = das kaam ke din pehle. */
 const PLAN: [PartKey, number, number, ("failed" | "again" | "scrapped" | "late" | "burn" | "short" | "oneout")?][] = [
   ["FY", 1400, -76], ["CR", 1600, -75], ["SP", 3200, -73], ["GB", 1100, -71], ["AX", 700, -69], ["TR", 2600, -67], ["FL", 1800, -65], ["KP", 1800, -63],
@@ -95,11 +63,30 @@ const PLAN: [PartKey, number, number, ("failed" | "again" | "scrapped" | "late" 
   ["GB", 1100, -15], ["TR", 2400, -14, "late"], ["AX", 700, -12], ["KP", 1700, -10, "failed"], ["FL", 1800, -8], ["CR", 1500, -6], ["FY", 1300, -4], ["SP", 3000, -3], ["GB", 1200, -1], ["AX", 650, 0],
 ];
 
-export function seedForgeFactory(today = new Date().toISOString().slice(0, 10)): DB {
-  try { return build(today); } finally { setDemoDay(""); }
+/** Ek plan ka steel kitne ka (bhaav samet) aur har dabba kitna: isi anupaat mein bank, mazdoori aur khareed badhti hai. */
+const volume = (D: ForgeDemo) => {
+  const sum = { steel: 0, "BOX-S": 0, "CRATE-M": 0 };
+  for (const [key, pcs] of PLAN) {
+    const p = D.parts[key], qty = pcs * p.lot / BASE_LOT[key];
+    sum.steel += qty * p.cut * D.steels.find((x) => x[0] === p.steel)![2]; sum[p.box] += qty / p.per;
+  }
+  return sum;
+};
+export function seedForgeFactory(today = new Date().toISOString().slice(0, 10), id: DemoId = "forging"): DB {
+  try { return build(today, FORGE_DEMOS[id]); } finally { setDemoDay(""); }
 }
 
-function build(today: string): DB {
+function build(today: string, D: ForgeDemo): DB {
+  const PARTS = D.parts, MACHINES = [D.hammer, D.small, D.press, "Trimming press", "Bandsaw 1", "Shot blast"], [HAMMER, SMALL, PRESS] = MACHINES;
+  const MACHINE_OF: Record<PartKey, string> = { CR: PRESS, GB: PRESS, FY: HAMMER, AX: HAMMER, FL: PRESS, TR: SMALL, KP: SMALL, SP: SMALL };
+  const CUSTOMERS = [...D.customers, SCRAP_BUYER], KM = CUSTOMERS.map((c) => c[6]), CHEM = Object.fromEntries(D.steels.map((x) => [x[0], x[4]])), alloy = (c: string) => !!D.steels.find((x) => x[0] === c)?.[5];
+  const mine = volume(D), base = volume(FORGE_DEMOS.forging), size = mine.steel / base.steel;
+  /** Rakam factory ke size se, sau rupaye tak. */
+  const big = (v: number) => Math.round(v * size / 100) * 100;
+  const some = (c: string, q: number) => Math.max(1, Math.round(q * (c === "BOX-S" || c === "CRATE-M" ? mine[c] / base[c] : ["GRAPHITE", "GRIND-7", "SHOT-S330", "GLOVES-H", "BAND-BLADE", "HYD-OIL", "SCRAP-MS", "SCALE"].includes(c) ? size : 1)));
+  const lotOf = (key: PartKey, pcs: number) => Math.round(pcs * PARTS[key].lot / BASE_LOT[key] / 10) * 10;
+  const steelRows: Row[] = D.steels.map(([code, name, rate, hsn]) => [code, name, RAW, "Kg", rate, 0, 0, hsn]);
+  const rows: Row[] = [...steelRows, ...ROWS.map((r) => [r[0], r[0] === "CRATE-M" ? D.crate ?? r[1] : r[1], r[2], r[3], r[4], some(r[0], r[5]), r[6] && some(r[0], r[6]), r[7], r[8]] as Row)];
   const day = (from: string, n: number) => new Date(Date.parse(from) + n * 86400000).toISOString().slice(0, 10);
   // Ek hi beej: har baar wahi demo bane.
   let seed = 20261;
@@ -113,7 +100,7 @@ function build(today: string): DB {
 
   /* ---------- Master ---------- */
   const bare = (i: number) => ({ reorderQty: 0, moq: 1, binLocation: `${"ABCD"[i % 4]}-0${(i % 8) + 1}`, storeNumber: i % 3 === 2 ? "Store 2" : "Store 1", deliveryDays: 4 + (i % 4) * 2, safetyStock: 0, avgDailyUse: 0, gstRate: 18 });
-  const items: Item[] = ROWS.map(([code, name, category, unit, rate, , reorderLevel, hsn, forgingKind], i) => ({
+  const items: Item[] = rows.map(([code, name, category, unit, rate, , reorderLevel, hsn, forgingKind], i) => ({
     ...bare(i), id: "i" + (i + 1), code, name, category, unit, rate, reorderLevel, hsn, forgingKind,
     reorderQty: reorderLevel * 2, safetyStock: Math.round(reorderLevel * 0.3), issueType: category === CON ? "Bulk" : "Job-wise",
   }));
@@ -121,26 +108,26 @@ function build(today: string): DB {
   const scrapRate = byCode("SCRAP-MS").rate;
   for (const p of Object.values(PARTS)) items.push({
     ...bare(items.length), id: "i" + (items.length + 1), code: p.code, name: p.name, category: FIN, unit: "Nos", reorderLevel: 0, hsn: p.hsn, issueType: "Job-wise",
-    weightPerPieceKg: p.piece, rate: r2((p.cut * byCode(p.steel).rate - (p.cut * 0.988 - p.piece) * scrapRate) * 0.985),
+    weightPerPieceKg: p.piece, gstRate: D.gst, rate: r2((p.cut * byCode(p.steel).rate - (p.cut * 0.988 - p.piece) * scrapRate) * 0.985),
   });
   // Reject ka hisaab rakh kar thode zyada piece banate hain.
   const extra = (part: PartKey, pcs: number) => Math.ceil(pcs * (part === "FY" ? 1.055 : 1.03) / 5) * 5;
-  const plan = PLAN.map(([part, pcs, at, twist], i) => ({ i, part, p: PARTS[part], pcs, at, twist, make: extra(part, pcs), need: Math.ceil(extra(part, pcs) * PARTS[part].cut * 1.045 / 10) * 10 }));
+  const plan = PLAN.map(([part, n, at, twist], i) => { const pcs = lotOf(part, n); return { i, part, p: PARTS[part], pcs, at, twist, make: extra(part, pcs), need: Math.ceil(extra(part, pcs) * PARTS[part].cut * 1.045 / 10) * 10 }; });
   const usedPerDay = (steel: string) => plan.filter((x) => x.p.steel === steel).reduce((t, x) => t + x.need, 0) / 92;
-  for (const i of items) if (CHEM[i.code]) i.avgDailyUse = r1(usedPerDay(i.code));
-  for (const [code, use] of [["BOX-S", 9], ["CRATE-M", 7], ["GRAPHITE", 0.35], ["SHOT-S330", 0.6], ["GRIND-7", 4], ["BAND-BLADE", 0.2], ["GLOVES-H", 0.9], ["HYD-OIL", 0.15]] as const) byCode(code).avgDailyUse = use;
+  for (const i of items) if (CHEM[i.code]) { i.avgDailyUse = r1(usedPerDay(i.code)); i.reorderLevel = Math.round(i.avgDailyUse * 12 / 50) * 50; i.reorderQty = i.reorderLevel * 2; i.safetyStock = Math.round(i.reorderLevel * 0.3); }
+  for (const [code, use] of [["BOX-S", 9], ["CRATE-M", 7], ["GRAPHITE", 0.35], ["SHOT-S330", 0.6], ["GRIND-7", 4], ["BAND-BLADE", 0.2], ["GLOVES-H", 0.9], ["HYD-OIL", 0.15]] as const) byCode(code).avgDailyUse = r1(use * some(code, 100) / 100) || 0.1;
 
   const db: DB = {
     items,
     suppliers: SUPPLIERS.map(([name, address, gst], i) => ({ id: "s" + (i + 1), name, address, gst, phone: `98140 0000${i + 1}`, whatsapp: `98140 0000${i + 1}`, email: `supplier${i + 1}@example.com` })),
-    customers: CUSTOMERS.map(([name, address, gst, pincode], i) => ({ id: "c" + (i + 1), name, address, gst, pincode, phone: `98720 0000${i + 1}`, email: `customer${i + 1}@example.com` })),
+    customers: CUSTOMERS.map(([name, address, state, pincode], i) => ({ id: "c" + (i + 1), name, address, gst: `${state}DEMOC200${i + 1}A1Z5`, pincode, phone: `98720 0000${i + 1}`, email: `customer${i + 1}@example.com` })),
     jobs: [], prs: [], pos: [], gateEntries: [], grns: [], rejections: [], movements: [], ledger: [], boms: [], assemblyJobs: [], productionReceipts: [],
     finishedUnits: [], dispatches: [], salesReturns: [], salesOrders: [], challans: [], challanReturns: [], purchaseReturns: [], floorEntries: [],
     machines: [...MACHINES], operators: [...OPERATORS],
     firms: [{
-      id: "firm-demo", name: "Demo Forge Industries", address: "Plot 118, Focal Point Phase 6, Ludhiana 141010 (Demo)", billingAddress: "Plot 118, Focal Point Phase 6, Ludhiana 141010 (Demo)",
-      deliveryAddress: "Plot 118, Focal Point Phase 6, Ludhiana 141010 (Demo)", gstin: "03DEMOA0000A1Z5", state: "Punjab", stateCode: "03", pan: "", phone: "98140 00000",
-      email: "demo@example.com", pincode: "141010", bankDetails: "", terms: "Demo data, not a real factory.", isDefault: true,
+      id: "firm-demo", name: D.firm, address: D.address, billingAddress: D.address,
+      deliveryAddress: D.address, gstin: "03DEMOA0000A1Z5", state: "Punjab", stateCode: "03", pan: "", phone: "98140 00000",
+      email: "demo@example.com", pincode: D.address.match(/\d{6}/)![0], bankDetails: "", terms: "Demo data, not a real factory.", isDefault: true,
     }],
     counters: {}, accounts: [], vouchers: [], fixedAssets: [], recurringVouchers: [], bankStatementLines: [],
     grades: [], gradeStock: [], forgingBatches: [], packingRules: [], billCorrections: [], gstr2bLines: [], forgingOps: [],
@@ -192,9 +179,9 @@ function build(today: string): DB {
     ledger(date, item.id, "OPEN-001", "Opening Stock", qty, 0, "Opening stock");
     if (account) value[account] += r2(qty * item.rate);
   };
-  for (const [c, , category, , , qty, , , kind] of ROWS) {
+  for (const [c, , , , , qty, , , kind] of rows) {
     const item = byCode(c), lot = lots.get(c)?.[0], kg = lot ? lot.kg : qty;
-    if (lot) lot.heat = addHeat(c, kg, "", c.startsWith("EN8") || c.startsWith("C45") ? "s1" : "s2");
+    if (lot) lot.heat = addHeat(c, kg, "", alloy(c) ? "s2" : "s1");
     if (kg) opening(item, kg, kind === "Packing" ? "1205" : kind ? "1204" : "1201", c === "EN9-75" ? day(today, -140) : c === "SCALE" ? day(today, -104) : start);
   }
   for (const [key, p] of Object.entries(PARTS)) {
@@ -203,14 +190,14 @@ function build(today: string): DB {
     db.gradeStock.push({ id: "gs-open-" + key, date: start, itemId: item.id, gradeId: gradeA, docNumber: "OPEN-001", type: "Opening Stock", qtyIn: p.opening, qtyOut: 0,
       weightInKg: r2(p.opening * p.piece), weightOutKg: 0, valueRate: item.rate, note: "Opening stock" });
     must(addDie(db, { code: `D-${p.code}`, name: `${p.name} forging die`, itemId: item.id, lifeShots: p.life, cost: p.die, currentShots: Math.round(p.life * rnd(0.12, 0.4) / 50) * 50 }));
-    for (const [g, part] of [["grade-b", 0.6], ["grade-c", 0.4]] as const) must(setCustomerGradeRate(db, { itemId: item.id, gradeId: g, rate: Math.round(p.sale * part), createdBy: "Manager" }));
+    for (const [g, part] of [["grade-b", 0.6], ["grade-c", 0.4]] as const) must(setCustomerGradeRate(db, { itemId: item.id, gradeId: g, rate: r1(p.sale * part), createdBy: "Manager" }));
     db.packingRules.push({ id: "pr-" + key, itemId: item.id, packingItemId: byCode(p.box).id, piecesPerPack: p.per, ratePerPack: 0, active: true });
     db.boms.push({ id: "bom-" + key, itemId: item.id, note: "Per piece", lines: [
-      { itemId: byCode(p.steel).id, qtyPerUnit: p.cut, kind: "Consumption" }, { itemId: byCode("SCRAP-MS").id, qtyPerUnit: r2(p.cut * 0.988 - p.piece), kind: "Byproduct" }] });
+      { itemId: byCode(p.steel).id, qtyPerUnit: p.cut, kind: "Consumption" }, { itemId: byCode("SCRAP-MS").id, qtyPerUnit: r3(p.cut * 0.988 - p.piece), kind: "Byproduct" }] });
   }
-  const ASSETS: [string, number][] = [["Hammer 1.5 ton", 1850000], ["Press 1000 ton", 2600000], ["Hammer 1 ton", 900000], ["Induction heater", 1150000]];
+  const ASSETS: [string, number][] = [[HAMMER, big(1850000)], [PRESS, big(2600000)], [SMALL, big(900000)], ["Induction heater", big(1150000)]];
   db.fixedAssets = ASSETS.map(([name, cost], i) => ({ id: "fa-" + (i + 1), name, purchaseDate: day(today, -240 + i * 20), cost, method: "WDV" as const, ratePct: 15 }));
-  const plant = ASSETS.reduce((t, [, c]) => t + c, 0), bank = 2200000, cash = 85000;
+  const plant = ASSETS.reduce((t, [, c]) => t + c, 0), bank = D === FORGE_DEMOS.forging ? 2200000 : big(D.customers.some((c) => c[4] >= 60 && size > 2) ? 4700000 : 3200000) + 200000, cash = 85000;
   const net = bank + cash + plant + Object.values(value).reduce((t, v) => t + v, 0);
   book("Journal", start, "Opening balances", [line(code("1002"), bank, 0), line(code("1001"), cash, 0), line(code("1501"), plant, 0),
     ...Object.entries(value).map(([c, v]) => line(code(c), v, 0)), line(code("3001"), 0, net)]);
@@ -219,12 +206,12 @@ function build(today: string): DB {
     return ensurePartyAccount(db, kind, x.id, x.name, x.gst);
   };
   for (const [i, amount, due] of [[0, 412000, 6], [1, 534500, 14], [3, 298000, 21], [5, 186400, 9]] as const)
-    book("Journal", start, `Opening balance to receive, ${CUSTOMERS[i][0]}`, [line(partyOf("Customer", i).id, amount, 0), line(code("3002"), 0, amount)], partyOf("Customer", i), day(start, due));
+    book("Journal", start, `Opening balance to receive, ${CUSTOMERS[i][0]}`, [line(partyOf("Customer", i).id, big(amount), 0), line(code("3002"), 0, big(amount))], partyOf("Customer", i), day(start, due));
   for (const [i, amount, due] of [[0, 648000, 10], [1, 376000, 17], [2, 42500, 12]] as const)
-    book("Journal", start, `Opening balance to pay, ${SUPPLIERS[i][0]}`, [line(code("3002"), amount, 0), line(partyOf("Supplier", i).id, 0, amount)], partyOf("Supplier", i), day(start, due));
+    book("Journal", start, `Opening balance to pay, ${SUPPLIERS[i][0]}`, [line(code("3002"), big(amount), 0), line(partyOf("Supplier", i).id, 0, big(amount))], partyOf("Supplier", i), day(start, due));
   db.recurringVouchers = [
-    { id: "rec-rent", name: "Factory rent", type: "Payment", dayOfMonth: 5, narration: "Monthly factory rent", active: true, lines: [line(code("6001"), 65000, 0), line(code("1002"), 0, 65000)] },
-    { id: "rec-salary", name: "Office salary", type: "Payment", dayOfMonth: 7, narration: "Office and supervisor salary", active: true, lines: [line(code("6002"), 88000, 0), line(code("1002"), 0, 88000)] },
+    { id: "rec-rent", name: "Factory rent", type: "Payment", dayOfMonth: 5, narration: "Monthly factory rent", active: true, lines: [line(code("6001"), big(65000), 0), line(code("1002"), 0, big(65000))] },
+    { id: "rec-salary", name: "Office salary", type: "Payment", dayOfMonth: 7, narration: "Office and supervisor salary", active: true, lines: [line(code("6002"), big(88000), 0), line(code("1002"), 0, big(88000))] },
   ];
   // Opening se pehle ka kiraya aur tankhwah opening mein hi hai.
   for (const r of db.recurringVouchers) if (+start.slice(8) > r.dayOfMonth) r.lastGeneratedMonth = start.slice(0, 7);
@@ -260,8 +247,14 @@ function build(today: string): DB {
   };
 
   /* ---------- Bill, rakam, tankhwah ---------- */
+  const billNos = new Set<string>(), billNo = (party: string) => {
+    let n = int(1100, 9900);
+    const name = () => `${party.split(" ")[1].slice(0, 2).toUpperCase()}-${n}`;
+    while (billNos.has(name())) n++;
+    billNos.add(name()); return name();
+  };
   const bill = (type: BillType, party: string, gstin: string, gstRate: number, date: string, taxable: number, x: { covers?: string[]; month?: string; units?: number; fuel?: string; tdsRate?: number; payIn?: number }) =>
-    must(saveBill(db, { type, party, gstin, billNumber: `${party.split(" ")[1].slice(0, 2).toUpperCase()}-${int(1100, 9900)}`, date, taxable: r2(taxable), gstRate, by: "Manager", payBy: day(date, x.payIn ?? 30), ...x }));
+    must(saveBill(db, { type, party, gstin, billNumber: billNo(party), date, taxable: r2(taxable), gstRate, by: "Manager", payBy: day(date, x.payIn ?? 30), ...x }));
   const workBill = (type: BillType, party: string, gstin: string, date: string, tdsRate = 0) => {
     const byAccount = new Map<string, ReturnType<typeof samePartyWork>>();
     for (const w of samePartyWork(db, party, type)) byAccount.set(w.account, [...(byAccount.get(w.account) ?? []), w]);
@@ -295,7 +288,7 @@ function build(today: string): DB {
   const orderFor = new Map<number, SalesOrder>();
   const makeOrder = (part: PartKey, qty: number, date: string, due: string): SalesOrder => {
     const number = next("SO"), o: SalesOrder = { id: "so-" + number, number, date, customerId: "c" + (BUYER[part] + 1), customerOrderNumber: `PO/26-27/${int(1100, 4900)}`, deliveryDate: due,
-      lines: [{ itemId: byCode(PARTS[part].code).id, qty, rate: PARTS[part].sale, gstRate: 18, dispatchedQty: 0, gradeId: gradeA }], status: "Pending", advanceReceived: 0, advanceAdjusted: 0, invoicedTaxable: 0 };
+      lines: [{ itemId: byCode(PARTS[part].code).id, qty, rate: PARTS[part].sale, gstRate: D.gst, dispatchedQty: 0, gradeId: gradeA }], status: "Pending", advanceReceived: 0, advanceAdjusted: 0, invoicedTaxable: 0 };
     db.salesOrders.unshift(o);
     return o;
   };
@@ -305,7 +298,7 @@ function build(today: string): DB {
   const tasks = new Map<number, Task[]>();
   const on = (n: number, t: Task) => { const i = at(n); if (i >= 0 && i <= last) tasks.set(i, [...(tasks.get(i) ?? []), t]); };
   for (const [steel, chunks] of lots) chunks.slice(1).forEach((c) => {
-    const need = c.jobs[0].at, supplier = steel.startsWith("EN8") || steel.startsWith("C45") ? 0 : 1;
+    const need = c.jobs[0].at, supplier = alloy(steel) ? 1 : 0;
     let x: ReturnType<typeof buy>;
     on(Math.max(need - 9, -last), () => { x = buy([{ code: steel, qty: c.kg }], supplier, Math.max(need - 9, -last), need - 3); });
     on(need - 3, () => { c.heat = accept(x.po, receive(x.po, dateAt(need - 3)), dateAt(need - 3))[0]; });
@@ -320,7 +313,7 @@ function build(today: string): DB {
     on(Math.max(x.at - 6, -79), () => orderFor.set(x.i, makeOrder(part, x.pcs, dateAt(x.at - 6), day(dateAt(x.at), 14))));
     on(x.at, () => {
       const row = openOrderLines(db).find((r) => r.order === orderFor.get(x.i))!;
-      const j = createJob(db, { lineKey: row.key, pcs: x.make, due: "", rawItemId: steel, cutKg: p.cut, pieceKg: p.piece, ...p.test, needHt: true, by: "Manager" });
+      const j = createJob(db, { lineKey: row.key, pcs: x.make, due: "", rawItemId: steel, cutKg: p.cut, pieceKg: p.piece, ...p.test, needHt: p.ht, by: "Manager" });
       must(j); if ("job" in j) numbers[x.i] = j.job.number;
       if (x.at === 0) return; // aaj ka job: abhi steel nahi diya
       const heat = lots.get(p.steel)!.find((c) => c.jobs.includes(x))!.heat;
@@ -335,23 +328,23 @@ function build(today: string): DB {
     on(x.at + (x.at > -3 ? 2 : 1), () => {
       const rej = Math.round(planned * (part === "FY" ? rnd(0.024, 0.034) : rnd(0.008, 0.017))), who = OPERATORS[(x.i + "CGFAFTKS".indexOf(part[0])) % 5];
       stage({ good: planned - rej, rej, rejWhy: part === "FY" ? "Not filled" : why[x.i % 4], machine: MACHINE_OF[part], die: `D-${p.code}`, operator: who, why: "Repair is planned after this lot" });
-      db.floorEntries.push({ id: "fe-" + no(), date: dateAt(x.at + 1), machine: MACHINE_OF[part], operator: who, stage: "Forging", targetQty: Math.round(planned * 1.05 / 50) * 50, goodQty: planned - rej, rejectQty: rej,
-        downtimeMins: x.i % 4 === 1 ? 45 : 0, downtimeReason: x.i % 4 === 1 ? "Die setting" : undefined, pieceRate: r2(p.piece * 2.4) });
+      db.floorEntries.push({ id: "fe-" + no(), date: dateAt(x.at + 1), machine: MACHINE_OF[part], operator: who, stage: "Forging", targetQty: Math.round(planned * 1.05 / (planned < 500 ? 10 : 50)) * (planned < 500 ? 10 : 50), goodQty: planned - rej, rejectQty: rej,
+        downtimeMins: x.i % 4 === 1 ? 45 : 0, downtimeReason: x.i % 4 === 1 ? "Die setting" : undefined, pieceRate: r2(p.piece * D.perKg.wage) });
       const kg = r1(planned * p.cut);
-      meter += Math.round(kg * 0.44);
-      must(recordPowerEntry(db, { meterStart: meter - Math.round(kg * 0.44), meterEnd: meter, ratePerUnit: 8.1, productionKg: kg, pieces: planned, machine: MACHINE_OF[part], createdBy: "Store" }));
-      must(recordFuelEntry(db, { fuelType: "Furnace oil", litres: Math.round(kg * 0.098), ratePerLitre: 54, productionKg: kg, machine: "Furnace", createdBy: "Store" }));
+      meter += Math.round(kg * D.perKg.power);
+      must(recordPowerEntry(db, { meterStart: meter - Math.round(kg * D.perKg.power), meterEnd: meter, ratePerUnit: 8.1, productionKg: kg, pieces: planned, machine: MACHINE_OF[part], createdBy: "Store" }));
+      must(recordFuelEntry(db, { fuelType: "Furnace oil", litres: Math.round(kg * D.perKg.oil), ratePerLitre: 54, productionKg: kg, machine: "Furnace", createdBy: "Store" }));
     });
     on(x.at + (x.at > -3 ? 2 : 1), () => {
       const billets = planned * p.cut, good = cur().forge!.good * p.piece;
       stage({ scrap: r1(billets - good - billets * (twist === "burn" ? 0.043 : rnd(0.018, 0.026))), why: "Furnace was kept too hot in the night shift" });
       const kg = Math.round(good);
-      db.floorEntries.push({ id: "ft-" + no(), date: dateAt(x.at + 1), machine: "Trimming press", operator: OPERATORS[(x.i + 2) % 5], stage: "Trimming", targetQty: planned, goodQty: cur().forge!.good, rejectQty: 0, downtimeMins: 0, pieceRate: r2(kg / cur().forge!.good * 1.1) });
+      db.floorEntries.push({ id: "ft-" + no(), date: dateAt(x.at + 1), machine: "Trimming press", operator: OPERATORS[(x.i + 2) % 5], stage: "Trimming", targetQty: planned, goodQty: cur().forge!.good, rejectQty: 0, downtimeMins: 0, pieceRate: r2(kg / cur().forge!.good * D.perKg.wage * 0.46) });
     });
-    const sendOn = x.at + 2, backOn = sendOn + 3 + (x.i % 2);
-    on(sendOn, () => { stage({ party: ht[0], rate: ht[2], due: day(dateAt(sendOn), 4) }); });
+    const sendOn = x.at + 2, backOn = p.ht ? sendOn + 3 + (x.i % 2) : sendOn;
+    if (p.ht) on(sendOn, () => { stage({ party: ht[0], rate: ht[2], due: day(dateAt(sendOn), 4) }); });
     if (twist === "late") continue;
-    on(backOn, () => { const q = cur().ht!.qty; stage({ back: q - (twist === "short" ? 6 : 0), rate: "", why: "6 pieces damaged in the furnace basket, party has agreed" }); });
+    if (p.ht) on(backOn, () => { const q = cur().ht!.qty; stage({ back: q - (twist === "short" ? 6 : 0), rate: "", why: "6 pieces damaged in the furnace basket, party has agreed" }); });
     const lo = p.test.lo, hi = p.test.hi, test = (fail: boolean, crack = false) => stage({
       tested: int(8, 14), read: fail && !crack ? lo - (p.test.unit === "HRC" ? 4 : 22) : lo + int(1, 2), high: fail && !crack ? lo - 1 : hi - int(1, 2),
       crack: crack ? "Crack found" : "No crack", method: x.i % 2 ? "MPI (magnetic)" : "By eye", size: "OK", rej: fail ? 0 : Math.round(planned * rnd(0.002, 0.006)),
@@ -359,7 +352,7 @@ function build(today: string): DB {
       ...(!fail && x.i % 3 === 0 ? { rew: 4, "g_grade-b": 3, "g_grade-c": x.i % 2 } : {}), rejWhy: x.i % 2 ? "Wrong size" : "Handling dent", by: "Quality A" });
     let qcOn = backOn + 1;
     if (twist === "failed") { on(qcOn, () => test(true)); continue; }
-    if (twist === "scrapped") { on(qcOn, () => test(true, true)); on(qcOn + 2, () => must(closeJob(db, no(), "Rejected", "Quench cracks in the whole lot", "Manager"))); continue; }
+    if (twist === "scrapped") { on(qcOn, () => test(true, true)); on(qcOn + 2, () => must(closeJob(db, no(), "Rejected", p.ht ? "Quench cracks in the whole lot" : "Cracks in the whole lot", "Manager"))); continue; }
     if (twist === "again") {
       on(qcOn, () => { test(true); must(heatTreatAgain(db, no(), "Manager")); stage({ party: ht[0], rate: ht[2], due: day(dateAt(qcOn), 4) }); });
       on(qcOn + 3, () => stage({ back: cur().ht!.qty, rate: "", why: "" }));
@@ -383,13 +376,13 @@ function build(today: string): DB {
   }
   // Consumable, dabbe, scrap, opening maal ki bikri
   for (const n of [-70, -46, -20]) { let x: ReturnType<typeof buy>;
-    on(n, () => { x = buy([{ code: "GRAPHITE", qty: 10 }, { code: "GRIND-7", qty: 120 }, { code: "SHOT-S330", qty: 18 }, { code: "GLOVES-H", qty: 30 }], 3, n, n + 4); });
+    on(n, () => { x = buy(([["GRAPHITE", 10], ["GRIND-7", 120], ["SHOT-S330", 18], ["GLOVES-H", 30]] as const).map(([c, q]) => ({ code: c, qty: some(c, q) })), 3, n, n + 4); });
     on(n + 4, () => { accept(x.po, receive(x.po, dateAt(n + 4)), dateAt(n + 4)); }); }
   for (const n of [-72, -52, -32, -13]) { let x: ReturnType<typeof buy>;
-    on(n, () => { x = buy([{ code: "CRATE-M", qty: 170 }, { code: "BOX-S", qty: 230 }], 2, n, n + 5); });
+    on(n, () => { x = buy([{ code: "CRATE-M", qty: some("CRATE-M", 170) }, { code: "BOX-S", qty: some("BOX-S", 230) }], 2, n, n + 5); });
     on(n + 5, () => { accept(x.po, receive(x.po, dateAt(n + 5)), dateAt(n + 5)); }); }
   for (let n = -76; n <= -1; n += 6) on(n, () => {
-    for (const [c, q] of [["GRAPHITE", 2], ["GRIND-7", 26], ["SHOT-S330", 4], ["GLOVES-H", 6], ...(n % 4 ? [["BAND-BLADE", 1]] : [["HYD-OIL", 1]])] as [string, number][]) {
+    for (const [c, q] of ([["GRAPHITE", 2], ["GRIND-7", 26], ["SHOT-S330", 4], ["GLOVES-H", 6], ...(n % 4 ? [["BAND-BLADE", 1]] : [["HYD-OIL", 1]])] as [string, number][]).map(([c, q]) => [c, some(c, q)] as const)) {
       if (itemStockOf(db, byCode(c).id) <= q + 1) continue;
       const number = next("ISS");
       db.movements.unshift({ id: "m-" + number, number, date: dateAt(n), type: "Consumable Issue", itemId: byCode(c).id, qty: q, receiver: "Forge shop", department: "Production" });
@@ -401,12 +394,12 @@ function build(today: string): DB {
     must(recordScrapSale(db, { scrapItemId: scrap.id, customerId: "c7", qtyKg: qty, ratePerKg: 35.5, vehicle: "PB 23 AB 4410", transporter: "Buyer's vehicle", distanceKm: KM[6], createdBy: "Manager" }));
     ewayBill(n);
   });
-  on(-58, () => { must(recordGradeSale(db, { customerId: "c2", itemId: byCode("GB-125").id, gradeId: gradeA, qty: 400, rate: 308, gstRate: 18, orderNumber: "Phone order", vehicle: "PB 10 FT 2219", transporter: "Demo Roadways", ewayDistanceKm: KM[1], createdBy: "Manager" })); ewayBill(-58); });
+  on(-58, () => { must(recordGradeSale(db, { customerId: "c2", itemId: byCode(PARTS.GB.code).id, gradeId: gradeA, qty: Math.round(PARTS.GB.opening * 0.95 / 10) * 10, rate: PARTS.GB.sale, gstRate: D.gst, orderNumber: "Phone order", vehicle: "PB 10 FT 2219", transporter: "Demo Roadways", ewayDistanceKm: KM[1], createdBy: "Manager" })); ewayBill(-58); });
   // Machine
   on(-79, () => {
     must(planService(db, { machine: HAMMER, task: "Check anvil bolts and guides", due: dateAt(-55), days: 30, by: "Manager" }));
     must(planService(db, { machine: PRESS, task: "Change lubrication oil", due: dateAt(-40), days: 90, by: "Manager" }));
-    must(planService(db, { machine: SMALL, task: "Check ram and packing rings", due: dateAt(-3), days: 60, by: "Manager" }));
+    must(planService(db, { machine: SMALL, task: "Check rams, rollers and oil", due: dateAt(-3), days: 60, by: "Manager" }));
   });
   for (const [n, machine, cost] of [[-55, HAMMER, 6500], [-40, PRESS, 11800], [-29, HAMMER, 6500], [-5, HAMMER, 6800]] as const)
     on(n, () => must(doService(db, { id: servicesOf(db, machine)[0].id, party: MACHINE_SHOP, cost, by: "Store" })));
@@ -415,7 +408,7 @@ function build(today: string): DB {
   on(-22, () => { must(stopMachine(db, { machine: "Trimming press", reason: "Motor bearing noise", from: `${dateAt(-22)}T09:10`, by: "Store" })); must(startMachine(db, { machine: "Trimming press", to: `${dateAt(-22)}T15:30`, work: "Bearing changed", party: "" })); });
   on(-1, () => must(stopMachine(db, { machine: "Shot blast", reason: "Blast wheel broken", from: `${dateAt(-1)}T16:15`, by: "Store" })));
   on(-79, () => {
-    for (const [c, name, rackLocation] of [["G-01", "Vernier caliper 300 mm", "R1"], ["G-02", "Go/no-go gauge, king pin 38", "R1"], ["G-03", "Portable hardness tester", "R2"]]) must(addTool(db, { code: c, name, rackLocation, createdBy: "Store" }));
+    for (const [c, name, rackLocation] of [["G-01", "Vernier caliper 300 mm", "R1"], ["G-02", `Go/no-go gauge, ${PARTS.KP.name}`, "R1"], ["G-03", "Portable hardness tester", "R2"]]) must(addTool(db, { code: c, name, rackLocation, createdBy: "Store" }));
   });
   on(-4, () => must(issueTool(db, "G-03", "Quality A", "Store")));
 
@@ -441,13 +434,13 @@ function build(today: string): DB {
     if (date === lastOf(month) && month !== today.slice(0, 7)) {
       if (db.floorEntries.some((e) => e.date.startsWith(month))) must(pieceRateWagesDraft(db, month, "Manager"));
       // Pehla mahina beech se shuru hua ho to utne hi din ka.
-      const helpers = Math.round(128000 * days.filter((d) => d >= start && d.startsWith(month)).length / 26 / 100) * 100;
+      const helpers = Math.round(big(128000) * days.filter((d) => d >= start && d.startsWith(month)).length / 26 / 100) * 100;
       book("Payment", date, "Helpers, furnace men and store wages", [line(code("5004"), helpers, 0), line(code("1002"), 0, helpers)]);
       for (const [party, gstin] of HT) workBill("Job work", party, gstin, date, 2);
       for (const party of [DIE_SHOP, MACHINE_SHOP]) workBill("Repairs", party, GST_OF[party], date);
       const sum = (kind: string) => db.forgingOps.filter((o) => o.kind === kind && o.date.startsWith(month));
       const units = sum("PowerEntry").reduce((t, o) => t + o.qty, 0), litres = sum("FuelEntry").reduce((t, o) => t + o.qty, 0);
-      if (units) bill("Electricity", SUPPLIERS[5][0], "", 0, date, units * 1.06 * 8.1 + 14500, { month, units: Math.round(units * 1.06), payIn: 15 });
+      if (units) bill("Electricity", SUPPLIERS[5][0], "", 0, date, units * 1.06 * 8.1 + big(14500), { month, units: Math.round(units * 1.06), payIn: 15 });
       if (litres) bill("Fuel", SUPPLIERS[4][0], SUPPLIERS[4][2], 18, date, litres * 1.02 * 54, { month, units: Math.round(litres * 1.02), fuel: "Furnace oil", payIn: 21 });
     }
     runAccountingAuto(db, date); runJobAccounts(db, date);
@@ -463,11 +456,12 @@ function build(today: string): DB {
 
   /* ---------- Aaj ki haalat: jo abhi baaki hai ---------- */
   setDemoDay(today);
-  makeOrder("KP", 1500, dateAt(-2), day(today, 21)); makeOrder("FL", 2000, dateAt(-1), day(today, 25));
-  const waiting = buy([{ code: "C45-50", qty: 5200 }], 0, -4, 0);
+  makeOrder("KP", lotOf("KP", 1500), dateAt(-2), day(today, 21)); makeOrder("FL", lotOf("FL", 2000), dateAt(-1), day(today, 25));
+  const nextKg = (steel: string) => Math.ceil(usedPerDay(steel) * 45 / 100) * 100, dear = Math.round(byCode(PARTS.CR.steel).rate * 1.04);
+  const waiting = buy([{ code: PARTS.FY.steel, qty: nextKg(PARTS.FY.steel) }], 0, -4, 0);
   receive(waiting.po, today);
-  const dearer = buy([{ code: "42CRMO4-45", qty: 5600 }], 1, -1, 4);
-  dearer.po.lines[0].rate = 98; // supplier ne rate badhaya: Owner Control mein dikhe
+  const dearer = buy([{ code: PARTS.CR.steel, qty: nextKg(PARTS.CR.steel) }], 1, -1, 4);
+  dearer.po.lines[0].rate = dear; // supplier ne rate badhaya: Owner Control mein dikhe
   for (const [c, qty, reason] of [["BAND-BLADE", 8, "Two blades left for the bandsaw"], ["BRG-22220", 2, "Spare for the press"]] as const)
     { const number = next("PR"); db.prs.unshift({ id: "pr-" + number, number, date: dateAt(-1), itemId: byCode(c).id, qty, requestedBy: "Store", reason, status: "Pending Approval" }); }
   const outside = (part: PartKey, qty: number, party: string, work: string, sentAt: number, due: number, back: number) => {
@@ -479,10 +473,11 @@ function build(today: string): DB {
     if (back) { const r = next("DCR"); ledger(dateAt(-2), item.id, r, "Challan Return", back, 0, `Back from ${party}`);
       db.challanReturns.unshift({ id: "dcr-" + r, number: r, date: dateAt(-2), challanId: "dc-" + number, lines: [{ itemId: item.id, acceptedQty: back, scrappedQty: 0 }], note: "Part received" }); }
   };
-  outside("FL", 160, "Demo CNC Machining", "Facing and drilling", -26, -9, 0);
-  outside("SP", 240, "Demo Zinc Plating", "Zinc plating", -11, 4, 120);
-  for (const [i, target, good, rej, mins, reason] of [[0, 900, 812, 14, 0, ""], [1, 1100, 930, 21, 55, "Billets not ready"], [2, 1200, 1165, 9, 0, ""]] as const)
-    db.floorEntries.push({ id: "fe-today-" + i, date: today, machine: MACHINES[i], operator: OPERATORS[i], stage: "Forging", targetQty: target, goodQty: good, rejectQty: rej, downtimeMins: mins, downtimeReason: reason || undefined, pieceRate: r2([3.6, 1.32, 3][i]) });
+  const today3 = (key: PartKey, pcs: number) => Math.max(1, Math.round(pcs * PARTS[key].lot / BASE_LOT[key]));
+  outside("FL", Math.round(PARTS.FL.opening * 0.6), ...D.outside[0], -26, -9, 0);
+  outside("SP", Math.round(PARTS.SP.opening * 0.24) * 2, ...D.outside[1], -11, 4, Math.round(PARTS.SP.opening * 0.24));
+  for (const [i, key, target, good, rej, mins, reason] of ([["FY", 900, 812, 14, 0, ""], ["KP", 1100, 930, 21, 55, "Billets not ready"], ["CR", 1200, 1165, 9, 0, ""]] as const).map(([key, ...x], i) => [i, key, ...x] as const))
+    db.floorEntries.push({ id: "fe-today-" + i, date: today, machine: MACHINES[i], operator: OPERATORS[i], stage: "Forging", targetQty: today3(key, target), goodQty: today3(key, good), rejectQty: today3(key, rej), downtimeMins: mins, downtimeReason: reason || undefined, pieceRate: r2(PARTS[key].piece * D.perKg.wage) });
   // GSTR-2B: pichhle mahine ke steel bill, ek supplier ne abhi nahi dikhaya.
   const grnBills = db.vouchers.filter((v) => v.source === "GRN" && v.status === "Posted").slice(0, 9);
   db.gstr2bLines = grnBills.slice(1).map((v, i) => {
@@ -492,5 +487,28 @@ function build(today: string): DB {
       taxableValue: r2(total - tax[0] - tax[1] - tax[2]), cgst: tax[0], sgst: tax[1], igst: tax[2], totalValue: total, importedAt: today, period: v.date.slice(0, 7) };
   });
   runAccountingAuto(db, today); runJobAccounts(db, today);
+
+  /* ---------- Quotation: ek order ban kar banaya ja chuka, ek na, do jawab ke intezaar mein ---------- */
+  const quote = (part: PartKey | null, qty: number, daysAgo: number, change: Partial<CostInput>, x: { buyer?: string; name?: string; drawing?: string; steel?: string; rate?: number }) => {
+    const date = day(today, -daysAgo);
+    setDemoDay(date);
+    const itemId = part ? byCode(PARTS[part].code).id : "", d = quoteDefaults(db, itemId, x.steel ? byCode(x.steel).id : "");
+    const r = saveQuote(db, { customerId: x.buyer ? "" : "c" + (BUYER[part!] + 1), buyer: x.buyer ?? "", itemId, part: x.name ?? "", drawing: x.drawing ?? "", rawItemId: d.rawItemId, qty,
+      cost: { ...d.cost, ...change }, dieBy: "rate", showSteel: true, rate: x.rate ?? 0, validTill: day(date, 15), delivery: "4 weeks after order", payment: "30 days from invoice", by: "Manager" });
+    must(r);
+    return (r as { op: { id: string; status?: string; data: Record<string, unknown> } }).op;
+  };
+  const won = [...db.salesOrders].reverse().find((o) => o.lines[0].itemId === byCode(PARTS.FY.code).id && o.status === "Completed" && o.date >= day(today, -75));
+  if (won) {
+    const back = Math.round((Date.parse(today) - Date.parse(won.date)) / 86400000) + 4;
+    const op = quote("FY", won.lines[0].qty, back, { steelRate: Math.round(byCode(PARTS.FY.steel).rate * 0.96 * 2) / 2, rejPct: 2, endPct: 1.5, ...(PARTS.FY.ht ? { htRate: 8 } : {}), profitPct: 12, officePct: 6 }, { rate: won.lines[0].rate });
+    op.status = "Won"; Object.assign(op.data, { orderId: won.id, closedOn: won.date });
+  }
+  const refused = quote("SP", lotOf("SP", 5000), 24, { profitPct: 14 }, {});
+  setDemoDay(day(today, -18)); must(quoteLost(db, refused.id, `Rate too high. They wanted ₹${r1((refused as unknown as { rate: number }).rate * 0.9)}`) ?? undefined);
+  quote("CR", lotOf("CR", 2400), 6, { steelRate: byCode(PARTS.CR.steel).rate, profitPct: 11 }, {}).data.market = byCode(PARTS.CR.steel).rate; // steel iske baad mehnga hua
+  const k = D.ask;
+  quote(null, k.qty, 2, { cutKg: k.cut, pieceKg: k.piece, dieCost: k.die, dieLife: k.life, packing: r2(k.piece * 1.6), transport: r2(k.piece * 0.8), profitPct: 12 }, { buyer: k.buyer, name: k.name, drawing: k.drawing, steel: k.steel });
+  setDemoDay(today);
   return db;
 }

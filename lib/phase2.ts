@@ -164,3 +164,17 @@ export function returnableQty(db: DB, itemId: string, jobId?: string) {
     .reduce((s, m) => s + m.qty, 0);
   return { issued, returned, returnable: Math.max(0, Math.round((issued - returned) * 1000) / 1000) };
 }
+
+/** Khaali factory: naya grahak, aur server ka data aane tak ki screen. */
+export function emptyDB(): DB {
+  return normalizeDB({
+    items: [], suppliers: [], customers: [], jobs: [], prs: [], pos: [],
+    gateEntries: [], grns: [], rejections: [], movements: [], ledger: [],
+    boms: [], assemblyJobs: [], productionReceipts: [], finishedUnits: [],
+    dispatches: [], salesReturns: [], salesOrders: [], challans: [], challanReturns: [],
+    purchaseReturns: [], floorEntries: [], machines: [], operators: [], firms: [], counters: {},
+    accounts: [], vouchers: [], fixedAssets: [], recurringVouchers: [], bankStatementLines: [],
+    grades: [], gradeStock: [], forgingBatches: [], packingRules: [],
+    billCorrections: [], gstr2bLines: [], forgingOps: [],
+  } as DB);
+}

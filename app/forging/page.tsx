@@ -32,6 +32,7 @@ export default function ForgingPage() {
 
 const LINKS: [string, string, string, boolean?][] = [
   ["Make pieces: steel, cutting, forging, quality, packing", "/job-cards", "Job Cards"],
+  ["Work out a rate for a customer", "/quotations", "Quotations", true],
   ["Sell first or second quality pieces", "/dispatch", "Dispatch"],
   ["Goods came back from a customer", "/dispatch?tab=returns", "Sales return"],
   ["Weighbridge slip", "/dispatch?tab=weighbridge", "Weighbridge"],

@@ -6,7 +6,7 @@ import { todayISO } from "./types";
 import { seedDB } from "./seed";
 import type { NicheId } from "./niche-presets";
 import { applyPatch, diffState } from "./patch";
-import { normalizeDB } from "./phase2";
+import { emptyDB, normalizeDB } from "./phase2";
 
 /**
  * Data layer.
@@ -46,7 +46,7 @@ export const useStore = () => {
 };
 
 export function StoreProvider({ children, user, live = false }: { children: React.ReactNode; user: AuthUser | null; live?: boolean }) {
-  const [db, setDb] = useState<DB>(() => seedDB("auto-parts")); // server ka data aane tak halka khaali data
+  const [db, setDb] = useState<DB>(emptyDB); // server ka data aane tak khaali
   const role: Role = user?.role ?? "store_keeper";
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState<StoreMode>("loading");

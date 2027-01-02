@@ -13,6 +13,9 @@ import { isOpen, monthPool, monthProfit, profitBy, profitMonths, profitRows } fr
 import { deadStock, rateHikes, stockoutShield } from "../lib/owner-control.ts";
 import { gradeStockSummary, gstr2bMatch } from "../lib/forging.ts";
 import { burningLossReport, opsOf } from "../lib/forging-modules.ts";
+import { DEMO_GROUPS, FORGE_DEMOS } from "../lib/forging-demos.ts";
+import { NICHE_IDS } from "../lib/niche-presets.ts";
+import { quoteActual, steelMoved } from "../lib/costing.ts";
 import { ewayAlerts } from "../lib/sales.ts";
 
 let pass = 0, fail = 0;
@@ -77,10 +80,34 @@ console.log("Demo factory"); {
   check("delivered goods do not stay in the e-way expiry list", eway.expiring.every((d) => d.ewayValidTill >= new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10)) && eway.missing.length <= 3);
   check("only real burning loss is red", burn.overTargetCount === 1 && burn.rows.find((r) => r.overTarget).burningPct > 4.5);
   check("customer payment days are counted on the days we have", ratioCards(db).debtorDays > 20 && ratioCards(db).debtorDays < 100, String(ratioCards(db).debtorDays));
-  const graded = gradeStockSummary(db).reduce((s, g) => s + g.value, 0), fg = balanceOf(db, "1203");
+  const graded = gradeStockSummary(db).reduce((s, g) => s + g.value, 0), fg = withDrafts(db, "1203"); // naya bana maal abhi Manager ki haan ke intezaar mein ho sakta hai
   check("grade stock value is close to finished goods in the accounts", graded > 0 && Math.abs(graded - fg) < fg * 0.25, `${graded} vs ${fg}`);
   const j = jobs.find((x) => stageOf(dataOf(x)) === "forge" || stageOf(dataOf(x)) === "cut");
   check("a running job can be carried on", !j || typeof saveStage(db, j.number, {}) === "string");
+}
+
+console.log("Every kind of forging factory"); {
+  const ids = DEMO_GROUPS.flatMap(([, list]) => list), today = todayISO(), sales = {};
+  check("nine factories, small to large, and no other demo is offered", ids.length === 9 && ids.join() === NICHE_IDS.join() && Object.keys(FORGE_DEMOS).length === 9);
+  for (const id of ids) {
+    const D = FORGE_DEMOS[id], db = seedDB(id), bad = problems(db, today), jobs = jobCards(db), rows = profitRows(db), items = profitBy(rows, "item");
+    const say = (ok, text) => { if (!ok) bad.push(text); }, parts = Object.values(D.parts), profit = (k) => items.find((g) => g.name === D.parts[k].name)?.profit;
+    say(db.firms[0].name === D.firm && /^Demo /.test(D.firm) && db.customers.every((c) => /^Demo /.test(c.name)) && db.suppliers.every((c) => /Demo/.test(c.name)), "a name is not a demo name");
+    say(parts.every((p) => D.steels.some((x) => x[0] === p.steel) && p.cut * 0.957 > p.piece - (p === D.parts.GB ? 0 : p.cut * 0.03) && p.cut > p.piece && p.sale > 0), "a part has a wrong weight or no rate");
+    say(db.items.filter((i) => i.category === "Finished Good").length === 8, "finished goods");
+    say(jobs.length >= 40 && ["Running", "Stopped", "Scrapped", "Dispatched"].every((s) => jobs.some((j) => j.status === s)), `jobs ${jobs.map((j) => j.status).join()}`);
+    say(jobs.every((j) => parts.find((p) => p.code === db.items.find((i) => i.id === j.itemId).code).ht === dataOf(j).needHt), "heat treatment on the wrong part");
+    say(profit("TR") < 0 && ["CR", "GB", "AX", "KP", "SP"].every((k) => profit(k) > 0), `profit by part ${items.map((g) => `${g.name} ${Math.round(g.profit)}`).join()}`);
+    for (const m of profitMonths(db).slice(1, 3)) { const p = monthProfit(db, m, today), pct = p.profit / p.sales * 100; say(pct > -6 && pct < 16, `${m} profit ${pct.toFixed(1)}% on ${Math.round(p.sales)}`); }
+    sales[id] = rows.reduce((t, r) => t + r.sale, 0);
+    say(needsNow(db).length > 0 && rateHikes(db).length > 0, "nothing to act on");
+    say(!runAccountingAuto(db).length && !runJobAccounts(db).length, "accounts change on a second run");
+    const q = opsOf(db, "Quotation"); say(q.length === 4 && ["Won", "Lost", "Open"].every((x) => q.some((o) => o.status === x)), `quotations ${q.map((o) => o.status).join()}`);
+    const won = q.find((o) => o.status === "Won"); say(won && quoteActual(db, won)?.actualCost > 0 && q.some((o) => steelMoved(db, o)), "quotation has no real cost or steel change");
+    check(`${id}: ${D.label}, sales ${(sales[id] / 1e7 * 4).toFixed(1)} crore a year`, !bad.length, bad.join("; "));
+  }
+  const top = (g) => Math.max(...DEMO_GROUPS[g][1].map((id) => sales[id])), low = (g) => Math.min(...DEMO_GROUPS[g][1].map((id) => sales[id]));
+  check("small factories sell less than medium, medium less than large", top(0) < low(1) && top(1) < low(2), JSON.stringify(sales));
 }
 
 console.log("Any day of the year"); {

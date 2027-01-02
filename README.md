@@ -47,29 +47,25 @@ Soya hua paisa + Stockout Shield + price (30 sec).
 
 ## Niche presets — demo kaise badlein
 
-Ek hi demo hai, chaar niche hain. Forging `lib/seed-forging.ts` mein banta hai, baaki teen `lib/niche-presets.ts` mein:
+Saare demo forging factory ke hain. Kaam (order, job card, bill, paisa) `lib/seed-forging.ts` chalata hai,
+har factory ki pehchaan (steel, piece, machine, customer) `lib/forging-demos.ts` mein hai.
 
-| Preset | Dummy factory | Items |
-|---|---|---|
-| `forging` (default) | Demo Forge Industries | Connecting rod, gear blank, axle shaft; 3 mahine ka chala hua kaam |
-| `auto-parts` | Sharma Auto Components (Demo) | Axle, gear, hub, brake drum type |
-| `cycle-parts` | Gill Cycle Components (Demo) | Rim, frame, chain, mudguard type |
-| `fasteners` | Khalsa Fasteners (Demo) | Bolt, nut, stud, screw type |
+| Size | Demo | Id | Maal |
+|---|---|---|---|
+| Small | Farm implement parts | `farm-parts` | Linkage pin, shovel, plough share |
+| Small | Hand tools | `hand-tools` | Spanner, plier, hammer head |
+| Small | Cycle parts | `cycle-forging` | Crank, axle, fork crown |
+| Small | Scaffolding fittings | `scaffolding` | Coupler, rosette, wedge pin |
+| Medium | Auto and tractor parts (default) | `forging` | Connecting rod, gear blank, axle shaft |
+| Medium | Nuts, bolts and studs | `nut-bolt` | Hex bolt, nut, wheel stud |
+| Medium | Flanges and pipe fittings | `flanges` | Weld neck, blind flange, elbow |
+| Large | Railway and truck parts | `railway` | Rail clip, draw hook, axle beam |
+| Large | Heavy shafts and rings | `heavy` | Pinion shaft, rolled ring, crane hook |
 
-**Demo se pehle niche badalna (sabse aasan):**
-Manager login → left sidebar ke neeche niche chuno (Forging / Auto Parts / Cycle Parts /
-Fasteners) → **Reset demo** dabao → confirm karo. Poora data us niche ka ho
-jayega — items, suppliers, jobs, job-workers, firm naam sab. Code chhune ki
-zaroorat nahi.
-
-**Fresh database par default niche:** env var set karo —
-`DEMO_NICHE=cycle-parts` (ya `NEXT_PUBLIC_DEMO_NICHE=cycle-parts`).
-Bina set kiye `forging` chalega.
-
-Naya niche jodna ho to `lib/niche-presets.ts` mein ek preset aur add karo —
-items/suppliers/customers/jobs/job-workers ki list; seed generator
-(`lib/seed.ts`) documents (pending PR, QC pending, low stock, overdue
-challan, dispatch) khud bana deta hai.
+Manager login, sidebar ke neeche factory chuno, **Reset demo** dabao, RESET likho. Purana data pehle backup hota hai.
+Naye database par default badalna ho to env var do, jaise `DEMO_NICHE=hand-tools`.
+Wazan, rate aur lot andaaze ke hain, kisi asli factory ke nahi.
+`lib/niche-presets.ts` ke purane teen preset sirf test ke liye hain.
 
 ## Chalana (local)
 
@@ -88,7 +84,7 @@ Demo ke liye ye login rakho (dummy data hai, password simple chalega):
 - Purchase: `purchase` / `demo1234` (Manager login se Staff Users mein banao)
 - Store Keeper: `store` / `demo1234`
 
-Seed data pehle database load par khud ban jata hai (niche preset se).
+Seed data pehle database load par khud ban jata hai (chuni hui forging factory ka).
 Har demo se pehle Sidebar se **Reset demo** karke data fresh kar lo.
 
 ## Deploy (free demo instance)

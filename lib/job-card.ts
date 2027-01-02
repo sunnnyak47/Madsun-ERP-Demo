@@ -127,9 +127,11 @@ export function recipeFor(db: DB, itemId: string) {
   const bom = db.boms.find((b) => b.itemId === itemId)?.lines
     .find((l) => (l.kind ?? "Raw") !== "Byproduct" && isKg(db.items.find((i) => i.id === l.itemId)?.unit));
   const test = opsOf(db, "HardnessTest").find((t) => t.itemId === itemId);
+  // Naya part: quotation mein steel aur wazan pehle hi likha ja chuka hai.
+  const q = opsOf(db, "Quotation").find((x) => x.itemId === itemId && x.status === "Won")?.data as { rawItemId: string; cost: { cutKg: number } } | undefined;
   return {
-    rawItemId: d?.rawItemId ?? (db.forgingBatches ?? []).find((b) => b.outputItemId === itemId)?.rawItemId ?? bom?.itemId ?? "",
-    cutKg: d?.cutKg ?? bom?.qtyPerUnit ?? 0,
+    rawItemId: d?.rawItemId ?? (db.forgingBatches ?? []).find((b) => b.outputItemId === itemId)?.rawItemId ?? bom?.itemId ?? q?.rawItemId ?? "",
+    cutKg: d?.cutKg ?? bom?.qtyPerUnit ?? q?.cost.cutKg ?? 0,
     pieceKg: db.items.find((i) => i.id === itemId)?.weightPerPieceKg ?? d?.pieceKg ?? 0,
     unit: d?.unit ?? (test?.data.unit === "BHN" ? "BHN" : "HRC") as "HRC" | "BHN",
     lo: d?.lo ?? Number(test?.data.minLimit ?? 0), hi: d?.hi ?? Number(test?.data.maxLimit ?? 0),

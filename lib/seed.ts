@@ -1,5 +1,5 @@
 import type { DB, Item, LedgerEntry } from "./types";
-import { NICHE_PRESETS, defaultNiche, type NicheId } from "./niche-presets.ts";
+import { NICHE_PRESETS, defaultNiche, isNicheId, type NicheId, type PresetId } from "./niche-presets.ts";
 import { seedAccounting, runAccountingAuto } from "./accounting.ts";
 import { dispatchBill } from "./billing.ts";
 import { seedForgeFactory } from "./seed-forging.ts";
@@ -8,7 +8,8 @@ import { seedForgingModules } from "./forging-modules.ts";
 
 /**
  * Madsun Factory ERP — dummy demo data.
- * Niche preset (auto-parts / cycle-parts / fasteners) se poora data banta hai:
+ * Demo ki saari forging factory lib/seed-forging.ts se banti hain. Neeche ka hissa
+ * sirf test ke purane preset (auto-parts / cycle-parts / fasteners) ka hai:
  * items, suppliers, jobs, pending PR, QC pending, low stock, overdue challan,
  * job-worker ke paas maal — dashboard pehle din se jeevant lagta hai.
  * Saara data nakli hai. Kisi asli factory ka naam/GST/data nahi.
@@ -18,8 +19,8 @@ const d = (offset: number) => {
   return t.toISOString().slice(0, 10);
 };
 
-export function seedDB(niche: NicheId = defaultNiche()): DB {
-  if (niche === "forging") return seedForgeFactory();
+export function seedDB(niche: NicheId | PresetId = defaultNiche()): DB {
+  if (isNicheId(niche)) return seedForgeFactory(undefined, niche);
   const p = NICHE_PRESETS[niche];
   let lid = 0;
   const L = (date: string, itemId: string, docNumber: string, type: string,

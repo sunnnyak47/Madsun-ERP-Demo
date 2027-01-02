@@ -11,12 +11,13 @@ import { seedDB } from "./seed";
 import { getPool } from "./db";
 import { applyPatch, diffState, type Patch } from "./patch";
 import type { NicheId } from "./niche-presets";
-import { normalizeDB, runAutoPR } from "./phase2";
+import { emptyDB, normalizeDB, runAutoPR } from "./phase2";
 import { runAccountingAuto, validateVoucher } from "./accounting";
 import { billProblem } from "./bills";
 import { floorProblem } from "./shop-floor";
 import { runJobAccounts } from "./job-accounts";
 import { returnProblem, runReturnAccounts } from "./returns";
+import { quoteProblem } from "./costing";
 import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
@@ -279,7 +280,7 @@ export function maskForRole(db: DB, role: Role): DB {
   return copy;
 }
 
-const MANAGER_OPS = ["CustomerGradeRate", "ServiceBill", "PieceRatePayment"];
+const MANAGER_OPS = ["CustomerGradeRate", "ServiceBill", "PieceRatePayment", "Quotation"];
 const hiddenOps = (role: Role) => new Set<string>(role === "store_keeper" ? [...MANAGER_OPS, "Freight"] : MANAGER_OPS);
 
 function restoreCustomers(prev: DB, next: DB) {
@@ -735,19 +736,6 @@ export async function confirmImport(
     try { await client.query("ROLLBACK"); } catch { /* closed */ }
     throw e;
   } finally { client.release(); }
-}
-
-export function emptyDB(): DB {
-  return normalizeDB({
-    items: [], suppliers: [], customers: [], jobs: [], prs: [], pos: [],
-    gateEntries: [], grns: [], rejections: [], movements: [], ledger: [],
-    boms: [], assemblyJobs: [], productionReceipts: [], finishedUnits: [],
-    dispatches: [], salesReturns: [], salesOrders: [], challans: [], challanReturns: [],
-    purchaseReturns: [], floorEntries: [], machines: [], operators: [], firms: [], counters: {},
-    accounts: [], vouchers: [], fixedAssets: [], recurringVouchers: [], bankStatementLines: [],
-    grades: [], gradeStock: [], forgingBatches: [], packingRules: [],
-    billCorrections: [], gstr2bLines: [], forgingOps: [],
-  } as DB);
 }
 
 /**
@@ -2125,6 +2113,8 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
           before.heatNumber !== o.heatNumber || before.itemId !== o.itemId))
         return `${o.number}: a heat's weight and number cannot be changed.`;
     }
+    const badQuote = prev !== next && quoteProblem(prev, next);
+    if (badQuote) return badQuote;
     // Heat mein jitna aaya usse zyada nahi nikal sakta.
     if (prev !== next) {
       const known = new Set([...(prev.forgingBatches ?? []), ...(prev.forgingOps ?? [])].map((x) => x.id));

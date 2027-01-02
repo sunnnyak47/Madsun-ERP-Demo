@@ -1,22 +1,17 @@
+import { DEMO_GROUPS, FORGE_DEMOS, type DemoId } from "./forging-demos.ts";
 import type { Category } from "./types";
 
 /**
- * Niche presets for the Madsun Factory ERP demo.
- * Ek hi demo software hai — niche badalna matlab sirf ye preset badalna.
- * Forging default hai (lib/seed-forging.ts); baaki demo dene se pehle
- * Sidebar mein niche chun kar "Reset demo" dabao, ya DEMO_NICHE env set karo.
- * Saara data dummy hai — kisi asli factory ka naam/GST/data nahi.
+ * Demo ki soochi. Sidebar mein jo dikhta hai wo saara forging hai (lib/forging-demos.ts).
+ * Neeche ke teen purane preset (auto-parts, cycle-parts, fasteners) kisi demo mein nahi
+ * aate: sirf test ke liye rakhe hain, unka chhota aam data test mein kaam aata hai.
  */
 export type PresetId = "auto-parts" | "cycle-parts" | "fasteners";
-export type NicheId = "forging" | PresetId;
+export type NicheId = DemoId;
 export const PRESET_IDS: PresetId[] = ["auto-parts", "cycle-parts", "fasteners"];
-export const NICHE_IDS: NicheId[] = ["forging", ...PRESET_IDS];
-export const NICHE_LABEL: Record<NicheId, string> = {
-  "forging": "Forging",
-  "auto-parts": "Auto Parts",
-  "cycle-parts": "Cycle Parts",
-  "fasteners": "Fasteners",
-};
+export const NICHE_GROUPS = DEMO_GROUPS;
+export const NICHE_IDS: NicheId[] = DEMO_GROUPS.flatMap(([, ids]) => ids);
+export const NICHE_LABEL = Object.fromEntries(NICHE_IDS.map((id) => [id, FORGE_DEMOS[id].label])) as Record<NicheId, string>;
 export function isNicheId(v: unknown): v is NicheId {
   return NICHE_IDS.includes(v as NicheId);
 }
@@ -29,7 +24,7 @@ export function defaultNiche(): NicheId {
 export type PresetItem = [string, string, Category, string, number, number, number];
 
 export interface NichePreset {
-  id: NicheId;
+  id: PresetId;
   label: string;
   firmName: string;
   firmAddress: string;

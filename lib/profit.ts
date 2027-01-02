@@ -114,6 +114,19 @@ function jobCosts(db: DB, op: ForgingOp, pool: (month: string) => MonthPool): Co
 const total = (c: CostLine[]) => r2(c.reduce((t, l) => t + l.amount, 0));
 const scale = (c: CostLine[], f: number) => f === 1 ? c : c.map((l) => ({ ...l, amount: r2(l.amount * f) }));
 
+const madeBy = (db: DB, j: ForgingOp) => (db.forgingBatches ?? []).find((b) => b.jobCard === j.number)?.outputs.length ? firstsOf(dataOf(j), j.qty) + reworkOpen(dataOf(j)) : 0;
+export interface MadeJob { job: ForgingOp; made: number; cutPcs: number; cutKg: number; pieceKg: number; usedKg: number; burnKg: number; costs: CostLine[] }
+/** Jin job ke piece ban chuke: asli lagat aur asli wazan, naya pehle. */
+export function madeJobs(db: DB): MadeJob[] {
+  const pools = new Map<string, MonthPool>();
+  const pool = (m: string) => { if (!pools.has(m)) pools.set(m, monthPool(db, m)); return pools.get(m)!; };
+  return jobCards(db).filter((j) => madeBy(db, j) > 0 && dataOf(j).cut?.pcs).map((j) => {
+    const d = dataOf(j), batch = (db.forgingBatches ?? []).find((b) => b.jobCard === j.number)!;
+    return { job: j, made: madeBy(db, j), cutPcs: d.cut!.pcs, cutKg: d.cutKg, pieceKg: d.pieceKg, usedKg: (d.mat?.kg ?? 0) - (d.cut!.back ?? 0),
+      burnKg: batch.burningLossKg, costs: jobCosts(db, j, pool) };
+  }).sort((a, b) => b.job.number.localeCompare(a.job.number, "en", { numeric: true }));
+}
+
 /** Us mahine ke saare invoice aur scrap hue lot. Khaali month = sab. */
 export function profitRows(db: DB, month = ""): ProfitRow[] {
   const pools = new Map<string, MonthPool>();
@@ -122,7 +135,7 @@ export function profitRows(db: DB, month = ""): ProfitRow[] {
   const customer = (id?: string) => db.customers.find((c) => c.id === id)?.name ?? "-";
   const jobs = jobCards(db), cache = new Map<string, CostLine[]>();
   const costsOf = (j: ForgingOp) => { if (!cache.has(j.number)) cache.set(j.number, jobCosts(db, j, pool)); return cache.get(j.number)!; };
-  const madeOf = (j: ForgingOp) => (db.forgingBatches ?? []).find((b) => b.jobCard === j.number)?.outputs.length ? firstsOf(dataOf(j), j.qty) + reworkOpen(dataOf(j)) : 0;
+  const madeOf = (j: ForgingOp) => madeBy(db, j);
   const freight = (dsp: Dispatch): CostLine[] => {
     const amount = r2(opsOf(db, "Freight").filter((o) => o.batchNumber === dsp.number && o.data.paidBy === "Us").reduce((t, o) => t + o.amount, 0));
     return amount ? [{ label: "Transport paid by us", amount, state: "ok" }] : [];

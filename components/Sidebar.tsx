@@ -4,7 +4,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import { COMPANY, ROLE_LABEL } from "@/lib/types";
-import { NICHE_IDS, NICHE_LABEL, defaultNiche, type NicheId } from "@/lib/niche-presets";
+import { FORGE_DEMOS } from "@/lib/forging-demos";
+import { NICHE_GROUPS, NICHE_IDS, NICHE_LABEL, defaultNiche, type NicheId } from "@/lib/niche-presets";
 import AlertBell from "@/components/AlertBell";
 import { LanguageSwitcher } from "@/components/LanguageProvider";
 import NavIcon from "@/components/NavIcon";
@@ -48,6 +49,7 @@ const GROUPS: { title: string; links: [string, string, string][] }[] = [
       ["/machines", "Dies & Machines", "gear"],
       ["/quality", "Quality", "shield"],
       ["/finished", "Finished Goods", "check"],
+      ["/quotations", "Quotations", "doc"],
       ["/sales", "Sales Orders", "list"],
       ["/dispatch", "Dispatch", "truck"],
       ["/challans", "Challans & Job Work", "doc"],
@@ -68,16 +70,18 @@ const MANAGER_LINKS: [string, string, string][] = [
 
 export default function Sidebar() {
   const pathname = usePathname() || "/";
-  const { user, resetDemo, mode, live, saving } = useStore();
+  const { db, user, resetDemo, mode, live, saving } = useStore();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const reset = async () => {
-    const word = prompt(`This REMOVES all current data and puts ${NICHE_LABEL[niche]} demo data. A backup is saved first.\nType RESET to continue:`);
+    const word = prompt(`This REMOVES all current data and puts the "${NICHE_LABEL[niche]}" forging factory demo. A backup is saved first.\nType RESET to continue:`);
     if (word === null) return;
     alert((await resetDemo(niche, word.trim())) ?? "Demo data is ready. The old data is in Backup & Audit.");
   };
-  const [niche, setNiche] = useState<NicheId>(() => defaultNiche());
+  const [picked, setNiche] = useState<NicheId | "">("");
+  // Jo factory abhi chal rahi hai wahi chuni hui dikhe, warna Reset galat demo le aata hai.
+  const niche: NicheId = picked || NICHE_IDS.find((id) => FORGE_DEMOS[id].firm === db.firms[0]?.name) || defaultNiche();
 
   useEffect(() => {
     try { setCollapsed(localStorage.getItem("madsun-sidebar-collapsed") === "1"); } catch { /* private mode */ }
@@ -107,7 +111,7 @@ export default function Sidebar() {
   const baseGroups = GROUPS.map((g) => ({
     ...g,
     // Sales order customer+rate data hai — sirf Manager ko dikhega.
-    links: g.links.filter(([href]) => href !== "/sales" || user.role === "manager")
+    links: g.links.filter(([href]) => !["/sales", "/quotations"].includes(href) || user.role === "manager")
       .map(([href, label, icon]) =>
       href === "/masters" && user.role !== "manager"
         ? [href, "Suppliers & Jobs", icon] as [string, string, string]
@@ -212,16 +216,16 @@ export default function Sidebar() {
             </Link>
             {user.role === "manager" && !live && (
               <>
-                <label className="sidebar-action" title="Choose a demo niche, then reset the demo">
+                <label className="sidebar-action" title="Choose a factory, then reset the demo">
                   <NavIcon name="factory" />
                   <select
-                    aria-label="Demo niche"
+                    aria-label="Demo factory"
                     value={niche}
                     onChange={(e) => setNiche(e.target.value as NicheId)}
-                    style={{ background: "transparent", border: "none", color: "inherit", font: "inherit", maxWidth: 130 }}
+                    style={{ background: "transparent", border: "none", color: "inherit", font: "inherit", maxWidth: 190, minWidth: 0, textOverflow: "ellipsis" }}
                   >
-                    {NICHE_IDS.map((n) => (
-                      <option key={n} value={n}>{NICHE_LABEL[n]}</option>
+                    {NICHE_GROUPS.map(([size, ids]) => (
+                      <optgroup key={size} label={`${size} factory`}>{ids.map((n) => <option key={n} value={n}>{NICHE_LABEL[n]}</option>)}</optgroup>
                     ))}
                   </select>
                 </label>
