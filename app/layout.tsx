@@ -7,6 +7,7 @@ import { dbConfigured, getCurrentUser, userCount } from "@/lib/auth";
 import { factoryLive } from "@/lib/server-state";
 import { OFFLINE } from "@/lib/offline";
 import Sidebar from "@/components/Sidebar";
+import HelpLink from "@/components/HelpLink";
 import LanguageProvider, { LanguageSwitcher } from "@/components/LanguageProvider";
 
 export async function generateMetadata() {
@@ -88,7 +89,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Sidebar />
               <div className="main-wrap">
                 {!live && stagingBanner}
-                <main className="container">{children}</main>
+                <main className="container"><HelpLink />{children}</main>
                 <footer className="footer no-print">{COMPANY.name}{live ? "" : " · Demo data"} · Madsun Media, Ludhiana</footer>
               </div>
             </div>

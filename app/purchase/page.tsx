@@ -40,7 +40,7 @@ export default function Purchase() {
 
   /* PR form */
   const [pr, setPr] = useState({ itemId: "", qty: "", reason: "" });
-  const createPR = () => done(act((d) => {
+  const createPR = () => { const e = act((d) => {
     const it = d.items.find((i) => i.id === (pr.itemId || d.items[0]?.id));
     if (!it || +pr.qty <= 0) return "Select item and enter quantity.";
     const pendingOnPO = d.pos.filter((p) => isOpenPO(p))
@@ -51,7 +51,10 @@ export default function Purchase() {
     d.prs.unshift({ id: uid(), number: nextNumber(d, "PR"), date: todayISO(), itemId: it.id, qty: +pr.qty,
       requestedBy: user ? `${user.displayName} (@${user.username})` : "Store",
       reason: pr.reason || "Stock requirement", status: "Pending Approval" });
-  }), "Purchase Requisition created. Manager approval is now needed.", "pr-section");
+  });
+  done(e, "Purchase Requisition created. Manager approval is now needed.", "pr-section");
+  if (!e) setPr({ itemId: "", qty: "", reason: "" });
+  };
 
   const decidePR = (id: string, ok: boolean) => done(act((d) => {
     if (role !== "manager") return "Only the Manager can approve a Purchase Requisition.";
@@ -76,7 +79,7 @@ export default function Purchase() {
       setPoLines([{ itemId: r.itemId, qty: String(balance), rate: String(item(r.itemId)?.rate ?? "") }]);
     }
   };
-  const createPO = () => done(act((d) => {
+  const createPO = () => { const e = act((d) => {
     if (!po.prId && role !== "manager")
       return "A PO cannot be created without an approved PR. Get the PR approved by the Manager first — only the Manager can create a direct PO, with a reason.";
     if (!po.prId && !po.directReason.trim())
@@ -107,7 +110,11 @@ export default function Purchase() {
     d.pos.unshift(newPo);
     const r = d.prs.find((x) => x.id === po.prId); if (r) r.status = "PO Created";
     return undefined;
-  }), "Purchase Order created and released to supplier. When the material arrives, record the Gate Entry in Step 3.", "po-section");
+  });
+  done(e, "Purchase Order created and released to supplier. When the material arrives, record the Gate Entry in Step 3.", "po-section");
+  // Ban gaya to form khaali: warna wahi PR chuna rehta tha aur laal "Blocked" dikhta tha.
+  if (!e) { setPo({ prId: "", supplierId: "", expectedDate: todayISO(), directReason: "", firmId: po.firmId }); setPoLines([{ itemId: "", qty: "", rate: "" }]); }
+  };
 
 
   /* PO cancel / short-close / amend — sirf Manager, reason compulsory */

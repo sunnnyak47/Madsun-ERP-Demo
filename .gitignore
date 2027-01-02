@@ -8,3 +8,4 @@ node_modules/
 .next-desktop/
 desktop/build/
 desktop/dist/
+.DS_Store

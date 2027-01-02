@@ -6,6 +6,8 @@
  * Business data (item names, party names, numbers) is never translated:
  * only exact UI phrases listed here are replaced.
  */
+import { LABEL_ENTRIES } from "./i18n-labels.ts";
+
 export type Lang = "en" | "hi" | "pa";
 
 export const LANGS: { id: Lang; label: string }[] = [
@@ -33,8 +35,8 @@ export const DICT: Record<string, Entry> = {
   "Items & Stock": { hi: "वस्तुएँ और स्टॉक", pa: "ਵਸਤੂਆਂ ਅਤੇ ਸਟਾਕ" },
   "Issue / Return / Scrap": { hi: "जारी / वापसी / स्क्रैप", pa: "ਜਾਰੀ / ਵਾਪਸੀ / ਸਕ੍ਰੈਪ" },
   "Stock Count": { hi: "स्टॉक गणना", pa: "ਸਟਾਕ ਗਿਣਤੀ" },
-  "Suppliers & Customers": { hi: "आपूर्तिकर्ता और ग्राहक", pa: "ਸਪਲਾਇਰ ਅਤੇ ਗਾਹਕ" },
-  "Suppliers & Jobs": { hi: "आपूर्तिकर्ता और कार्य", pa: "ਸਪਲਾਇਰ ਅਤੇ ਕੰਮ" },
+  "Suppliers & Customers": { hi: "सप्लायर और ग्राहक", pa: "ਸਪਲਾਇਰ ਅਤੇ ਗਾਹਕ" },
+  "Suppliers & Jobs": { hi: "सप्लायर और कार्य", pa: "ਸਪਲਾਇਰ ਅਤੇ ਕੰਮ" },
   "Purchase PR → PO → GRN": { hi: "खरीद PR → PO → GRN", pa: "ਖਰੀਦ PR → PO → GRN" },
   "Production (BOM)": { hi: "उत्पादन (BOM)", pa: "ਉਤਪਾਦਨ (BOM)" },
   "Forging — Batch & Grade": { hi: "फोर्जिंग — बैच और ग्रेड", pa: "ਫੋਰਜਿੰਗ — ਬੈਚ ਅਤੇ ਗ੍ਰੇਡ" },
@@ -59,7 +61,7 @@ export const DICT: Record<string, Entry> = {
   "Demo data": { hi: "डेमो डेटा", pa: "ਡੈਮੋ ਡੇਟਾ" },
 
   // Common actions
-  "Save": { hi: "सहेजें", pa: "ਸੇਵ ਕਰੋ" },
+  "Save": { hi: "सेव करें", pa: "ਸੇਵ ਕਰੋ" },
   "Cancel": { hi: "रद्द करें", pa: "ਰੱਦ ਕਰੋ" },
   "Edit": { hi: "बदलें", pa: "ਬਦਲੋ" },
   "Delete": { hi: "हटाएँ", pa: "ਮਿਟਾਓ" },
@@ -83,7 +85,7 @@ export const DICT: Record<string, Entry> = {
   "Select": { hi: "चुनें", pa: "ਚੁਣੋ" },
   "Select item…": { hi: "वस्तु चुनें…", pa: "ਵਸਤੂ ਚੁਣੋ…" },
   "Select customer…": { hi: "ग्राहक चुनें…", pa: "ਗਾਹਕ ਚੁਣੋ…" },
-  "Select supplier…": { hi: "आपूर्तिकर्ता चुनें…", pa: "ਸਪਲਾਇਰ ਚੁਣੋ…" },
+  "Select supplier…": { hi: "सप्लायर चुनें…", pa: "ਸਪਲਾਇਰ ਚੁਣੋ…" },
   "Select job…": { hi: "कार्य चुनें…", pa: "ਕੰਮ ਚੁਣੋ…" },
   "Please wait…": { hi: "कृपया प्रतीक्षा करें…", pa: "ਕਿਰਪਾ ਕਰਕੇ ਉਡੀਕ ਕਰੋ…" },
   "Export Excel": { hi: "Excel निर्यात", pa: "Excel ਨਿਰਯਾਤ" },
@@ -116,7 +118,7 @@ export const DICT: Record<string, Entry> = {
   "Current Stock": { hi: "वर्तमान स्टॉक", pa: "ਮੌਜੂਦਾ ਸਟਾਕ" },
   "Opening Stock": { hi: "प्रारंभिक स्टॉक", pa: "ਸ਼ੁਰੂਆਤੀ ਸਟਾਕ" },
   "Customer": { hi: "ग्राहक", pa: "ਗਾਹਕ" },
-  "Supplier": { hi: "आपूर्तिकर्ता", pa: "ਸਪਲਾਇਰ" },
+  "Supplier": { hi: "सप्लायर", pa: "ਸਪਲਾਇਰ" },
   "Party": { hi: "पार्टी", pa: "ਪਾਰਟੀ" },
   "Reason": { hi: "कारण", pa: "ਕਾਰਨ" },
   "Note": { hi: "टिप्पणी", pa: "ਨੋਟ" },
@@ -249,7 +251,7 @@ export const DICT: Record<string, Entry> = {
   "Print Invoice": { hi: "इनवॉइस प्रिंट करें" },
   "Create Challan": { hi: "चालान बनाएँ" },
   "Returnable Challan": { hi: "वापसी चालान" },
-  "Return to Supplier": { hi: "आपूर्तिकर्ता को वापसी" },
+  "Return to Supplier": { hi: "सप्लायर को वापसी" },
   "Rejection Note": { hi: "अस्वीकृति नोट" },
   "Replacement": { hi: "प्रतिस्थापन" },
   "Inspection Decision": { hi: "निरीक्षण निर्णय" },
@@ -271,8 +273,8 @@ export const DICT: Record<string, Entry> = {
   "Pending since": { hi: "कब से लंबित" },
   "Today": { hi: "आज", pa: "ਅੱਜ" },
   "Idle Money — Dead Stock": { hi: "बेकार पड़ा पैसा — मृत स्टॉक" },
-  "Supplier Rate Hike Alert": { hi: "आपूर्तिकर्ता दर वृद्धि चेतावनी" },
-  "Save Floor Entry": { hi: "फ्लोर एंट्री सहेजें" },
+  "Supplier Rate Hike Alert": { hi: "सप्लायर दर वृद्धि चेतावनी" },
+  "Save Floor Entry": { hi: "फ्लोर एंट्री सेव करें" },
   "Create Auto PR": { hi: "ऑटो PR बनाएँ" },
   "Daily Owner Summary — 6 PM Report": { hi: "दैनिक मालिक सारांश — शाम 6 बजे रिपोर्ट" },
   "Alert": { hi: "चेतावनी", pa: "ਚੇਤਾਵਨੀ" },
@@ -327,29 +329,29 @@ export const DICT: Record<string, Entry> = {
   "Billets cut (pieces)": { hi: "कटे बिलेट (पीस)", pa: "ਕੱਟੇ ਬਿਲੇਟ (ਪੀਸ)" },
   "End pieces weighed (kg)": { hi: "तोले हुए टुकड़े (kg)", pa: "ਤੋਲੇ ਟੁਕੜੇ (kg)" },
   "Good bar returned to store (kg)": { hi: "स्टोर में लौटा अच्छा सरिया (kg)", pa: "ਸਟੋਰ ਨੂੰ ਮੁੜੀ ਚੰਗੀ ਬਾਰ (kg)" },
-  "Save cutting": { hi: "कटिंग सहेजें", pa: "ਕਟਿੰਗ ਸੰਭਾਲੋ" },
+  "Save cutting": { hi: "कटिंग सेव करें", pa: "ਕਟਿੰਗ ਸੇਵ ਕਰੋ" },
   "Forge the billets": { hi: "बिलेट की फोर्जिंग", pa: "ਬਿਲੇਟ ਦੀ ਫੋਰਜਿੰਗ" },
   "Good pieces": { hi: "अच्छे पीस", pa: "ਚੰਗੇ ਪੀਸ" },
   "Rejected pieces": { hi: "रिजेक्ट पीस", pa: "ਰਿਜੈਕਟ ਪੀਸ" },
-  "Save forging": { hi: "फोर्जिंग सहेजें", pa: "ਫੋਰਜਿੰਗ ਸੰਭਾਲੋ" },
+  "Save forging": { hi: "फोर्जिंग सेव करें", pa: "ਫੋਰਜਿੰਗ ਸੇਵ ਕਰੋ" },
   "Trim and weigh the scrap": { hi: "ट्रिम करके स्क्रैप तोलें", pa: "ਟ੍ਰਿਮ ਕਰਕੇ ਸਕ੍ਰੈਪ ਤੋਲੋ" },
   "Scrap weighed: flash and rejected pieces (kg)": { hi: "तोला स्क्रैप: फ्लैश और रिजेक्ट पीस (kg)", pa: "ਤੋਲਿਆ ਸਕ੍ਰੈਪ: ਫਲੈਸ਼ ਅਤੇ ਰਿਜੈਕਟ ਪੀਸ (kg)" },
-  "Save trimming": { hi: "ट्रिमिंग सहेजें", pa: "ਟ੍ਰਿਮਿੰਗ ਸੰਭਾਲੋ" },
+  "Save trimming": { hi: "ट्रिमिंग सेव करें", pa: "ਟ੍ਰਿਮਿੰਗ ਸੇਵ ਕਰੋ" },
   "Send for heat treatment": { hi: "हीट ट्रीटमेंट के लिए भेजें", pa: "ਹੀਟ ਟ੍ਰੀਟਮੈਂਟ ਲਈ ਭੇਜੋ" },
-  "Save and send": { hi: "सहेजें और भेजें", pa: "ਸੰਭਾਲੋ ਅਤੇ ਭੇਜੋ" },
+  "Save and send": { hi: "सेव करें और भेजें", pa: "ਸੇਵ ਕਰੋ ਅਤੇ ਭੇਜੋ" },
   "Due back": { hi: "वापसी की तारीख", pa: "ਵਾਪਸੀ ਦੀ ਤਾਰੀਖ" },
   "Pieces received": { hi: "वापस आए पीस", pa: "ਵਾਪਸ ਆਏ ਪੀਸ" },
   "Receive pieces": { hi: "पीस वापस लें", pa: "ਪੀਸ ਵਾਪਸ ਲਓ" },
   "Test this lot": { hi: "इस लॉट की जाँच करें", pa: "ਇਸ ਲਾਟ ਦੀ ਜਾਂਚ ਕਰੋ" },
   "Crack check": { hi: "क्रैक जाँच", pa: "ਕਰੈਕ ਜਾਂਚ" },
   "Tested by": { hi: "किसने जाँचा", pa: "ਕਿਸ ਨੇ ਜਾਂਚਿਆ" },
-  "Save result": { hi: "नतीजा सहेजें", pa: "ਨਤੀਜਾ ਸੰਭਾਲੋ" },
+  "Save result": { hi: "नतीजा सेव करें", pa: "ਨਤੀਜਾ ਸੇਵ ਕਰੋ" },
   "Heat treat again": { hi: "दोबारा हीट ट्रीटमेंट", pa: "ਦੁਬਾਰਾ ਹੀਟ ਟ੍ਰੀਟਮੈਂਟ" },
   "Scrap this lot": { hi: "यह लॉट स्क्रैप करें", pa: "ਇਹ ਲਾਟ ਸਕ੍ਰੈਪ ਕਰੋ" },
   "Pack the pieces": { hi: "पीस पैक करें", pa: "ਪੀਸ ਪੈਕ ਕਰੋ" },
   "Pieces in one box": { hi: "एक डिब्बे में पीस", pa: "ਇੱਕ ਡੱਬੇ ਵਿੱਚ ਪੀਸ" },
   "Weight of one empty box (kg)": { hi: "एक खाली डिब्बे का वजन (kg)", pa: "ਇੱਕ ਖਾਲੀ ਡੱਬੇ ਦਾ ਭਾਰ (kg)" },
-  "Save packing": { hi: "पैकिंग सहेजें", pa: "ਪੈਕਿੰਗ ਸੰਭਾਲੋ" },
+  "Save packing": { hi: "पैकिंग सेव करें", pa: "ਪੈਕਿੰਗ ਸੇਵ ਕਰੋ" },
   "Dispatch to the customer": { hi: "ग्राहक को भेजें", pa: "ਗਾਹਕ ਨੂੰ ਭੇਜੋ" },
   "Pieces to send": { hi: "भेजने वाले पीस", pa: "ਭੇਜਣ ਵਾਲੇ ਪੀਸ" },
   "Vehicle number": { hi: "वाहन नंबर", pa: "ਵਾਹਨ ਨੰਬਰ" },
@@ -369,7 +371,7 @@ export const DICT: Record<string, Entry> = {
   "Pay by (if on the bill)": { hi: "भुगतान की आख़िरी तारीख", pa: "ਭੁਗਤਾਨ ਦੀ ਆਖ਼ਰੀ ਤਾਰੀਖ" },
   "At the agreed rate": { hi: "तय रेट से", pa: "ਤੈਅ ਰੇਟ ਨਾਲ" },
   "To pay the party": { hi: "पार्टी को देना है", pa: "ਪਾਰਟੀ ਨੂੰ ਦੇਣਾ ਹੈ" },
-  "Save bill": { hi: "बिल सहेजें", pa: "ਬਿੱਲ ਸੰਭਾਲੋ" },
+  "Save bill": { hi: "बिल सेव करें", pa: "ਬਿੱਲ ਸੇਵ ਕਰੋ" },
   "Bills entered": { hi: "दर्ज बिल", pa: "ਦਰਜ ਬਿੱਲ" },
   "In production": { hi: "उत्पादन में", pa: "ਉਤਪਾਦਨ ਵਿੱਚ", exact: true },
   "Sell scrap and make invoice": { hi: "स्क्रैप बेचें और बिल बनाएँ", pa: "ਸਕ੍ਰੈਪ ਵੇਚੋ ਅਤੇ ਬਿੱਲ ਬਣਾਓ" },
@@ -425,10 +427,10 @@ export const DICT: Record<string, Entry> = {
   "What was repaired": { hi: "क्या ठीक किया", pa: "ਕੀ ਠੀਕ ਕੀਤਾ" },
   "Who repaired it": { hi: "किसने ठीक किया", pa: "ਕਿਸਨੇ ਠੀਕ ਕੀਤਾ" },
   "Who did it": { hi: "किसने किया", pa: "ਕਿਸਨੇ ਕੀਤਾ" },
-  "Save stop": { hi: "सहेजें", pa: "ਸੰਭਾਲੋ", exact: true },
-  "Save start": { hi: "सहेजें", pa: "ਸੰਭਾਲੋ", exact: true },
-  "Save plan": { hi: "सहेजें", pa: "ਸੰਭਾਲੋ", exact: true },
-  "Save service": { hi: "सहेजें", pa: "ਸੰਭਾਲੋ", exact: true },
+  "Save stop": { hi: "सेव करें", pa: "ਸੇਵ ਕਰੋ", exact: true },
+  "Save start": { hi: "सेव करें", pa: "ਸੇਵ ਕਰੋ", exact: true },
+  "Save plan": { hi: "सेव करें", pa: "ਸੇਵ ਕਰੋ", exact: true },
+  "Save service": { hi: "सेव करें", pa: "ਸੇਵ ਕਰੋ", exact: true },
   "Work to be done": { hi: "क्या काम करना है", pa: "ਕੀ ਕੰਮ ਕਰਨਾ ਹੈ" },
   "Repeat after how many days": { hi: "कितने दिन बाद फिर", pa: "ਕਿੰਨੇ ਦਿਨ ਬਾਅਦ ਫਿਰ" },
   "New test": { hi: "नई जाँच", pa: "ਨਵੀਂ ਜਾਂਚ" },
@@ -518,7 +520,7 @@ const whole = (key: string) => {
 export function translateText(text: string, lang: Lang): string {
   if (lang === "en" || !text) return text;
   const trimmed = text.trim();
-  const exact = DICT[trimmed]?.[lang] ?? DICT[trimmed]?.hi;
+  const exact = LABEL_ENTRIES[trimmed]?.[lang] ?? DICT[trimmed]?.[lang] ?? DICT[trimmed]?.hi;
   if (exact) return text.replace(trimmed, exact);
   let out = text;
   for (const key of KEYS) {

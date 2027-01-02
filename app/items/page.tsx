@@ -137,7 +137,7 @@ function Items() {
         <h2>Add new item</h2>
         
         <div className="form-grid">
-          <Field label="Item Code *"><input value={f.code} onChange={(e) => set("code", e.target.value)} placeholder="e.g. IGBT-1200V-300A" /></Field>
+          <Field label="Item Code *"><input value={f.code} onChange={(e) => set("code", e.target.value)} placeholder="e.g. EN8-63" /></Field>
           <Field label="Item Name *"><input value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
           <Field label="Category"><select value={f.category} onChange={(e) => set("category", e.target.value)}>{CATS.map((c) => <option key={c}>{c}</option>)}</select></Field>
           <Field label="Unit"><select value={f.unit} onChange={(e) => set("unit", e.target.value)}>{["Nos", "Kg", "Box", "Pair", "Set", "Mtr", "Ltr"].map((u) => <option key={u}>{u}</option>)}</select></Field>
@@ -160,7 +160,7 @@ function Items() {
           </select></Field>
           <Field label="Opening Stock"><input type="number" inputMode="decimal" min="0" value={f.opening} onChange={(e) => set("opening", e.target.value)} /></Field>
         </div>
-        <p className="muted">Reorder level guide: average daily use × delivery days + safety stock. Example — IGBT used 4/month, delivery 45 days: use in 45 days ≈ 6, + safety 2 = reorder at 8.</p>
+        <p className="muted">Reorder level guide: average daily use × delivery days + safety stock. Example — bearing used 4/month, delivery 45 days: use in 45 days ≈ 6, + safety 2 = reorder at 8.</p>
         <button className="btn" onClick={add}>Add Item</button>
       </section>
     </>

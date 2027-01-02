@@ -64,7 +64,7 @@ export default function StockCount() {
         <section className="card">
           <div className="form-grid">
             <label className="field"><span>Search item / code / bin / store</span>
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. IGBT or A-01" /></label>
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. round bar or A-01" /></label>
             <label className="field"><span>Counted by</span>
               <input value={countedBy} onChange={(e) => setCountedBy(e.target.value)} placeholder="Store keeper name" /></label>
           </div>

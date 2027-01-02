@@ -124,7 +124,7 @@ export function runAutoPR(db: DB, today = todayISO()): string[] {
     db.prs.unshift({
       id: uid(), number, date: today, itemId: item.id, qty: suggestedQty,
       requestedBy: "System (Auto reorder)", auto: true, status: "Pending Approval",
-      reason: `Auto-PR: stock ${stock} ${item.unit} at/below reorder level ${item.reorderLevel}. ` +
+      reason: `Auto-PR: stock ${Math.round(stock * 1000) / 1000} ${item.unit} at/below reorder level ${item.reorderLevel}. ` +
         `Avg daily use ${s.avgDailyUse} × delivery ${item.deliveryDays} days + safety ${item.safetyStock} = suggested reorder ${s.level}.`,
     });
     created.push(number);

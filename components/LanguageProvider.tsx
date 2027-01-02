@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useEffect, useState } from "react";
 import { LANGS, translateText, type Lang } from "@/lib/i18n-core";
+import { isPractice, type PracticeFrame } from "@/lib/practice";
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void }>({
   lang: "en",
@@ -24,6 +25,10 @@ export default function LanguageProvider({ children }: { children: React.ReactNo
       const saved = localStorage.getItem("madsun-lang");
       if (saved === "hi" || saved === "pa" || saved === "en") setLangState(saved);
     } catch { /* private mode */ }
+    // Doosre tab ya Help ke practice frame mein bhi bhasha turant badle.
+    const other = (e: StorageEvent) => { if (e.key === "madsun-lang" && (e.newValue === "hi" || e.newValue === "pa" || e.newValue === "en")) setLangState(e.newValue); };
+    window.addEventListener("storage", other);
+    return () => window.removeEventListener("storage", other);
   }, []);
 
   const setLang = (l: Lang) => {
@@ -35,6 +40,8 @@ export default function LanguageProvider({ children }: { children: React.ReactNo
     document.documentElement.lang = lang === "hi" ? "hi" : lang === "pa" ? "pa" : "en";
     const originals = new WeakMap<Node, string>();
     const attrOriginals = new WeakMap<Element, Map<string, string>>();
+    // Help ka guide button ko uske English naam se dhoondhta hai, screen kisi bhi bhasha mein ho.
+    if (isPractice()) (window as PracticeFrame).madsunEnglish = (n) => originals.get(n);
 
     const applyText = (node: Node) => {
       if (node.nodeType !== Node.TEXT_NODE) return;

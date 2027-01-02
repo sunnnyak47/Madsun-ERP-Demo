@@ -1,6 +1,7 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { isPractice, type PracticeFrame } from "./practice"; // sabse pehle: practice mein fetch yahin band hota hai
+import { usePathname, useRouter } from "next/navigation";
 import type { AuthUser, DB, Item, Role } from "./types";
 import { todayISO } from "./types";
 import { seedDB } from "./seed";
@@ -196,9 +197,19 @@ export function StoreProvider({ children, user, live = false, offline = false }:
     return fresh !== null;
   }, [fetchLatest]);
 
+  const afterSaveRef = useRef<((db: DB) => void) | null>(null); // sirf practice mein
+  const router = useRouter();
   useEffect(() => {
     (async () => {
       if (!user) { setReady(true); return; }
+      if (isPractice()) {
+        const rules = await import("./practice-rules");
+        afterSaveRef.current = rules.afterSave;
+        document.body.classList.add("practice");
+        setDb(rules.practiceDB()); setMode("demo"); setReady(true);
+        Object.assign(window as PracticeFrame, { madsunGo: (href: string) => router.push(href), madsunReady: true });
+        return;
+      }
       const live = await loadFromServer();
       if (!live) { setDb(seedDB()); setMode("demo"); }
       setReady(true);
@@ -277,6 +288,7 @@ export function StoreProvider({ children, user, live = false, offline = false }:
   }, [fetchLatest, loadFromServer]);
 
   const persist = useCallback((base: DB, next: DB, redo: (db: DB) => string | void) => {
+    afterSaveRef.current?.(next);
     setDb(next);
     if (mode === "database") {
       savingRef.current = true;

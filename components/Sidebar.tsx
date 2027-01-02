@@ -205,9 +205,9 @@ export default function Sidebar() {
             </div>
             <span
               className={mode === "database" ? "db-badge db-live" : "db-badge db-demo"}
-              title={mode === "database" ? "Data is saved in the live PostgreSQL database" : "Loading…"}
+              title={mode === "database" ? "Data is saved in the live PostgreSQL database" : mode === "demo" ? "Sample data, nothing is saved" : "Loading…"}
             >
-              {mode === "database" ? "Live" : "Loading"}
+              {mode === "database" ? "Live" : mode === "demo" ? "Demo" : "Loading"}
             </span>
           </div>
           <LanguageSwitcher />

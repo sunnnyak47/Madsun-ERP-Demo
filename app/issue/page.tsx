@@ -89,7 +89,7 @@ export default function Issue() {
   return (
     <>
       <h1>Issue / Return / Scrap</h1>
-      <p className="sub">Job-wise items (copper tube, IGBT, capacitors) issue only against a job number. Bulk items (nuts, bolts, welding rods) issue on consumable slip with receiver + department. Issue more than available stock is blocked.</p>
+      <p className="sub">Job-wise items (round bar, boxes, bearings) issue only against a job number. Bulk items (gloves, oil, grinding wheels) issue on consumable slip with receiver + department. Issue more than available stock is blocked.</p>
       <div className="tabs">
         {(["Material Issue", "Consumable Issue", "Return to Store", "Scrap / Wastage"] as Kind[]).map((k) => (
           <button key={k} className={`tab ${kind === k ? "tab-active" : ""}`} onClick={() => { setKind(k); setErr(null); setMsg(null); }}>{k}</button>))}
@@ -121,7 +121,7 @@ export default function Issue() {
             <Field label="Receiver Name *"><input value={f.receiver} onChange={(e) => setF({ ...f, receiver: e.target.value })} /></Field>
             <Field label="Department *"><select value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })}>
               <option value="">Select department…</option>
-              {["Fabrication", "Assembly", "Winding", "Testing", "Maintenance", "Store"].map((x) => <option key={x}>{x}</option>)}</select></Field>
+              {["Cutting", "Forging", "Trimming", "Heat treatment", "Grinding", "Quality", "Packing", "Die shop", "Maintenance", "Store", "Fabrication", "Assembly", "Winding", "Testing"].map((x) => <option key={x}>{x}</option>)}</select></Field>
           </>}
           {(kind === "Return to Store" || kind === "Scrap / Wastage") && (
             <Field label={kind === "Scrap / Wastage" ? "Reason *" : "Reason"}><input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>)}
