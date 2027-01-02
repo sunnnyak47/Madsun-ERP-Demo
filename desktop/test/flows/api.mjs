@@ -1,6 +1,6 @@
 // Asli server par: takraav, role, device, reset, badi file.
 import { gzipSync } from "node:zlib";
-const B="http://localhost:3100"; const {diffState,applyPatch}=await import(process.cwd()+"/lib/patch.ts");
+const B="http://localhost:3100"; const {diffState,applyPatch}=await import("file:///"+process.cwd().replaceAll("\\","/").replaceAll(" ","%20")+"/lib/patch.ts");
 const jar=()=>{const c=new Map();return{c,f:async(u,b,h)=>{const r=await fetch(B+u,{method:b!==undefined?"POST":"GET",headers:{cookie:[...c].map(x=>x.join("=")).join("; "),"content-type":"application/json",...h},body:b===undefined?undefined:(b instanceof Uint8Array?b:JSON.stringify(b))});
  for(const s of r.headers.getSetCookie()){const[k,...v]=s.split(";")[0].split("=");v.join("")?c.set(k,v.join("=")):c.delete(k)} const t=await r.text();let j;try{j=JSON.parse(t)}catch{j={raw:t.slice(0,100)}} return{s:r.status,j,len:t.length}}}};
 const login=(j,u)=>j.f("/api/auth/login",{username:u,password:"demo1234"}).then(r=>r.s);
@@ -43,7 +43,7 @@ t=Date.now(); s=(await m.f("/api/state")).j; console.log("load",Date.now()-t+"ms
 ok("9 MB data par save",r.s===200);
 r=await m.f("/api/state",{reset:true,confirm:"RESET",niche:"forging"}); console.log("wapas demo",r.s);
 // quotation server par
-{ const C=await import(process.cwd()+"/lib/costing.ts"); const get=async j=>(await j.f("/api/state")).j; let a=await get(m); const n0=C.quotes(a.db).length; console.log("demo quotations",C.quotes(a.db).map(o=>o.number+" "+o.status).join());
+{ const C=await import("file:///"+process.cwd().replaceAll("\\","/").replaceAll(" ","%20")+"/lib/costing.ts"); const get=async j=>(await j.f("/api/state")).j; let a=await get(m); const n0=C.quotes(a.db).length; console.log("demo quotations",C.quotes(a.db).map(o=>o.number+" "+o.status).join());
 const q0=C.quotes(a.db).find(o=>o.itemId&&o.status==="Open"), input=o=>({...C.quoteOf(o),customerId:o.customerId??"",itemId:o.itemId??"",qty:o.qty,rate:o.rate,validTill:"2027-12-31"});
 let e; r=await save(m,a,d=>{e=C.saveQuote(d,input(q0))}); ok("quotation save",r.s===200&&!e.error,(r.j.error??"")+(e.error??"")); a=await get(m); ok("wapas wahi padha",C.quotes(a.db).length===n0+1&&C.quotes(a.db).some(o=>o.number===e.op.number&&o.rate===q0.rate&&C.quoteActual&&C.quoteOf(o).cost.steelRate===94));
 let w; r=await save(m,a,d=>{let i=0;w=C.quoteWon(d,C.quotes(d).find(o=>o.number===e.op.number).id,{orderNo:"T1",delivery:"2027-12-31",advance:0,code:"",customerId:"",stateCode:""},()=>"qo"+run+i++,(d,p)=>{d.counters[p]++;return p+"-"+String(d.counters[p]).padStart(3,"0")})}); ok("haan par order bana",r.s===200&&!w,(r.j.error??"")+(w??"")); a=await get(m);

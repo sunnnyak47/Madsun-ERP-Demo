@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-const B="http://localhost:3100",{diffState}=await import(process.cwd()+"/lib/patch.ts"),{xlsxWorkbookBlob}=await import(process.cwd()+"/lib/xlsx.ts"),{importTemplateSheets}=await import(process.cwd()+"/lib/import-template.ts");
+const B="http://localhost:3100",{diffState}=await import("file:///"+process.cwd().replaceAll("\\","/").replaceAll(" ","%20")+"/lib/patch.ts"),{xlsxWorkbookBlob}=await import("file:///"+process.cwd().replaceAll("\\","/").replaceAll(" ","%20")+"/lib/xlsx.ts"),{importTemplateSheets}=await import("file:///"+process.cwd().replaceAll("\\","/").replaceAll(" ","%20")+"/lib/import-template.ts");
 const c=new Map(),f=async(u,b)=>{const form=b instanceof FormData;const r=await fetch(B+u,{method:b!==undefined?"POST":"GET",headers:{cookie:[...c].map(x=>x.join("=")).join("; "),...(form?{}:{"content-type":"application/json"})},body:b===undefined?undefined:form?b:JSON.stringify(b)});for(const s of r.headers.getSetCookie()){const[k,...v]=s.split(";")[0].split("=");v.join("")?c.set(k,v.join("=")):c.delete(k)}const t=await r.text();let j;try{j=JSON.parse(t)}catch{j={raw:t.slice(0,200)}}return{s:r.status,j}};
 const ok=(n,v,x="")=>console.log(v?"PASS":"FAIL",n,v?"":JSON.stringify(x));
 ok("login",(await f("/api/auth/login",{username:"manager",password:"demo1234"})).s===200);

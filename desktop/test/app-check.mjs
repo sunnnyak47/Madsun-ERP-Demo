@@ -62,8 +62,9 @@ const appRoot = win32 ? path.dirname(exe) : exe.split("/Contents/")[0];
 const ours = () => processes().filter(([pid, l]) => pid !== process.pid && l.includes(appRoot) && !/app-check/.test(l));
 function outside(pids) {
   if (win32) {
-    const t = execFileSync("powershell", ["-NoProfile", "-Command", "Get-NetTCPConnection | ForEach-Object { \"$($_.OwningProcess) $($_.RemoteAddress) $($_.State)\" }"]).toString();
-    return t.split(/\r?\n/).filter((l) => pids.includes(parseInt(l, 10)) && !/ (127\.|::1|0\.0\.0\.0|:: )/.test(l));
+    // "  TCP  apna:port  bahar:port  ESTABLISHED  pid"; LISTENING ka bahar 0.0.0.0:0 hota hai
+    return execFileSync("netstat", ["-ano"]).toString().split(/\r?\n/).filter((l) => { const c = l.trim().split(/\s+/);
+      return c[0] === "TCP" && pids.includes(Number(c.at(-1))) && !/^(127\.|\[::1\]|0\.0\.0\.0:|\[::\]:)/.test(c[2]); });
   }
   let t = ""; try { t = execFileSync("lsof", ["-nP", "-a", "-i", "-p", pids.join(",")]).toString(); } catch (e) { t = String(e.stdout); }
   return t.split("\n").slice(1).filter((l) => l && !/127\.0\.0\.1|\[::1\]/.test(l));
@@ -169,7 +170,10 @@ async function main() {
   await wait(3000);
   ({ app, win } = await open(one, START)); await login(win);
   ok("achanak band ke baad data poora wahi", sum(await db(win)) === before);
-  process.kill(app.process().pid, "SIGKILL"); await wait(3000);
+  const mainPid = await app.evaluate(() => process.pid); // Windows par app.process() sirf launcher hai
+  console.log("     main", mainPid, "launcher", app.process().pid);
+  process.kill(mainPid, "SIGKILL"); await wait(3000);
+  console.log("     bacha hua:", ours().map(([p, l]) => `${p} ${l.match(/--type=\S+|postgres\S*/)?.[0] ?? "main"}`).join(", ").slice(0, 400));
   ({ app, win } = await open(one, START)); await login(win);
   ok("sirf app mari, database chalta raha: tab bhi khula", sum(await db(win)) === before);
 
