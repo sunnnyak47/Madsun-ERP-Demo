@@ -26,13 +26,18 @@ export function orderLineFor(
 export const orderOf = (db: DB, dsp: Dispatch) => dsp.salesOrderId
   ? (db.salesOrders ?? []).find((o) => o.id === dsp.salesOrderId) : undefined;
 
-/** Tay kiya hua rate: customer ka grade rate, phir grade ka sale rate. 0 = pata nahi. */
+/** Is item ke is grade ka aam rate (kisi khaas customer ka nahi). 0 = Manager ne set nahi kiya.
+ *  Har item ka apna: 2 kg aur aadha kilo ke piece ka B rate ek nahi ho sakta. */
+export const itemGradeRate = (db: DB, itemId: string, gradeId: string): number =>
+  (db.forgingOps ?? []).find((o) => o.kind === "CustomerGradeRate" && !o.customerId && o.itemId === itemId && o.gradeId === gradeId)?.rate ?? 0;
+
+/** Tay kiya hua rate: customer ka grade rate, phir item ka grade rate. 0 = pata nahi. */
 export function agreedRate(db: DB, customerId: string, itemId: string, gradeId?: string): number {
   if (!gradeId) return 0;
   const op = (db.forgingOps ?? []).find((o) => o.kind === "CustomerGradeRate" &&
     o.customerId === customerId && o.itemId === itemId && o.gradeId === gradeId);
   if (op && (op.rate ?? 0) > 0) return op.rate!;
-  return (db.grades ?? []).find((g) => g.id === gradeId && !g.deleted)?.saleRate ?? 0;
+  return itemGradeRate(db, itemId, gradeId);
 }
 
 export interface DispatchBill { invoice: TaxInvoice; missingRates: number[]; }

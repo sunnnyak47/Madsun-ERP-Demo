@@ -8,10 +8,24 @@ import FilterBanner from "@/components/FilterBanner";
 import type { Category, IssueType } from "@/lib/types";
 import { inr, isOpenPO } from "@/lib/types";
 import { Badge, Field, StockCell } from "@/components/ui";
+import PageTabs from "@/components/PageTabs";
+import { GradeSetup, GradeStock } from "@/components/GradeSections";
+import { DualUnit, HeatNumbers } from "@/components/ForgingSections";
 
 const CATS: Category[] = ["Raw Material", "Bought-Out", "Consumable", "Semi-Finished", "Finished Good"];
 
-export default function Items() {
+export default function ItemsPage() {
+  const { role } = useStore();
+  return <PageTabs title="Items & Stock" tabs={[
+    { key: "items", label: "Items", view: <Items /> },
+    { key: "grades", label: "Grade stock", view: <GradeStock /> },
+    { key: "heat", label: "Heat numbers", view: <HeatNumbers /> },
+    { key: "weight", label: "Kg and pieces", view: <DualUnit /> },
+    { key: "setup", label: "Rates, packing, grades", view: <GradeSetup />, show: role === "manager" },
+  ]} />;
+}
+
+function Items() {
   const { db, act, role, user } = useStore();
   const [filter, setFilter] = useFilterParam();
   const [q, setQ] = useState(""); const [storeFilter, setStoreFilter] = useState(""); const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
@@ -69,7 +83,6 @@ export default function Items() {
 
   return (
     <>
-      <h1>Items &amp; Stock</h1>
       <p className="sub">Stock is calculated from the ledger. It can never be typed or edited directly — every change needs a GRN, issue, return or scrap entry.</p>
       {(filter === "low" || filter === "all") && (
         <FilterBanner title={lowOnly ? "Low Stock Items (at / below reorder level)" : "Total Items (all active items)"}

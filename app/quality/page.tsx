@@ -5,7 +5,9 @@ import { Badge, Field } from "@/components/ui";
 import { opsOf } from "@/lib/forging-modules";
 import { CRACK_METHODS, dataOf, jobByNumber, SIZE_CHECKS } from "@/lib/job-card";
 import { lotFail, openFails } from "@/lib/lot-hold";
-import { lastTest, rejectSummary, saveTest } from "@/lib/quality";
+import { lastTest, rejectSummary, saveTest, sortSummary } from "@/lib/quality";
+import { HeatTreatmentWork, Ppap } from "@/components/ForgingSections";
+import { gradeLabel } from "@/lib/forging";
 import { useStore } from "@/lib/store";
 import { fmtDate, todayISO, type ForgingOp } from "@/lib/types";
 
@@ -14,7 +16,7 @@ const reading = (t: ForgingOp) => `${n(t.qty)}${Number(t.data.high ?? t.qty) > t
 
 export default function QualityPage() {
   const { db, ready, role } = useStore();
-  const [tab, setTab] = useState<"tests" | "rejects">("tests");
+  const [tab, setTab] = useState<"tests" | "rejects" | "heat" | "ppap">("tests");
   const [adding, setAdding] = useState<string | null>(null);
   const [ok, setOk] = useState<{ bad: boolean; text: string } | null>(null);
   const [q, setQ] = useState("");
@@ -40,6 +42,8 @@ export default function QualityPage() {
         <div className="tabs mt" role="group" aria-label="View">
           <button className={`tab ${tab === "tests" ? "tab-active" : ""}`} aria-pressed={tab === "tests"} onClick={() => setTab("tests")}>Tests</button>
           <button className={`tab ${tab === "rejects" ? "tab-active" : ""}`} aria-pressed={tab === "rejects"} onClick={() => setTab("rejects")}>Rejection</button>
+          <button className={`tab ${tab === "heat" ? "tab-active" : ""}`} aria-pressed={tab === "heat"} onClick={() => setTab("heat")}>Heat treatment</button>
+          <button className={`tab ${tab === "ppap" ? "tab-active" : ""}`} aria-pressed={tab === "ppap"} onClick={() => setTab("ppap")}>PPAP documents</button>
         </div>
         {tab === "tests" ? <section className="card">
           {waiting.length > 0 && <div className="alert alert-error">Cannot be sold until a new test passes: <span data-no-translate>{waiting.map((t) => t.batchNumber ? `lot ${t.batchNumber}` : `heat ${t.heatNumber}`).join(", ")}</span></div>}
@@ -54,7 +58,7 @@ export default function QualityPage() {
                 <td><Badge tone={t.status === "Pass" ? "green" : "red"}>{t.status}</Badge></td>
                 <td>{t.status === "Pass" && latest(t) && role === "manager" ? <Link href={`/print/certificate/${t.batchNumber}`}>Print</Link> : <span className="muted">-</span>}</td></tr>))}
               {!tests.length && <tr><td colSpan={7} className="muted">No test found.</td></tr>}</tbody>
-          </table></div></section> : <Rejection />}</>}
+          </table></div></section> : tab === "heat" ? <HeatTreatmentWork /> : tab === "ppap" ? <Ppap /> : <Rejection />}</>}
     </>
   );
 }
@@ -64,7 +68,7 @@ function Rejection() {
   const [by, setBy] = useState<"reason" | "die" | "machine" | "operator">("reason");
   const [days, setDays] = useState("90");
   const since = days ? new Date(Date.parse(todayISO()) - +days * 86400000).toISOString().slice(0, 10) : "";
-  const r = rejectSummary(db, by, since);
+  const r = rejectSummary(db, by, since), sorted = sortSummary(db, since);
   return (
     <section className="card">
       <h2>{r.made ? `${n(r.pieces)} of ${n(r.made)} pieces rejected, ${n(r.pieces / r.made * 100, 2)}%` : "No forging in this period"}</h2>
@@ -74,11 +78,14 @@ function Rejection() {
         <Field label="Jobs started in"><select value={days} onChange={(e) => setDays(e.target.value)}>
           <option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 1 year</option><option value="">All time</option></select></Field>
       </div>
+      {(sorted.rework > 0 || sorted.scrap > 0 || sorted.seconds.size > 0) && <dl className="job-facts">
+        {([["Sent for rework", sorted.rework], ["Saved by rework", sorted.saved], ["Still in rework", sorted.open],
+          ...[...sorted.seconds].map(([g, q]) => [gradeLabel(db, g), q]), ["Scrapped in quality", sorted.scrap]] as [string, number][]).filter(([, q]) => q > 0).map(([a, q]) => <div key={a}><dt>{a}</dt><dd>{n(q)}</dd></div>)}</dl>}
       {r.list.length > 0 && <div className="table-wrap"><table>
         <thead><tr><th>{by[0].toUpperCase() + by.slice(1)}</th>{by !== "reason" && <th>Pieces made</th>}<th>Rejected</th><th>Weight</th><th>Share of pieces made</th></tr></thead>
         <tbody>{r.list.map((g) => <tr key={g.name}><td><strong data-no-translate={by !== "reason" || undefined}>{g.name}</strong></td>{by !== "reason" && <td>{n(g.made)}</td>}
           <td>{n(g.pieces)}</td><td>{n(g.kg)} kg</td><td>{n(g.pct, 2)}%</td></tr>)}</tbody></table></div>}
-      <p className="muted">Counted from job cards: rejected at forging, rejected in quality, and failed lots that were scrapped.</p>
+      <p className="muted">Counted from job cards: rejected at forging, sold as second quality or scrapped in quality, and failed lots that were scrapped. Pieces saved by rework are not counted.</p>
     </section>);
 }
 

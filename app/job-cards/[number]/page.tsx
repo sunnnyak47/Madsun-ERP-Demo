@@ -2,16 +2,17 @@
 import Link from "next/link";
 import { use, useState } from "react";
 import { Badge, Field } from "@/components/ui";
-import { itemStockOf } from "@/lib/forging";
+import { gradeLabel, itemStockOf } from "@/lib/forging";
 import { dieStatus, opsOf, recordHeatLot, setHeatTreatmentRate } from "@/lib/forging-modules";
 import { diesFor, machineNames, needsDie, openStop } from "@/lib/shop-floor";
 import {
-  certOf, closeJob, CRACK_METHODS, dataOf, failText, goodOf, heatTreatAgain, isStopped, jobByNumber, jobStatus, REJECT_REASONS, saveStage, SIZE_CHECKS, STAGES,
+  certOf, closeJob, CRACK_METHODS, dataOf, failText, goodOf, heatTreatAgain, isStopped, jobByNumber, jobStatus, REJECT_REASONS, reworkCalc, reworkOpen, saveRework, saveStage,
+  secondGrades, secondsOf, SIZE_CHECKS, STAGES,
   stageCalc, stageDefaults, stageLabel, stageOf, steelSplit, type Input, type StageKey,
 } from "@/lib/job-card";
 import { heatsFor } from "@/lib/lot-hold";
 import { useStore } from "@/lib/store";
-import { fmtDate, type ForgingOp } from "@/lib/types";
+import { fmtDate, type DB, type ForgingOp } from "@/lib/types";
 
 const n = (v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: 1 });
 const pcs = (v: number) => `${n(v)} ${v === 1 ? "piece" : "pieces"}`;
@@ -25,7 +26,7 @@ const TITLE: Record<StageKey, [string, string]> = {
 const LABEL: Record<string, string> = {
   heat: "Heat number", kg: "Steel given (kg)", cert: "Mill certificate", pcs: "Billets cut", back: "Returned",
   good: "Good pieces", rej: "Rejected pieces", machine: "Machine", die: "Die", operator: "Operator", scrap: "Scrap (kg)",
-  party: "Party", due: "Due back", qty: "Pieces", op: "Entry", tested: "Pieces tested", read: "Lowest reading", high: "Highest reading", crack: "Crack check", method: "How cracks were checked", size: "Size check", rejWhy: "Why rejected", by: "Tested by", test: "Test",
+  party: "Party", due: "Due back", qty: "Pieces", op: "Entry", tested: "Pieces tested", read: "Lowest reading", high: "Highest reading", crack: "Crack check", method: "How cracks were checked", size: "Size check", rew: "Sent for rework", rejWhy: "Why rejected", by: "Tested by", test: "Test",
   per: "Pieces in one box", boxes: "Boxes", tare: "Empty box (kg)", vehicle: "Vehicle", kata: "Weighbridge (kg)", km: "Distance (km)",
   transporter: "Transporter", dsp: "Dispatch note", inv: "Invoice", why: "Reason",
 };
@@ -66,6 +67,7 @@ export default function JobCardPage({ params }: { params: Promise<{ number: stri
       </div>
       <div className="job-layout">
         <div className="grid">
+          {reworkOpen(d) > 0 && <Rework op={op} />}
           {now !== "done" && shown === now ? <StageForm key={now + String(!!d.ht) + (d.log?.length ?? 0)} op={op} k={now} />
             : shown ? <StageDone op={op} k={shown} onBack={now !== "done" ? () => setView(null) : undefined} />
             : <section className="card"><h2>{status === "Dispatched" ? "This job is finished" : status}</h2>
@@ -101,8 +103,10 @@ function StageDone({ op, k, onBack }: { op: ForgingOp; k: StageKey; onBack?: () 
       <h2>{stageLabel(k)}: saved entry</h2>
       <dl className="job-facts">
         {Object.entries(entry).filter(([f, v]) => LABEL[f] && v !== "" && v !== undefined).map(([f, v]) => (
-          <div key={f}><dt>{k === "cut" && f === "back" ? "Good bar returned (kg)" : LABEL[f]}</dt>
+          <div key={f}><dt>{k === "cut" && f === "back" ? "Good bar returned (kg)" : k === "qc" && f === "rej" ? "Sent to scrap" : LABEL[f]}</dt>
             <dd>{f === "due" ? fmtDate(String(v)) : typeof v === "number" ? n(v) : String(v)}</dd></div>))}
+        {k === "qc" && secondsOf(d.qc).map(([g, q]) => <div key={g}><dt>{gradeLabel(db, g)}</dt><dd>{n(q)}</dd></div>)}
+        {k === "qc" && d.rw && <div><dt>Back from rework</dt><dd data-no-translate>{[[`${n(d.rw.good)} good`, d.rw.good], ...secondsOf(d.rw).map(([g, q]) => [`${n(q)} ${gradeLabel(db, g)}`, q]), [`${n(d.rw.rej)} scrap`, d.rw.rej]].filter(([, q]) => q).map(([t]) => t).join(", ")}</dd></div>}
         {k === "pack" && entry.boxItemId ? <div><dt>Box</dt><dd>{db.items.find((i) => i.id === entry.boxItemId)?.name}</dd></div> : null}
       </dl>
       {sent && !sent.rate && role !== "store_keeper" && <>
@@ -168,7 +172,7 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
       <Field label="Crack check"><select value={x.crack} onChange={set("crack")}><option value="">Select</option><option>No crack</option><option>Crack found</option></select></Field>
       <Field label="How cracks were checked"><select value={x.method} onChange={set("method")}>{CRACK_METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field>
       <Field label="Size check with drawing"><select value={x.size} onChange={set("size")}><option value="">Select</option>{SIZE_CHECKS.map((m) => <option key={m}>{m}</option>)}</select></Field>
-      {num("rej", "Rejected pieces")}{Number(x.rej) > 0 && reason}{txt("by", "Tested by")}</>,
+      {txt("by", "Tested by")}</>,
     pack: <>{num("per", "Pieces in one box")}
       <Field label="Box"><select value={x.boxItemId} onChange={set("boxItemId")}><option value="">Not from the store</option>
         {db.items.filter((i) => !i.deleted && i.forgingKind === "Packing").map((i) => <option key={i.id} value={i.id}>{i.name}, {n(itemStockOf(db, i.id))} in store</option>)}</select></Field>
@@ -181,8 +185,9 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
       <h2>{title}</h2>
       {k === "qc" && isStopped(d) && <div className="alert alert-error">Test {d.qc!.test} failed: {failText(d.qc!, d.unit)}. {n(good)} pieces are stopped.</div>}
       <form onSubmit={(e) => { e.preventDefault(); save(); }} noValidate>
-        {k === "qc" && <p className="muted">If bad pieces were sorted out, enter them as rejected and give the result of the pieces that are left.</p>}
+        {k === "qc" && <p className="muted">Give the result of the pieces that are left after the bad ones are taken out.</p>}
         <div className="form-grid">{forms[k]}</div>
+        {k === "qc" && <SortOut x={x} set={set} rework />}
         {c.rows.length > 0 && <dl className="job-facts">{c.rows.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>}
         <div aria-live="polite">
           {c.err ? (touched && c.rows.length > 0 || err ? <div className="alert alert-error" role="alert">{err ?? c.err}</div> : <p className="muted">{c.err}</p>)
@@ -198,6 +203,48 @@ function StageForm({ op, k }: { op: ForgingOp; k: StageKey }) {
       <Closing op={op} />
     </section>
   );
+}
+
+/** Kharab piece kahan gaye: rework, B/C, scrap. Jo bacha wahi pehli quality. */
+function SortOut({ x, set, rework }: { x: Input; set: (f: string) => (e: { target: { value: string } }) => void; rework?: boolean }) {
+  const { db } = useStore();
+  const box = (f: string, label: string) => (
+    <Field key={f} label={label}><input type="number" min="0" step="1" inputMode="numeric" value={x[f] ?? ""} onChange={set(f)} /></Field>);
+  const any = ["rew", "rej", ...Object.keys(x).filter((k) => k.startsWith("g_"))].some((f) => Number(x[f]) > 0);
+  return (
+    <fieldset className="job-sort"><legend>Bad pieces, if any</legend>
+      <div className="form-grid">
+        {rework && box("rew", "Send for rework")}
+        {secondGrades(db).map((g) => box(`g_${g.id}`, g.name))}
+        {box("rej", "Scrap")}
+        {any && <Field label="Why rejected"><select value={x.rejWhy ?? ""} onChange={set("rejWhy")}><option value="">Select</option>
+          {REJECT_REASONS.map((r) => <option key={r}>{r}</option>)}</select></Field>}
+      </div></fieldset>);
+}
+
+function Rework({ op }: { op: ForgingOp }) {
+  const { db, act, saving, role, user } = useStore();
+  const open = reworkOpen(dataOf(op));
+  const [show, setShow] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const [x, setX] = useState<Input>({ good: "", rej: 0, by: "", rejWhy: "" });
+  const set = (f: string) => (e: { target: { value: string } }) => { setX({ ...x, [f]: e.target.value }); setErr(null); };
+  const c = reworkCalc(db as DB, op, x);
+  return (
+    <section className="card">
+      <div className="flex"><h2 style={{ flex: 1, margin: 0 }} data-no-translate>{pcs(open)} in rework</h2>
+        {role !== "purchase" && !show && <button className="btn btn-ghost" onClick={() => setShow(true)}>Receive from rework</button>}</div>
+      {!show ? <p className="muted">The other pieces can be packed and sent. These wait here until they are checked again.</p>
+        : <form noValidate onSubmit={(e) => { e.preventDefault(); setErr(act((s) => saveRework(s, op.number, x, user?.username))); }}>
+          <div className="form-grid">
+            <Field label="Good now"><input type="number" min="0" step="1" inputMode="numeric" value={x.good ?? ""} onChange={set("good")} /></Field>
+            <Field label="Checked by"><input value={x.by ?? ""} onChange={set("by")} /></Field></div>
+          <SortOut x={x} set={set} />
+          <dl className="job-facts">{c.rows.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+          {err ? <div className="alert alert-error" role="alert">{err}</div> : c.err ? <p className="muted">{c.err}</p>
+            : <div className="job-auto"><strong>When you save, this happens by itself</strong><ul data-no-translate>{c.auto.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+          <div className="flex mt"><button className="btn" disabled={saving}>Save result</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setShow(false)}>Close</button></div></form>}
+    </section>);
 }
 
 function AddHeat({ itemId }: { itemId: string }) {

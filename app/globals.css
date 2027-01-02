@@ -741,3 +741,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--brand)}
 .profit-table td{vertical-align:top}
 .profit-total td{border-top:2px solid var(--ink)}
 .profit-table .link{margin:-4px 0}
+
+/* Job card: kharab piece ka hissa */
+.job-sort { border: 1px solid var(--line, #d8dee6); border-radius: 8px; padding: 4px 14px 14px; margin: 16px 0 0; min-width: 0; }
+.job-sort legend { padding: 0 6px; font-weight: 600; }

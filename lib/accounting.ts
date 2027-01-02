@@ -612,12 +612,15 @@ export const saleVoucherFor = (db: DB, dispatchId: string) => (db.vouchers ?? []
 const scrapKind = (db: DB, itemId: string) =>
   ["Scrap", "Iron Dust"].includes(db.items.find((i) => i.id === itemId)?.forgingKind ?? "");
 /** Ek piece ki lagat. Job card se bane maal ki asli lagat uske batch se, isi heat ki. */
-function unitCost(db: DB, l: Dispatch["lines"][0]): number {
+export function unitCost(db: DB, l: Dispatch["lines"][0]): number {
   const made = l.heatNumber ? (db.forgingBatches ?? []).filter((b) => b.jobCard && b.heatNumber === l.heatNumber && b.outputItemId === l.itemId)
     .flatMap((b) => b.outputs).filter((o) => o.gradeId === l.gradeId) : [];
   const qty = made.reduce((s, o) => s + o.qty, 0), value = made.reduce((s, o) => s + o.value, 0);
   if (qty > 0 && value > 0) return value / qty;
-  return (db.grades ?? []).find((g) => g.id === l.gradeId)?.valueRate
+  // Warna us grade ke maal ki ausat keemat jis par wo stock mein aaya: B ka maal A ke bhaav nahi nikalta.
+  const came = l.gradeId ? (db.gradeStock ?? []).filter((e) => e.itemId === l.itemId && e.gradeId === l.gradeId && e.qtyIn > 0 && e.valueRate > 0) : [];
+  const pcs = came.reduce((s, e) => s + e.qtyIn, 0);
+  return (pcs > 0 ? came.reduce((s, e) => s + e.qtyIn * e.valueRate, 0) / pcs : 0)
     || db.items.find((i) => i.id === l.itemId)?.rate || 0;
 }
 
@@ -688,7 +691,7 @@ export const AUTO_DRAFT_SOURCES = new Set([
   "RejectionResale", "GradeReturn", "GradeReturnCOGS", "GradeTransfer",
   "ScrapTransfer", "DieResinking", "FuelEntry", "PowerEntry",
   "PieceRateWages", "ScrapSale", "HeatTreatment", "Maintenance", "Freight",
-  "JobSteel", "JobCut", "JobTrim", "JobCancel",
+  "JobSteel", "JobCut", "JobTrim", "JobCancel", "JobRework",
 ]);
 export const isAutoDraft = (v: Voucher) =>
   v.status === "Draft" && AUTO_DRAFT_SOURCES.has(v.source ?? "");

@@ -7,6 +7,7 @@ import {
   addMachine, dieState, doService, machineNames, machineRow, nowLocal, openRepair, OWN, planService, receiveDie, repairsOf,
   retireDie, sendDie, servicesOf, showTime, startMachine, stopHours, stopMachine, type DieState,
 } from "@/lib/shop-floor";
+import { ToolRoom } from "@/components/ForgingSections";
 import { useStore } from "@/lib/store";
 import { fmtDate, inr, todayISO, type DB } from "@/lib/types";
 
@@ -19,7 +20,7 @@ type F = Record<string, string>;
 /** Ek waqt mein ek hi cheez: pehle list, phir ek die ya ek machine. */
 export default function MachinesPage() {
   const { db, act, ready, role } = useStore();
-  const [tab, setTab] = useState<"dies" | "machines">("dies");
+  const [tab, setTab] = useState<"dies" | "machines" | "tools">("dies");
   const [open, setOpen] = useState("");
   const [note, setNote] = useState<{ bad: boolean; text: string } | null>(null);
   useEffect(() => {
@@ -27,7 +28,7 @@ export default function MachinesPage() {
     if (machine) { setTab("machines"); setOpen(machine); } else if (die) setOpen(die);
   }, []);
   if (!ready) return null;
-  const go = (t: "dies" | "machines", name = "") => { setTab(t); setOpen(name); setNote(null); };
+  const go = (t: "dies" | "machines" | "tools", name = "") => { setTab(t); setOpen(name); setNote(null); };
   const run: Run = (fn, ok) => { const e = act(fn); setNote({ bad: !!e, text: e ?? ok }); return !e; };
   const props = { run, open, setOpen: (name: string) => { setOpen(name); setNote(null); } };
   return (
@@ -36,9 +37,10 @@ export default function MachinesPage() {
       <div className="tabs mt" role="group" aria-label="View">
         <button className={`tab ${tab === "dies" ? "tab-active" : ""}`} aria-pressed={tab === "dies"} onClick={() => go("dies")}>Dies</button>
         <button className={`tab ${tab === "machines" ? "tab-active" : ""}`} aria-pressed={tab === "machines"} onClick={() => go("machines")}>Machines</button>
+        <button className={`tab ${tab === "tools" ? "tab-active" : ""}`} aria-pressed={tab === "tools"} onClick={() => go("tools")}>Tool room</button>
       </div>
       <div aria-live="polite">{note && <div className={`alert ${note.bad ? "alert-error" : "alert-ok"}`} role={note.bad ? "alert" : "status"}>{note.text}</div>}</div>
-      {tab === "dies" ? (open && dieByCode(db, open) ? <OneDie key={open} code={dieByCode(db, open)!.dieId!} {...props} /> : <Dies {...props} />)
+      {tab === "tools" ? <ToolRoom /> : tab === "dies" ? (open && dieByCode(db, open) ? <OneDie key={open} code={dieByCode(db, open)!.dieId!} {...props} /> : <Dies {...props} />)
         : open && machineNames(db).includes(open) ? <OneMachine key={open} name={open} {...props} /> : <Machines {...props} />}
       {role === "purchase" && <p className="muted">The Store Keeper or Manager makes entries here.</p>}
     </>

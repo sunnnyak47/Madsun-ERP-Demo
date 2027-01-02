@@ -1,10 +1,10 @@
 import type { DB, Dispatch, ForgingOp } from "./types.ts";
 import { todayISO } from "./types.ts";
-import { accByCode, profitLoss, r2 } from "./accounting.ts";
+import { accByCode, profitLoss, r2, unitCost } from "./accounting.ts";
 import { dispatchBill } from "./billing.ts";
 import { liveBills, readings, unbilledWork, workCost } from "./bills.ts";
 import { dieStatus, opsOf, pieceRateMonthly } from "./forging-modules.ts";
-import { dataOf, jobCards } from "./job-card.ts";
+import { dataOf, firstsOf, jobCards, reworkOpen } from "./job-card.ts";
 
 /**
  * Profit: kis job, item aur customer se kitna bacha.
@@ -77,9 +77,15 @@ function jobCosts(db: DB, op: ForgingOp, pool: (month: string) => MonthPool): Co
   const perKg = steel && d.mat ? steel.lines.reduce((t, l) => t + l.debit, 0) / d.mat.kg : batch?.rawRatePerKg || rateOf(d.rawItemId);
   const used = (d.mat?.kg ?? 0) - (d.cut?.back ?? 0), scrapRate = batch?.scrapRatePerKg ?? rateOf(d.scrapItemId);
   const lost = d.closed === "Rejected" ? (d.ht?.back ?? d.forge?.good ?? 0) * d.pieceKg : 0;
-  const scrap = batch ? batch.scrapKg : (d.cut?.scrap ?? 0) + (d.trim?.scrap ?? 0) + lost;
+  const scrap = batch ? batch.scrapKg + (d.rw?.rej ?? 0) * d.pieceKg : (d.cut?.scrap ?? 0) + (d.trim?.scrap ?? 0) + lost;
   lines.push({ label: "Steel", amount: r2(used * perKg), state: perKg > 0 ? "ok" : "missing", note: `${kgText(used)} at ${rs(r2(perKg))}` });
   lines.push({ label: "Scrap that came back", amount: -r2(scrap * scrapRate), state: "ok", note: `${kgText(scrap)} at ${rs(scrapRate)}` });
+
+  // B/C apni keemat ke saath stock mein hain: utni lagat pehli quality par nahi.
+  const second = new Set((db.grades ?? []).filter((g) => g.isRejection).map((g) => g.id));
+  const seconds = (batch?.outputs ?? []).filter((o) => second.has(o.gradeId)).reduce((t, o) => t + o.value, 0) +
+    (d.rw ? (db.gradeStock ?? []).filter((e) => e.docNumber === no && e.type === "Rework" && second.has(e.gradeId)).reduce((t, e) => t + e.qtyIn * e.valueRate, 0) : 0);
+  if (seconds > 0) lines.push({ label: "Second quality kept for sale", amount: -r2(seconds), state: "ok", note: "At the stock value of those pieces" });
 
   const sent = [d.ht, ...(d.htOld ?? [])].flatMap((h) => h ? opsOf(db, "HeatTreatment").filter((o) => o.number === h.op) : []);
   if (d.needHt || sent.length) {
@@ -116,7 +122,7 @@ export function profitRows(db: DB, month = ""): ProfitRow[] {
   const customer = (id?: string) => db.customers.find((c) => c.id === id)?.name ?? "-";
   const jobs = jobCards(db), cache = new Map<string, CostLine[]>();
   const costsOf = (j: ForgingOp) => { if (!cache.has(j.number)) cache.set(j.number, jobCosts(db, j, pool)); return cache.get(j.number)!; };
-  const madeOf = (j: ForgingOp) => (db.forgingBatches ?? []).find((b) => b.jobCard === j.number)?.outputs.reduce((t, o) => t + o.qty, 0) ?? 0;
+  const madeOf = (j: ForgingOp) => (db.forgingBatches ?? []).find((b) => b.jobCard === j.number)?.outputs.length ? firstsOf(dataOf(j), j.qty) + reworkOpen(dataOf(j)) : 0;
   const freight = (dsp: Dispatch): CostLine[] => {
     const amount = r2(opsOf(db, "Freight").filter((o) => o.batchNumber === dsp.number && o.data.paidBy === "Us").reduce((t, o) => t + o.amount, 0));
     return amount ? [{ label: "Transport paid by us", amount, state: "ok" }] : [];
@@ -135,11 +141,17 @@ export function profitRows(db: DB, month = ""): ProfitRow[] {
       if (itemOf(l.itemId)?.forgingKind) return; // scrap ki bikri mahine ke hisaab mein hai
       const gone = back.filter((r) => r.itemId === l.itemId && r.gradeId === l.gradeId);
       const sale = r2(l.taxable - gone.reduce((t, r) => t + r.qty * (r.rate ?? l.rate), 0));
-      const j = byDispatch.get(dsp.number), extra = i === 0 ? freight(dsp) : [];
+      const cameBack = r2((db.vouchers ?? []).filter((v) => v.source === "GradeReturnCOGS" && gone.some((r) => r.id === v.sourceId)).flatMap((v) => v.lines).reduce((t, x) => t + x.debit, 0));
+      const j = byDispatch.get(dsp.number), extra = [...(i === 0 ? freight(dsp) : []),
+        ...(cameBack ? [{ label: "Returned goods, back in stock", amount: -cameBack, state: "ok" as const }] : [])];
       const base = { doc: dsp.invoiceNumber ?? dsp.number, date, itemId: l.itemId, customer: customer(dsp.customerId), pieces: l.qty, sale };
       if (j && j.itemId === l.itemId) {
         const made = madeOf(j);
         rows.push(row({ ...base, key: j.number, kind: "job", job: j.number, costs: [...scale(costsOf(j), made > 0 ? l.qty / made : 1), ...extra] }));
+        return;
+      }
+      if ((db.grades ?? []).find((g) => g.id === l.gradeId)?.isRejection) {
+        rows.push(row({ ...base, key: `${dsp.number}-${i}`, kind: "stock", job: "", costs: [{ label: "Stock value", amount: r2(unitCost(db, dsp.lines[i] ?? l) * l.qty), state: "ok", note: "Second quality. The rest of its cost is on the job card" }, ...extra] }));
         return;
       }
       // Bina job card ka maal: is item ke job card ki ausat lagat, warna sirf stock ki keemat.
@@ -192,7 +204,7 @@ export function monthProfit(db: DB, month: string, today = todayISO()): MonthPro
   const income = (codes: string[]) => pl.income.filter((x) => codes.includes(x.account.code)).reduce((t, x) => t + x.amount, 0);
   // Scrap ki apni keemat bhi COGS mein jaati hai: use scrap ki kamai se hi ghatao.
   const cogs = accByCode(db, "5002")?.id, scrapStock = accByCode(db, "1204")?.id;
-  const scrapCost = r2((db.vouchers ?? []).filter((v) => v.status !== "Draft" && v.date.startsWith(month) && v.lines.some((l) => l.accountId === cogs))
+  const scrapCost = r2((db.vouchers ?? []).filter((v) => v.status !== "Draft" && v.source !== "GradeReturnCOGS" && v.date.startsWith(month) && v.lines.some((l) => l.accountId === cogs))
     .flatMap((v) => v.lines).filter((l) => l.accountId === scrapStock).reduce((t, l) => t + l.credit - l.debit, 0));
   // Jo kaam ho gaya par bill nahi aaya. Bahar ke kaam ka bill chalte mahine mein hi chadhega.
   const pool = monthPool(db, month), due = new Map<string, number>([["5005", pool.powerDue], ["5004", pool.wageDue]]);

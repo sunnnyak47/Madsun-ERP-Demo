@@ -14,6 +14,7 @@ import { runAccountingAuto, validateVoucher } from "./accounting";
 import { billProblem } from "./bills";
 import { floorProblem } from "./shop-floor";
 import { runJobAccounts } from "./job-accounts";
+import { returnProblem, runReturnAccounts } from "./returns";
 import { newInvoiceProblem } from "./sales";
 import {
   audit, diffSummary, ensureRelationalSchema,
@@ -132,7 +133,7 @@ export async function loadState(): Promise<ServerState> {
     await client.query("BEGIN");
     const { db, version } = await currentState(client);
     const beforeAutoPR: DB = JSON.parse(JSON.stringify(db));
-    const created = [...runAutoPR(db), ...runAccountingAuto(db), ...runJobAccounts(db)];
+    const created = [...runAutoPR(db), ...runAccountingAuto(db), ...runJobAccounts(db), ...runReturnAccounts(db)];
     let v = version;
     if (created.length) {
       fixCounters(db);
@@ -225,7 +226,9 @@ export function maskForRole(db: DB, role: Role): DB {
     copy.recurringVouchers = []; copy.bankStatementLines = [];
   } else if (role === "purchase") {
     copy.vouchers = (copy.vouchers ?? []).filter(
-      (v) => v.type === "Purchase Invoice" || v.type === "Payment" || v.type === "Debit Note");
+      (v) => v.type === "Purchase Invoice" || v.type === "Payment" ||
+        // Customer ka debit note (bill correction) bikri ka data hai.
+        (v.type === "Debit Note" && v.source !== "BillCorrection"));
     const visible = new Set(copy.vouchers.flatMap((v) => v.lines.map((l) => l.accountId)));
     copy.accounts = (copy.accounts ?? []).filter(
       (a) => a.partyType === "Supplier" || visible.has(a.id));
@@ -400,6 +403,7 @@ export async function saveState(
       runAutoPR(next);
       runAccountingAuto(next);
       runJobAccounts(next);
+      runReturnAccounts(next);
     } else {
       const problem = validateTransition(next, next, role);
       if (problem) {
@@ -2053,7 +2057,7 @@ export function validateTransition(prev: DB, next: DB, role: Role): string | nul
         if (!heatLots(next, heat, itemId!).length) return `${doc}: heat ${heat} is not registered for this steel.`;
         if (heatBalance(next, heat, itemId!) < -0.01) return `${doc}: heat ${heat} does not have this much steel left.`;
       }
-      const problem = jobCardProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role);
+      const problem = jobCardProblem(prev, next, role) ?? returnProblem(prev, next, role) ?? floorProblem(prev, next, role) ?? billProblem(prev, next, role);
       if (problem) return problem;
     }
   }

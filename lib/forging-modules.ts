@@ -3,6 +3,7 @@ import { todayISO } from "./types.ts";
 import {
   accByCode, ensureChart, nextVoucherNumber, r2, validateVoucher,
 } from "./accounting.ts";
+import { agreedRate } from "./billing.ts";
 import { ensureGrades, gradeStockOf, itemStockOf, r3 } from "./forging.ts";
 import { challanBill, workCost } from "./bills.ts";
 import { planService, servicesOf } from "./shop-floor.ts";
@@ -727,14 +728,15 @@ export function dispatchHardnessBlock(db: DB, batchNumber?: string, heatNumber?:
 }
 /* ============ 14. Customer-wise Grade Rate ============ */
 
+/** customerId khaali = is item ka aam rate, sab customer ke liye. */
 export function setCustomerGradeRate(db: DB, input: {
-  customerId: string; itemId: string; gradeId: string; rate: number; createdBy?: string;
+  customerId?: string; itemId: string; gradeId: string; rate: number; createdBy?: string;
 }): { op: ForgingOp } | { error: string } {
-  if (!db.customers.some((c) => c.id === input.customerId)) return { error: "Customer not found." };
+  if (input.customerId && !db.customers.some((c) => c.id === input.customerId)) return { error: "Customer not found." };
   if (!itemOf(db, input.itemId)) return { error: "Item not found." };
   if (!(input.rate > 0)) return { error: "Enter the rate." };
   const existing = opsOf(db, "CustomerGradeRate").find((o) =>
-    o.customerId === input.customerId && o.itemId === input.itemId && o.gradeId === input.gradeId);
+    (o.customerId || "") === (input.customerId || "") && o.itemId === input.itemId && o.gradeId === input.gradeId);
   if (existing) {
     existing.data = { ...existing.data, previousRate: existing.rate, changedAt: todayISO() };
     existing.rate = r2(input.rate);
@@ -743,18 +745,14 @@ export function setCustomerGradeRate(db: DB, input: {
   }
   const op = addOp(db, {
     prefix: "CRATE", kind: "CustomerGradeRate", date: todayISO(),
-    customerId: input.customerId, itemId: input.itemId, gradeId: input.gradeId,
+    customerId: input.customerId || undefined, itemId: input.itemId, gradeId: input.gradeId,
     qty: 0, qty2: 0, weightKg: 0, amount: r2(input.rate), rate: r2(input.rate),
     data: {}, note: "Customer grade rate", createdBy: input.createdBy,
   });
   return { op };
 }
 export function customerGradeRate(db: DB, customerId: string, itemId: string, gradeId: string) {
-  const op = opsOf(db, "CustomerGradeRate").find((o) =>
-    o.customerId === customerId && o.itemId === itemId && o.gradeId === gradeId);
-  if (op) return op.rate;
-  const grade = (db.grades ?? []).find((g) => g.id === gradeId);
-  return grade?.saleRate ?? 0;
+  return agreedRate(db, customerId, itemId, gradeId);
 }
 
 /* ============ 15. Maintenance Schedule: lib/shop-floor.ts ============ */
@@ -1083,9 +1081,7 @@ export function pieceCost(db: DB, batchNumber: string, customerId?: string) {
     packingCost - scrapValue);
   const costPerPiece = pieces > 0 ? r2(totalCost / pieces) : 0;
   const aGrade = (db.grades ?? []).find((g) => !g.isRejection);
-  const saleRate = customerId && aGrade
-    ? customerGradeRate(db, customerId, batch.outputItemId, aGrade.id)
-    : (aGrade?.saleRate ?? 0);
+  const saleRate = aGrade ? customerGradeRate(db, customerId ?? "", batch.outputItemId, aGrade.id) : 0;
   const marginPerPiece = r2(saleRate - costPerPiece);
   return {
     batchNumber, date: batch.date, itemId: batch.outputItemId,

@@ -20,9 +20,11 @@ import { FACTORY_SOURCES, wipSummary } from "@/lib/job-accounts";
 import { balanceOf } from "@/lib/accounting";
 import { useFilterParam } from "@/lib/use-filter";
 import BillsTab from "@/components/BillsTab";
+import { BillCorrection, Gstr2b } from "@/components/GradeSections";
+import { Wages } from "@/components/ForgingSections";
 
 const TABS = ["Overview", "Bills", "Vouchers", "New Voucher", "Ledger", "Reports",
-  "Outstanding", "Chart of Accounts", "Bank Rec", "Assets & Recurring"] as const;
+  "Outstanding", "Wages", "Bill correction", "GSTR-2B", "Chart of Accounts", "Bank Rec", "Assets & Recurring"] as const;
 const VOUCHER_TYPES: VoucherType[] = ["Journal", "Payment", "Receipt", "Contra",
   "Sales Invoice", "Purchase Invoice", "Debit Note", "Credit Note"];
 const money = (n: number) => inr(r2(n));
@@ -166,6 +168,9 @@ export default function AccountsPage() {
       {tab === "Ledger" && isManager && <LedgerTab db={db} />}
       {tab === "Reports" && isManager && <ReportsTab db={db} />}
       {tab === "Outstanding" && <OutstandingTab db={db} isManager={isManager} today={today} />}
+      {tab === "Wages" && isManager && <Wages />}
+      {tab === "Bill correction" && isManager && <BillCorrection />}
+      {tab === "GSTR-2B" && isManager && <Gstr2b />}
       {tab === "Chart of Accounts" && isManager && <ChartTab db={db} run={run} />}
       {tab === "Bank Rec" && isManager && <BankRecTab db={db} run={run} />}
       {tab === "Assets & Recurring" && isManager && <AssetsTab db={db} run={run} today={today} />}

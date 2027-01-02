@@ -3,8 +3,8 @@ import { fmtDate, inr, todayISO } from "./types.ts";
 import { r2 } from "./accounting.ts";
 import { orderLineFor } from "./billing.ts";
 import {
-  applyPacking, ensureGrades, gradeStockOf, itemStockOf, packingRuleFor,
-  postForgingBatch, r3, recordGradeSale,
+  applyPacking, ensureGrades, gradeLabel, gradeStockOf, itemStockOf, packingRuleFor,
+  postForgingBatch, pushGradeEntry, r3, recordGradeSale,
 } from "./forging.ts";
 import {
   dieByCode, dieStatus, dieSummary, opsOf, recordDieUsage, recordHardnessTest, recordHeatTreatment,
@@ -36,6 +36,8 @@ export const REJECT_REASONS = ["Not filled", "Lap or fold", "Crack", "Die shift"
 export const CRACK_METHODS = ["By eye", "MPI (magnetic)", "Dye test"];
 export const SIZE_CHECKS = ["OK", "Not OK", "Not checked"];
 
+/** Seconds ke khaane: "g_<grade id>" = kitne piece. Grade client banata hai, isliye naam pehle se tay nahi. */
+type Seconds = { [grade: `g_${string}`]: number | undefined };
 type HtEntry = { party: string; due: string; qty: number; op: string; back?: number; why?: string };
 export interface JobData {
   orderId: string; orderNumber: string; gradeId: string; due: string;
@@ -46,8 +48,11 @@ export interface JobData {
   forge?: { good: number; rej: number; rejWhy?: string; machine: string; die: string; operator: string; why?: string };
   trim?: { scrap: number; why?: string };
   ht?: HtEntry; htOld?: HtEntry[];
-  /** read = sabse kam reading, high = sabse zyada. Purane card mein naye khaane khaali hain. */
-  qc?: { read: number; high?: number; tested?: number; crack: string; method?: string; size?: string; rej?: number; rejWhy?: string; by: string; pass: boolean; test: string };
+  /** read = sabse kam reading, high = sabse zyada. Purane card mein naye khaane khaali hain.
+   *  rej = scrap mein gaye, rew = sudhaar (rework) mein gaye, g_* = B/C mein gaye. */
+  qc?: { read: number; high?: number; tested?: number; crack: string; method?: string; size?: string; rej?: number; rew?: number; rejWhy?: string; by: string; pass: boolean; test: string } & Seconds;
+  /** Rework se wapas. joined = packing se pehle aaye, isliye isi lot ke saath jayenge. */
+  rw?: { good: number; rej: number; rejWhy?: string; by: string; joined?: boolean } & Seconds;
   pack?: { per: number; boxes: number; boxItemId: string; tare: number };
   disp?: { qty: number; vehicle: string; kata: number; km: number; transporter: string; why?: string; dsp: string; inv: string };
   closed?: "Cancelled" | "Rejected" | "Stock"; closeWhy?: string;
@@ -77,7 +82,18 @@ export function stageOf(d: JobData): StageKey | "done" {
 export const isStopped = (d: JobData) => !d.closed && !!d.qc && !d.qc.pass;
 export const isRunning = (op: ForgingOp) => stageOf(dataOf(op)) !== "done";
 /** Abhi kitne achhe piece hain. */
-export const goodOf = (d: JobData, planned: number) => inHand(d, planned) - (d.qc?.pass ? d.qc.rej ?? 0 : 0);
+export const goodOf = (d: JobData, planned: number) => inHand(d, planned) - sortedOut(d) + (d.rw?.joined ? d.rw.good : 0);
+/** B/C mein gaye piece: [grade, kitne]. */
+export const secondsOf = (x?: object): [string, number][] =>
+  Object.entries(x ?? {}).filter(([k, v]) => k.startsWith("g_") && Number(v) > 0).map(([k, v]) => [k.slice(2), Number(v)]);
+export const piecesIn = (list: [string, number][]) => list.reduce((s, [, q]) => s + q, 0);
+/** Pass hue lot se chhaant kar alag kiye piece: rework, B/C aur scrap. */
+export const sortedOut = (d: JobData) => (d.qc?.pass ? (d.qc.rej ?? 0) + (d.qc.rew ?? 0) + piecesIn(secondsOf(d.qc)) : 0);
+/** Kitne piece abhi rework mein pade hain. */
+export const reworkOpen = (d: JobData) => (d.qc?.pass && !d.rw ? d.qc.rew ?? 0 : 0);
+/** Pehli quality ke kul piece, rework ke baad theek hue bhi. */
+export const firstsOf = (d: JobData, planned: number) => goodOf(d, planned) + (d.rw && !d.rw.joined ? d.rw.good : 0);
+export const secondGrades = (db: DB) => (db.grades ?? []).filter((g) => !g.deleted && g.isRejection);
 const inHand = (d: JobData, planned: number) =>
   d.ht?.back ?? d.ht?.qty ?? d.htOld?.[d.htOld.length - 1]?.back ?? d.forge?.good ?? planned;
 export const jobStatus = (d: JobData) =>
@@ -192,7 +208,7 @@ export function stageDefaults(db: DB, op: ForgingOp): Input {
     const last = opsOf(db, "HeatTreatment")[0];
     return { party: String(last?.data.partyName ?? ""), rate: last?.rate || "", due: plusDays(3) };
   }
-  if (k === "qc") return { tested: "", read: "", high: "", crack: "", method: "By eye", size: "", rej: 0, rejWhy: "", by: "" };
+  if (k === "qc") return { tested: "", read: "", high: "", crack: "", method: "By eye", size: "", rew: 0, ...zeroSeconds(db), rej: 0, rejWhy: "", by: "" };
   if (k === "pack") {
     const rule = packingRuleFor(db, op.itemId!);
     return { per: rule?.piecesPerPack ?? "", boxItemId: rule?.packingItemId ?? "", tare: "" };
@@ -200,6 +216,7 @@ export function stageDefaults(db: DB, op: ForgingOp): Input {
   if (k === "disp") return { qty: Math.min(good, pendingOf(db, op)), vehicle: "", kata: "", km: "", transporter: "", why: "" };
   return {};
 }
+const zeroSeconds = (db: DB): Input => Object.fromEntries(secondGrades(db).map((g) => [`g_${g.id}`, 0]));
 export const plusDays = (n: number) => new Date(Date.parse(todayISO()) + n * 86400000).toISOString().slice(0, 10);
 export const certOf = (db: DB, heat: string, itemId: string) =>
   String(heatLots(db, heat, itemId).find((o) => o.data.millCertificate)?.data.millCertificate ?? "");
@@ -210,6 +227,53 @@ const pendingOf = (db: DB, op: ForgingOp) => {
   const l = lineOfJob(db, op);
   return l ? Math.max(0, r3(l.qty - l.dispatchedQty)) : 0;
 };
+
+/** Chhaante hue piece ke khaane: galat ho to wajah. Khaali khaana = 0. */
+function sortProblem(db: DB, x: Input, fields: string[]): string {
+  for (const f of [...fields, ...Object.keys(x).filter((k) => k.startsWith("g_"))]) {
+    const v = x[f] === undefined || x[f] === "" ? 0 : Number(x[f]);
+    if (!Number.isInteger(v) || v < 0) return "Enter whole pieces, or 0.";
+    if (v && f.startsWith("g_") && !secondGrades(db).some((g) => g.id === f.slice(2))) return "Choose a grade that is for rejected pieces.";
+  }
+  return "";
+}
+const gradeText = (db: DB, list: [string, number][]) => list.map(([g, q]) => `${P(q)} ${q === 1 ? "goes" : "go"} to ${gradeLabel(db, g)}`);
+
+/** Rework se wapas aaye piece ka hisaab. */
+export function reworkCalc(db: DB, op: ForgingOp, x: Input): Calc {
+  const d = dataOf(op), open = reworkOpen(d), o: Calc = { rows: [], err: "", warn: "", auto: [], needWhy: false };
+  if (!open) return { ...o, err: "No pieces are in rework on this job." };
+  const bad = sortProblem(db, x, ["good", "rej"]);
+  if (bad) return { ...o, err: bad };
+  const good = Number(x.good || 0), rej = Number(x.rej || 0), seconds = secondsOf(x), all = good + rej + piecesIn(seconds), by = String(x.by ?? "").trim();
+  o.rows = [["In rework", N(open)], ["Entered", N(all)]];
+  if (all !== open) o.err = all < open ? `${P(open - all)} are not accounted for.` : `Only ${P(open)} are in rework.`;
+  else if (rej + piecesIn(seconds) && !REJECT_REASONS.includes(String(x.rejWhy ?? ""))) o.err = "Choose why the pieces were rejected.";
+  else if (!by) o.err = "Enter who checked the pieces again.";
+  if (good) o.auto.push(joins(d) ? `${P(good)} join this lot and go for packing` : `Stock: ${P(good)} are added to good stock`);
+  o.auto.push(...gradeText(db, seconds));
+  if (rej) o.auto.push(`Stock: ${P(rej)}, ${N(rej * d.pieceKg)} kg goes to scrap`);
+  o.auto.push("Accounts: a draft entry closes the value that was in rework");
+  return o;
+}
+const joins = (d: JobData) => !d.pack && !d.closed;
+export function saveRework(db: DB, number: string, x: Input, by = ""): string | void {
+  const op = jobByNumber(db, number);
+  if (!op) return "Job card not found.";
+  const d = dataOf(op), c = reworkCalc(db, op, x);
+  if (c.err) return c.err;
+  const good = Number(x.good || 0), rej = Number(x.rej || 0), seconds = secondsOf(x), into: [string, number][] = [...(good ? [[d.gradeId, good] as [string, number]] : []), ...seconds];
+  const kg = (q: number) => r3(q * d.pieceKg);
+  push(db, number, op.itemId!, piecesIn(into), 0, `${number} back from rework`);
+  push(db, number, d.scrapItemId, kg(rej), 0, `${number} scrapped after rework`);
+  for (const [gradeId, qty] of into) pushGradeEntry(db, {
+    date: todayISO(), itemId: op.itemId!, gradeId, docNumber: number, type: "Rework", qtyIn: qty, qtyOut: 0,
+    weightInKg: kg(qty), weightOutKg: 0, valueRate: 0, note: `${number} back from rework`, createdBy: by,
+  });
+  const rw = { good, rej, ...Object.fromEntries(seconds.map(([g, q]) => [`g_${g}`, q])), ...(rej + piecesIn(seconds) ? { rejWhy: String(x.rejWhy) } : {}),
+    by: String(x.by).trim(), ...(joins(d) ? { joined: true } : {}) };
+  commit(op, { ...d, rw }, "Back from rework", c.auto, by);
+}
 
 export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
   const d = dataOf(op), k = stageOf(d), good = goodOf(d, op.qty);
@@ -305,16 +369,21 @@ export function stageCalc(db: DB, op: ForgingOp, x: Input): Calc {
     if (!["No crack", "Crack found"].includes(text("crack"))) return stop("Choose the result of the crack check.");
     if (!CRACK_METHODS.includes(text("method"))) return stop("Choose how cracks were checked.");
     if (!SIZE_CHECKS.includes(text("size"))) return stop("Choose the result of the size check.");
-    if (bad("rej") || !whole("rej")) return stop("Enter the rejected pieces, or 0.");
-    if (n("rej") && !REJECT_REASONS.includes(text("rejWhy"))) return stop("Choose why the pieces were rejected.");
+    const wrong = sortProblem(db, x, ["rej", "rew"]);
+    if (wrong) return stop(wrong);
+    const rej = Number(x.rej || 0), rew = Number(x.rew || 0), seconds = secondsOf(x), out = rej + rew + piecesIn(seconds);
+    if (out && !REJECT_REASONS.includes(text("rejWhy"))) return stop("Choose why the pieces were rejected.");
     if (!text("by")) return stop("Enter who did the test.");
-    const pass = qcPass(d, x), rej = n("rej"), left = good - rej;
+    const pass = qcPass(d, x), left = good - out;
     o.rows = [["Hardness must be", `${d.lo} to ${d.hi} ${d.unit}`], ["Readings", `${N(n("read"))} to ${N(n("high"))} ${d.unit}, ${P(n("tested"))}`],
       ["Crack check", `${text("crack")}, ${text("method")}`], ["Size check", text("size")],
-      ...(pass ? [["Good pieces", N(left)] as [string, string]] : []), ["Result", pass ? "Pass" : "Fail"]];
+      ...(pass ? [["Good pieces", N(Math.max(0, left))] as [string, string], ...(out ? [["Sorted out", N(out)] as [string, string]] : [])] : []), ["Result", pass ? "Pass" : "Fail"]];
+    if (pass && left < 0) return { ...o, err: `Only ${P(good)} are in this lot, ${N(out)} are sorted out.` };
     if (pass && left < 1) return { ...o, err: "No good piece is left. Record the test as failed, then scrap the lot." };
+    if (!pass && out) return { ...o, err: "This result is a fail, so the whole lot stops and nothing is sorted out. Enter 0 in the sorted-out boxes to save the failed test, or test again after removing the bad pieces." };
     if (!pass) o.warn = "This lot will be stopped. It cannot be packed, sent or billed until a new test passes.";
-    o.auto = pass ? [`Stock: ${N(left)} finished pieces are added`, ...(rej ? [`Stock: ${P(rej)} rejected, ${N(rej * d.pieceKg)} kg goes to scrap`] : []), "Accounts: a draft entry moves the job from work in progress to finished goods", "Packing opens for this lot"]
+    o.auto = pass ? [`Stock: ${N(left)} finished pieces are added`, ...gradeText(db, seconds).map((t) => `Stock: ${t}`),
+      ...(rew ? [`${P(rew)} wait for rework. They are not in sale stock`] : []), ...(rej ? [`Stock: ${P(rej)} rejected, ${N(rej * d.pieceKg)} kg goes to scrap`] : []), "Accounts: a draft entry moves the job from work in progress to finished goods", "Packing opens for this lot"]
       : ["The lot is stopped", "The owner sees it on Today"];
   }
   if (k === "pack") {
@@ -432,18 +501,18 @@ export function saveStage(db: DB, number: string, x: Input, by = ""): string | v
       high: num("high"), tested: num("tested"), method: text("method"), size: text("size"),
     });
     if ("error" in r) return r.error;
-    const rej = num("rej");
+    const rej = num("rej") || 0, rew = num("rew") || 0, seconds = secondsOf(x), out = rej + rew + piecesIn(seconds);
     entry = { tested: num("tested"), read: num("read"), high: num("high"), crack: text("crack"), method: text("method"), size: text("size"),
-      rej, ...(rej ? { rejWhy: text("rejWhy") } : {}), by: text("by"), pass: r.pass, test: r.op.number };
+      rej, ...(rew ? { rew } : {}), ...Object.fromEntries(seconds.map(([g, q]) => [`g_${g}`, q])), ...(out ? { rejWhy: text("rejWhy") } : {}), by: text("by"), pass: r.pass, test: r.op.number };
     head = r.pass ? "Quality passed" : "Quality failed, lot stopped";
     if (r.pass) {
       const scrapKg = r3(d.cut!.scrap + d.trim!.scrap), rejKg = r3(rej * d.pieceKg);
       push(db, number, d.scrapItemId, rejKg, 0, `${number} rejected in quality`);
       const b = postForgingBatch(db, {
         rawItemId: d.rawItemId, issueKg: usedKg(d), outputItemId: op.itemId!,
-        outputs: [{ gradeId: d.gradeId, qty: good - rej, weightKg: r3((good - rej) * d.pieceKg) }],
+        outputs: [[d.gradeId, good - out] as [string, number], ...seconds].map(([gradeId, qty]) => ({ gradeId, qty, weightKg: r3(qty * d.pieceKg) })), reworkQty: rew,
         scrapItemId: d.scrapItemId, scrapKg: r3(scrapKg + rejKg), burningLossKg: Math.max(0, r3(usedKg(d) - scrapKg - d.forge!.good * d.pieceKg)),
-        confirmVariance: true, applyPackingRule: false, machine: d.forge!.machine, operator: d.forge!.operator,
+        confirmVariance: true, machine: d.forge!.machine, operator: d.forge!.operator,
         heatNumber: d.mat!.heat, dieId: d.forge!.die || undefined, jobCard: number, createdBy: by,
       });
       if ("error" in b) return b.error;
@@ -533,6 +602,10 @@ export function needsNow(db: DB, today = todayISO()) {
       rows.push({ key: j.number + "h", text: `${j.number} is ${days(d.ht.due)} days late from heat treatment. ${good} are outside.`, action: "Receive", href, bad: true });
     if (d.due && d.due < today) rows.push({ key: j.number + "d", text: `${j.number} is ${days(d.due)} days late. It is at ${stageLabel(stageOf(d)).toLowerCase()}.`, action: "Open", href, bad: false });
   }
+  for (const j of jobCards(db)) {
+    const open = reworkOpen(dataOf(j));
+    if (open) rows.push({ key: j.number + "r", text: `${j.number}: ${P(open)} ${open === 1 ? "is" : "are"} in rework.`, action: "Receive", href: `/job-cards/${j.number}`, bad: false });
+  }
   for (const t of openFails(db)) if (!t.batchNumber || !numbers.has(t.batchNumber)) rows.push({
     key: t.id, text: t.batchNumber ? `Lot ${t.batchNumber} failed test ${t.number}. Its pieces cannot be sold.`
       : `Heat ${t.heatNumber} failed test ${t.number}. Nothing from it can be sold.`, action: "Test again", href: `/quality?${t.batchNumber ? `lot=${t.batchNumber}` : `heat=${encodeURIComponent(t.heatNumber ?? "")}`}`, bad: true });
@@ -554,12 +627,16 @@ export function needsNow(db: DB, today = todayISO()) {
 export function steelSplit(op: ForgingOp) {
   const d = dataOf(op);
   if (!d.trim) return null;
-  const kg = usedKg(d), good = goodOf(d, op.qty) * d.pieceKg, whole = d.forge!.good * d.pieceKg;
-  const billets = d.cut!.pcs * d.cutKg, rejected = (d.qc?.pass ? d.qc.rej ?? 0 : 0) * d.pieceKg;
+  const kg = usedKg(d), good = firstsOf(d, op.qty) * d.pieceKg, whole = d.forge!.good * d.pieceKg;
+  const billets = d.cut!.pcs * d.cutKg, rejected = ((d.qc?.pass ? d.qc.rej ?? 0 : 0) + (d.rw?.rej ?? 0)) * d.pieceKg;
+  const seconds = (d.qc?.pass ? piecesIn(secondsOf(d.qc)) + piecesIn(secondsOf(d.rw)) : 0) * d.pieceKg, rework = reworkOpen(d) * d.pieceKg;
   const parts: [string, number][] = [["Good pieces", good], ["Scrap", d.cut!.scrap + d.trim.scrap],
     ["Saw loss", kg - billets - d.cut!.scrap], ["Burning loss", billets - whole - d.trim.scrap]];
+  if (seconds) parts.push(["Second quality", seconds]);
+  if (rework) parts.push(["In rework", rework]);
   if (rejected) parts.push(["Rejected in quality", rejected]);
-  if (whole > good + rejected + 0.001) parts.push(["Short from heat treatment", whole - good - rejected]);
+  const short = whole - good - rejected - seconds - rework;
+  if (short > 0.001) parts.push(["Short from heat treatment", short]);
   return { kg, parts: parts.map(([name, v]) => ({ name, kg: r3(Math.max(0, v)), pct: r2(Math.max(0, v) / kg * 100) })) };
 }
 
@@ -572,18 +649,20 @@ const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join
 const bare = ({ log: _log, ...d }: JobData) => stable(d);
 
 /** Card ke hisaab se stock mein kya hona chahiye tha. */
-function movesOf(d: JobData, planned: number) {
+function movesOf(d: JobData, planned: number, itemId: string) {
   const m = new Map<string, number>();
   const add = (id: string | undefined, q: number) => { if (id && q) m.set(id, r3((m.get(id) ?? 0) + q)); };
   if (d.mat && d.closed !== "Cancelled") add(d.rawItemId, -d.mat.kg);
   add(d.rawItemId, d.cut?.back ?? 0);
   add(d.scrapItemId, (d.cut?.scrap ?? 0) + (d.trim?.scrap ?? 0));
   if (d.qc?.pass) add(d.scrapItemId, r3((d.qc.rej ?? 0) * d.pieceKg));
+  if (d.rw) { add(itemId, d.rw.good + piecesIn(secondsOf(d.rw))); add(d.scrapItemId, r3(d.rw.rej * d.pieceKg)); }
   if (d.closed === "Rejected") add(d.scrapItemId, goodOf(d, planned) * d.pieceKg);
   if (d.pack?.boxItemId) add(d.pack.boxItemId, -d.pack.boxes);
   return m;
 }
 
+const gradeKey = (list: [string, number][]) => list.filter(([, q]) => q).map(([g, q]) => `${g}:${q}`).sort().join();
 /** Badle hue har card par wahi niyam dobara, purane (server wale) data par. */
 export function jobCardProblem(prev: DB, next: DB, role: string): string | null {
   const old = new Map(jobCards(prev).map((j) => [j.id, j]));
@@ -605,7 +684,11 @@ export function jobCardProblem(prev: DB, next: DB, role: string): string | null 
     if (op.itemId !== before.itemId || op.qty !== before.qty || no !== before.number) return `${no}: the item and pieces cannot be changed.`;
     if ((d.log?.length ?? 0) < (a.log?.length ?? 0)) return `${no}: history cannot be removed.`;
     if (bare(a) === bare(d)) { if (op.status !== before.status) return `${no}: the status is set by its stages.`; continue; }
-    if (d.closed && !a.closed) {
+    if (d.rw && !a.rw) {
+      const c = reworkCalc(prev, before, d.rw as unknown as Input);
+      if (c.err) return `${no}: ${c.err}`;
+      if (!!d.rw.joined !== joins(a) || bare({ ...a, rw: d.rw }) !== bare(d)) return `${no}: finished stages cannot be changed.`;
+    } else if (d.closed && !a.closed) {
       if (role !== "manager") return `${no}: only the Manager can close a job.`;
       const err = closeProblem(a, d.closed) || (d.closeWhy?.trim() ? "" : "Write the reason.");
       if (err) return `${no}: ${err}`;
@@ -625,12 +708,18 @@ export function jobCardProblem(prev: DB, next: DB, role: string): string | null 
       const err = linkProblem(prev, next, op, a, k);
       if (err) return `${no}: ${err}`;
     }
-    const want = movesOf(d, op.qty), got = new Map<string, number>();
+    const want = movesOf(d, op.qty, op.itemId!), got = new Map<string, number>();
     for (const e of next.ledger) if (e.docNumber === no) got.set(e.itemId, r3((got.get(e.itemId) ?? 0) + e.qtyIn - e.qtyOut));
     for (const id of new Set([...want.keys(), ...got.keys()]))
       if (Math.abs((want.get(id) ?? 0) - (got.get(id) ?? 0)) > 0.002) return `${no}: stock of ${itemName(next, id)} does not match the job card.`;
     const made = (next.forgingBatches ?? []).filter((b) => b.jobCard === no);
     if (made.length !== (d.qc?.pass ? 1 : 0)) return `${no}: finished pieces do not match the quality result.`;
+    const inGrades = (doc: string) => gradeKey((next.gradeStock ?? []).filter((e) => e.docNumber === doc && e.itemId === op.itemId).map((e) => [e.gradeId, e.qtyIn - e.qtyOut]));
+    if (made[0]) {
+      const start = inHand(d, op.qty) - sortedOut(d), card = gradeKey([[d.gradeId, start], ...secondsOf(d.qc)]);
+      if (gradeKey(made[0].outputs.map((o) => [o.gradeId, o.qty])) !== card || inGrades(made[0].number) !== card) return `${no}: the grades in stock do not match the quality result.`;
+    }
+    if (inGrades(no) !== gradeKey(d.rw ? [[d.gradeId, d.rw.good], ...secondsOf(d.rw)] : [])) return `${no}: the grades in stock do not match the rework result.`;
     if (op.status !== jobStatus(d)) return `${no}: the status does not match its stages.`;
   }
   // Job card ka test sirf uske Quality stage se: alag se banaya "pass" nahi chalega.
@@ -665,7 +754,7 @@ function linkProblem(prev: DB, next: DB, op: ForgingOp, a: JobData, k: StageKey)
     if (d.qc!.pass) {
       const b = (next.forgingBatches ?? []).find((x) => x.jobCard === op.number);
       if (!b || b.outputItemId !== op.itemId || b.rawItemId !== a.rawItemId || b.heatNumber !== a.mat!.heat ||
-          b.outputs.reduce((s, o) => s + o.qty, 0) !== good - (d.qc!.rej ?? 0) || Math.abs(b.issueKg - usedKg(a)) > 0.002)
+          b.outputs.reduce((s, o) => s + o.qty, 0) !== good - (d.qc!.rej ?? 0) - (d.qc!.rew ?? 0) || Math.abs(b.issueKg - usedKg(a)) > 0.002)
         return "the finished pieces do not match the job card.";
     }
   }
@@ -677,4 +766,18 @@ function linkProblem(prev: DB, next: DB, op: ForgingOp, a: JobData, k: StageKey)
       return "the dispatch does not match the job card.";
   }
   return "";
+}
+
+/** Job card par dabbe mein band ho chuka maal jo abhi stock mein hai: bikri par dabba dobara nahi kat-ta. */
+export function packedLeft(db: DB, itemId: string, gradeId?: string): number {
+  const own = new Set<string>();
+  let left = 0;
+  for (const j of jobCards(db)) {
+    const d = dataOf(j);
+    if (d.disp) own.add(d.disp.dsp);
+    if (d.pack && j.itemId === itemId && d.gradeId === gradeId && (d.disp || d.closed)) left += goodOf(d, j.qty) - (d.disp?.qty ?? 0);
+  }
+  for (const x of db.dispatches ?? []) if (!own.has(x.number))
+    for (const l of x.lines) if (l.itemId === itemId && l.gradeId === gradeId && !l.packingQty) left -= l.qty;
+  return Math.max(0, Math.min(left, gradeId ? gradeStockOf(db, itemId, gradeId).qty : itemStockOf(db, itemId)));
 }

@@ -1,6 +1,6 @@
 import type { DB, ForgingOp } from "./types.ts";
 import { opsOf, recordHardnessTest } from "./forging-modules.ts";
-import { dataOf, goodOf, jobByNumber, jobCards } from "./job-card.ts";
+import { dataOf, firstsOf, goodOf, jobByNumber, jobCards, piecesIn, reworkOpen, secondsOf } from "./job-card.ts";
 import { heatLots, heatOnlyFail, latestLotTest } from "./lot-hold.ts";
 
 /** Reject ka hisaab aur customer ko jaane wala test certificate. */
@@ -18,10 +18,23 @@ export function rejects(db: DB, since = ""): Reject[] {
     const base = { job: j.number, date: j.date, item: db.items.find((i) => i.id === j.itemId)?.name ?? "-", die: f.die || "No die", machine: f.machine, operator: f.operator };
     const add = (stage: string, reason: string, pieces: number) => { if (pieces) rows.push({ ...base, stage, reason, pieces, kg: r3(pieces * d.pieceKg) }); };
     add("Forging", f.rejWhy ?? "Not recorded", f.rej);
-    if (d.qc?.pass) add("Quality", d.qc.rejWhy ?? "Not recorded", d.qc.rej ?? 0);
+    // Rework se theek ho gaya piece reject nahi hai; jo nahi hua wahi gina jata hai.
+    if (d.qc?.pass) add("Quality", d.qc.rejWhy ?? "Not recorded", (d.qc.rej ?? 0) + piecesIn(secondsOf(d.qc)));
+    if (d.rw) add("Rework", d.rw.rejWhy ?? "Not recorded", d.rw.rej + piecesIn(secondsOf(d.rw)));
     if (d.closed === "Rejected") add("Failed lot", d.qc?.crack === "Crack found" ? "Crack" : d.qc?.size === "Not OK" ? "Wrong size" : "Hardness", goodOf(d, j.qty));
   }
   return rows;
+}
+/** Quality mein chhaante piece ka kya hua, aur rework ne kitne bachaye. */
+export function sortSummary(db: DB, since = "") {
+  const t = { rework: 0, saved: 0, open: 0, scrap: 0, seconds: new Map<string, number>() };
+  for (const j of jobCards(db)) {
+    const d = dataOf(j);
+    if (!d.qc?.pass || j.date < since) continue;
+    t.rework += d.qc.rew ?? 0; t.saved += d.rw?.good ?? 0; t.open += reworkOpen(d); t.scrap += (d.qc.rej ?? 0) + (d.rw?.rej ?? 0);
+    for (const [g, q] of [...secondsOf(d.qc), ...secondsOf(d.rw)]) t.seconds.set(g, (t.seconds.get(g) ?? 0) + q);
+  }
+  return t;
 }
 /** Kul kitne bane aur kitne reject: "by" ke hisaab se, sabse kharab upar. */
 export function rejectSummary(db: DB, by: "reason" | "die" | "machine" | "operator", since = "") {

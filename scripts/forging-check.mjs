@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = mkdtempSync(join(tmpdir(), "madsun-forging-"));
 spawnSync("npx", ["tsc",
-  "lib/server-state.ts", "lib/forging.ts",
+  "lib/server-state.ts", "lib/forging.ts", "lib/forging-modules.ts", "lib/returns.ts",
   "--outDir", out, "--module", "commonjs", "--target", "es2022",
   "--esModuleInterop", "--skipLibCheck", "--strict", "false",
   "--moduleResolution", "node10",
@@ -22,6 +22,10 @@ for (const f of readdirSync(out).filter((f) => f.endsWith(".js"))) {
 symlinkSync(join(root, "node_modules"), join(out, "node_modules"), "dir");
 const require = createRequire(import.meta.url);
 const F = require(join(out, "forging.js"));
+const M = require(join(out, "forging-modules.js"));
+const R = require(join(out, "returns.js"));
+/** B/C ka rate ab item ke saath hai, poori factory ka ek rate nahi. */
+const rate = (db, itemId, code, value, customerId) => M.setCustomerGradeRate(db, { customerId, itemId, gradeId: grade(db, code).id, rate: value, createdBy: "test" });
 const { validateTransition, maskForRole } = require(join(out, "server-state.js"));
 const { seedDB } = require(join(out, "seed.js"));
 const { normalizeDB } = require(join(out, "phase2.js"));
@@ -51,9 +55,9 @@ for (const niche of ["auto-parts", "cycle-parts", "fasteners"]) {
     F.gradeStockOf(db, b.outputItemId, grade(db, "A").id).qty === 180 &&
     F.gradeStockOf(db, b.outputItemId, grade(db, "B").id).qty === 35 &&
     F.gradeStockOf(db, b.outputItemId, grade(db, "C").id).qty === 15);
-  check(`${niche}: packing rule 100 piece = 1 bori, batch par 3 bori`,
+  check(`${niche}: packing rule 100 piece = 1 bori, batch par bori nahi kat-ti`,
     db.packingRules.some((r) => r.active && r.piecesPerPack === 100) &&
-    b.packingQty === 3);
+    !b.packingQty);
   check(`${niche}: validateTransition seed pass`,
     validateTransition(db, clone(db), "manager") === null,
     validateTransition(db, clone(db), "manager") ?? "");
@@ -93,11 +97,13 @@ console.log("2. Production ek entry — weight balance + byproduct + journal");
   const j = r.journal;
   const dr = j.lines.reduce((s, l) => s + l.debit, 0);
   const cr = j.lines.reduce((s, l) => s + l.credit, 0);
-  check("journal draft balance, burning loss + packing expense line",
+  check("journal draft balance, burning loss line, packing yahan nahi",
     j && j.status === "Draft" && Math.abs(dr - cr) < 0.01 &&
     j.lines.some((l) => A.accById(db, l.accountId)?.code === "5007" && l.debit > 0) &&
-    j.lines.some((l) => A.accById(db, l.accountId)?.code === "5008" && l.debit > 0));
-  check("bori 240 piece par 3 (100/bori ceil)", r.batch.packingQty === 3);
+    j.lines.some((l) => A.accById(db, l.accountId)?.code === "5008" && l.debit > 0) === false);
+  check("batch par bori nahi kat-ti", !r.batch.packingQty);
+  const val = (code) => r.batch.outputs.find((o) => o.gradeId === grade(db, code).id);
+  check("B/C ki keemat A se kam, aur kul lagat poori", val("B").value / 30 < val("A").value / 200 && val("C").value / 10 < val("A").value / 200, JSON.stringify(r.batch.outputs));
 
   db.ledger.push({ id: "led-test-open", date: "2026-12-29", itemId: b0.rawItemId,
     docNumber: "OPEN-TEST", type: "Opening Stock", qtyIn: 2000, qtyOut: 0, note: "test" });
@@ -143,6 +149,8 @@ console.log("4. Grade sale / rejection resale / return / scrap");
   const cust = db.customers[0];
   const bori = db.items.find((i) => i.id === db.packingRules[0].packingItemId);
   const boriBefore = F.itemStockOf(db, bori.id);
+  check("B ka rate tay nahi to bikri ruke", "error" in F.recordGradeSale(clone(db), { customerId: cust.id, itemId: out.id, gradeId: grade(db, "B").id, qty: 20 }));
+  rate(db, out.id, "B", 120);
   const sale = F.recordGradeSale(db, {
     customerId: cust.id, itemId: out.id, gradeId: grade(db, "B").id,
     qty: 20, vehicle: "PB10AB1234",
@@ -168,13 +176,26 @@ console.log("4. Grade sale / rejection resale / return / scrap");
       customerId: cust.id, itemId: out.id, gradeId: grade(db, "B").id, qty: 99,
     }));
 
-  const ret = F.recordGradeReturn(db, {
-    customerId: cust.id, itemId: out.id, gradeId: grade(db, "B").id,
-    qty: 5, reason: "Customer ne reject kiya",
-  });
-  check("sales return: B stock 15→20 + credit note draft",
-    !("error" in ret) && F.gradeStockOf(db, out.id, grade(db, "B").id).qty === 20 &&
-    ret.creditNote.type === "Credit Note");
+  const key = R.returnableLines(db, cust.id).find((x) => x.dispatch.id === sale.dispatch.id).key;
+  check("jitna gaya usse zyada wapas nahi", "error" in R.recordReturn(clone(db), { key, qty: 21, reason: "x" }));
+  const ret = R.recordReturn(db, { key, qty: 5, reason: "Customer ne reject kiya" });
+  check("return pehle inspection mein, stock abhi 15", !("error" in ret) && ret.salesReturn.status === "Inspection" &&
+    F.gradeStockOf(db, out.id, grade(db, "B").id).qty === 15, JSON.stringify(ret));
+  check("credit note bill ke rate par, bill number ke saath", ret.creditNote.type === "Credit Note" && ret.creditNote.narration.includes(sale.dispatch.invoiceNumber) &&
+    Math.abs(ret.creditNote.lines.find((l) => A.accById(db, l.accountId)?.code === "4005").debit - 600) < 0.01, JSON.stringify(ret.creditNote.lines));
+  const beforeCheck = clone(db);
+  check("return ka save server se paas", validateTransition(prev4, clone(db), "manager") === null, validateTransition(prev4, clone(db), "manager") ?? "");
+  const wrong = R.decideReturn(db, ret.salesReturn.id, { to: "stock" });
+  check("dekhne ke baad B stock 20", !wrong && F.gradeStockOf(db, out.id, grade(db, "B").id).qty === 20, wrong);
+  check("Store Keeper ka faisla server se paas", validateTransition(beforeCheck, clone(db), "store_keeper") === null, validateTransition(beforeCheck, clone(db), "store_keeper") ?? "");
+  const fake = clone(beforeCheck); fake.salesReturns[0].status = "To Stock";
+  check("server: bina stock entry ke To Stock nahi", /stock does not match/.test(validateTransition(beforeCheck, fake, "manager") ?? ""));
+  const made = R.runReturnAccounts(db);
+  check("lagat bikri se wapas, ek hi baar", made.length === 1 && R.runReturnAccounts(db).length === 0 && db.vouchers.filter((v) => v.source === "GradeReturnCOGS").length === 1);
+  check("dobara faisla nahi", /already decided/.test(R.decideReturn(db, ret.salesReturn.id, { to: "scrap" }) ?? ""));
+  const scr = clone(beforeCheck), scrapAt = F.itemStockOf(scr, scrapItem(scr).id);
+  check("return scrap: 5 piece = 14 kg, grade stock wahi", !R.decideReturn(scr, ret.salesReturn.id, { to: "scrap" }) && Math.abs(F.itemStockOf(scr, scrapItem(scr).id) - scrapAt - 14) < 0.01 &&
+    F.gradeStockOf(scr, out.id, grade(scr, "B").id).qty === 15 && validateTransition(beforeCheck, clone(scr), "manager") === null, validateTransition(beforeCheck, clone(scr), "manager") ?? "");
 
   const q = F.transferGradeQuality(db, {
     itemId: out.id, fromGradeId: grade(db, "A").id, toGradeId: grade(db, "C").id,
@@ -182,7 +203,8 @@ console.log("4. Grade sale / rejection resale / return / scrap");
   });
   check("quality transfer A 180→170, C 15→25, loss draft",
     !("error" in q) && F.gradeStockOf(db, out.id, grade(db, "A").id).qty === 170 &&
-    F.gradeStockOf(db, out.id, grade(db, "C").id).qty === 25 && q.loss > 0);
+    F.gradeStockOf(db, out.id, grade(db, "C").id).qty === 25 && q.loss > 0, JSON.stringify(q.loss));
+  check("server: grade badalna sirf Manager", /Only the Manager/.test(validateTransition(prev4, clone(db), "store_keeper") ?? ""), validateTransition(prev4, clone(db), "store_keeper") ?? "");
 
   const scrapBefore = F.itemStockOf(db, scrapItem(db).id);
   const sc = F.transferGradeToScrap(db, {
@@ -195,8 +217,8 @@ console.log("4. Grade sale / rejection resale / return / scrap");
     F.gradeStockOf(db, out.id, grade(db, "C").id).qty === 0 &&
     F.itemStockOf(db, scrapItem(db).id) === scrapBefore + 70);
   check("validateTransition sale/return/scrap ke baad pass",
-    validateTransition(prev4, db, "manager") === null,
-    validateTransition(prev4, db, "manager") ?? "");
+    validateTransition(beforeCheck, db, "manager") === null,
+    validateTransition(beforeCheck, db, "manager") ?? "");
 }
 
 console.log("5. Bill correction A ki jagah B");
@@ -205,9 +227,11 @@ console.log("5. Bill correction A ki jagah B");
   const out = batchItem(db);
   const cust = db.customers[0];
   // Galti: asli A gaya, bill B ka kata.
+  rate(db, out.id, "B", 120); rate(db, out.id, "A", 250);
   const sale = F.recordGradeSale(db, {
     customerId: cust.id, itemId: out.id, gradeId: grade(db, "B").id, qty: 10,
   });
+  const note = (d, r) => d.vouchers.find((v) => v.id === r.correction?.journalVoucherId);
   const prev = clone(db);
   check("reason bina correction block",
     "error" in F.correctBillGrade(clone(db), {
@@ -234,6 +258,10 @@ console.log("5. Bill correction A ki jagah B");
   check("accounting adjustment draft (rate farak)",
     corr.correction.valueDifference > 0 &&
     db.vouchers.some((v) => v.source === "BillCorrection" && v.status === "Draft"));
+  check("zyada lena hai to debit note, party aur bill number ke saath", corr.correction.valueDifference > 0 && note(db, corr).type === "Debit Note" && !!note(db, corr).partyAccountId && note(db, corr).narration.includes(sale.dispatch.invoiceNumber));
+  const back = clone(db), down = F.correctBillGrade(back, { dispatchId: sale.dispatch.id, itemId: out.id, fromGradeId: grade(db, "A").id, toGradeId: grade(db, "B").id, qty: 10, reason: "x", correctedBy: "M" });
+  check("kam lena hai to credit note", note(back, down)?.type === "Credit Note" && down.correction.valueDifference < 0, JSON.stringify(down.error ?? down.correction));
+  check("purchase ko customer ka debit note nahi dikhta", !maskForRole(clone(db), "purchase").vouchers.some((v) => v.source === "BillCorrection"));
   check("server: Manager correction allow",
     validateTransition(prev, db, "manager") === null,
     validateTransition(prev, db, "manager") ?? "");

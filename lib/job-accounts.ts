@@ -1,8 +1,8 @@
 import type { DB, VoucherLine } from "./types.ts";
 import { todayISO } from "./types.ts";
 import { accByCode, autoPostSweep, ensureChart, r2 } from "./accounting.ts";
-import { pushJournalDraft } from "./forging.ts";
-import { dataOf, goodOf, isRunning, jobCards } from "./job-card.ts";
+import { pushJournalDraft, secondValue } from "./forging.ts";
+import { dataOf, goodOf, isRunning, jobCards, reworkOpen, secondsOf } from "./job-card.ts";
 
 /**
  * Job card ka paisa: steel store se nikla to "Work in Progress" (1202) mein
@@ -12,7 +12,7 @@ import { dataOf, goodOf, isRunning, jobCards } from "./job-card.ts";
  * Store Keeper (jise rate nahi dikhta) ke save par bhi asli rate lagta hai,
  * aur dobara chalane par doosri entry nahi banti.
  */
-const STEPS = ["JobSteel", "JobCut", "JobTrim", "JobCancel", "ScrapTransfer"];
+const STEPS = ["JobSteel", "JobCut", "JobTrim", "JobCancel", "JobRework", "ScrapTransfer"];
 
 /** Factory ki stock entries: inhe Manager ek saath approve kar sakta hai. */
 export const FACTORY_SOURCES = new Set([...STEPS, "ForgingBatch", "Packing", "DispatchCOGS"]);
@@ -27,7 +27,7 @@ export function jobWip(db: DB, card: string): number {
     .flatMap((v) => v.lines).filter((l) => l.accountId === wip).reduce((s, l) => s + l.debit - l.credit, 0));
 }
 export function wipSummary(db: DB) {
-  const running = jobCards(db).filter((j) => isRunning(j) && dataOf(j).mat);
+  const running = jobCards(db).filter((j) => dataOf(j).mat && (isRunning(j) || reworkOpen(dataOf(j)) > 0));
   return { jobs: running.length, value: r2(running.reduce((s, j) => s + jobWip(db, j.number), 0)) };
 }
 
@@ -75,9 +75,21 @@ export function runJobAccounts(db: DB, date = todayISO()): string[] {
     if (batch && !has("ForgingBatch", batch.number)) {
       const all = left(), burnt = Math.min(all, r2(batch.burningLossKg * perKg));
       const rejects = Math.min(r2(all - burnt), scrapValue((d.qc?.rej ?? 0) * d.pieceKg));
-      const v = out("ForgingBatch", `quality passed: ${batch.outputs.reduce((s, o) => s + o.qty, 0)} pieces to finished stock (${batch.number})`, [
-        ["1203", r2(all - burnt - r2(rejects)), "Finished goods"], ["1204", rejects, "Pieces rejected in quality to scrap"], ["5007", burnt, "Burning and saw loss"]], batch.number);
+      // Rework wale piece ki lagat WIP mein hi rehti hai jab tak wo wapas na aayein.
+      const made = batch.outputs.reduce((s, o) => s + o.qty, 0), net = r2(all - burnt - r2(rejects)), rew = d.qc?.rew ?? 0;
+      const v = out("ForgingBatch", `quality passed: ${made} pieces to finished stock (${batch.number})`, [
+        ["1203", r2(net - r2(net * rew / (made + rew))), "Finished goods"], ["1204", rejects, "Pieces rejected in quality to scrap"], ["5007", burnt, "Burning and saw loss"]], batch.number);
       if (v) batch.journalVoucherId = v.id;
+    }
+    if (d.rw && batch && has("ForgingBatch", batch.number) && !has("JobRework")) {
+      const all = left(), unit = all / d.qc!.rew!;
+      const into = [[d.gradeId, d.rw.good] as [string, number], ...secondsOf(d.rw)].filter(([, q]) => q > 0)
+        .map(([g, q]) => ({ g, q, each: r2(g === d.gradeId ? unit : secondValue(db, op.itemId!, g, unit)) }));
+      const goods = Math.min(all, r2(into.reduce((s, x) => s + x.q * x.each, 0)));
+      const scrap = Math.min(r2(all - goods), scrapValue(d.rw.rej * d.pieceKg), r2(unit * d.rw.rej));
+      for (const x of into) for (const e of db.gradeStock ?? []) if (e.docNumber === no && e.gradeId === x.g && !e.valueRate) e.valueRate = x.each;
+      out("JobRework", "back from rework", [
+        ["1203", goods, "Finished goods"], ["1204", scrap, "Scrap stock"], ["5009", r2(all - goods - r2(scrap)), "Rejection loss"]]);
     }
     if (d.closed === "Rejected" && !has("ScrapTransfer")) {
       const all = left(), scrap = Math.min(all, r2(scrapValue(goodOf(d, op.qty) * d.pieceKg)));

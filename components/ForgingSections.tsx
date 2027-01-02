@@ -2,135 +2,52 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
-import { fmtDate, inr, todayISO } from "@/lib/types";
+import { fmtDate, inr, todayISO, type Item } from "@/lib/types";
 import { Badge, Field } from "@/components/ui";
 import {
-  addPpapDoc, addTool, billetCuttingCalc,
-  burningLossReport, customerGradeRate,
+  addPpapDoc, addTool,
+  burningLossReport,
   dualUnitSummary, energyAudit, exportPackingCalc,
   freightReport, fuelReport,
   heatLotSummary, heatTraceability, issueTool, itc04Report,
-  opsOf, packingList, pieceCostSummary,
+  opsOf, packingList,
   pieceRateMonthly, pieceRateWagesDraft, powerReport, ppapChecklist,
-  recordBilletCutting, recordExportPacking,
+  recordExportPacking,
   recordFreight, recordFuelEntry, recordHeatLot,
   recordHeatTreatment, recordPowerEntry, recordScrapSale,
   recordWeighbridge, returnHeatTreatment, returnTool, scrapSaleReport,
-  setCustomerGradeRate, setDualUnit, toolRoomReport,
+  setDualUnit, toolRoomReport,
 } from "@/lib/forging-modules";
 import { itemStockOf } from "@/lib/forging";
 
 /**
- * Forging 21 Modules UI — heat/die/cutting/fuel/power/wages/scrap/
- * costing/quality/operations. Every entry includes its calculation;
- * the Manager approves the accounting draft.
+ * Forging ke chhote register. Har ek apne page par ek tab hai: heat Items par,
+ * scrap aur freight Dispatch par, fuel Reports par. Yahan sirf form aur list hai.
  */
-export default function ForgingModules() {
+function useSection() {
   const { db, act, role, saving, user } = useStore();
-  const isManager = role === "manager";
-  const canSeeRate = role !== "store_keeper";
-  const [tab, setTab] = useState("cost");
-  const [err, setErr] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const done = (e: string | null, ok: string) => { setErr(e); setMsg(e ? null : ok); };
-  const item = (id?: string) => db.items.find((i) => i.id === id);
-  const rawItems = db.items.filter((i) => !i.deleted && /kg/i.test(i.unit));
-  const outputItems = db.items.filter((i) => !i.deleted &&
-    (i.category === "Semi-Finished" || i.category === "Finished Good"));
-  const allItems = db.items.filter((i) => !i.deleted);
-  const grades = (db.grades ?? []).filter((g) => !g.deleted);
-  const money = (n: number) => canSeeRate ? inr(n) : "—";
+  const [note, setNote] = useState<{ bad: boolean; text: string } | null>(null);
+  const isManager = role === "manager", canSeeRate = role !== "store_keeper", live = db.items.filter((i) => !i.deleted);
+  return {
+    db, act, role, saving, user, isManager,
+    done: (e: string | null, ok: string) => setNote({ bad: !!e, text: e ?? ok }),
+    money: (v: number) => (canSeeRate ? inr(v) : "-"),
+    note: <div aria-live="polite">{note && <div className={`alert ${note.bad ? "alert-error" : "alert-ok"}`} role={note.bad ? "alert" : "status"}>{note.text}</div>}</div>,
+    item: (id?: string) => db.items.find((i) => i.id === id), allItems: live,
+    rawItems: live.filter((i) => /kg/i.test(i.unit)),
+    outputItems: live.filter((i) => i.category === "Semi-Finished" || i.category === "Finished Good"),
+    itemOptions: (list: Item[]) => list.map((i) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>),
+    customers: db.customers.filter((c) => !c.deleted),
+  };
+}
 
-  // Job card wale batch ka poora hisaab Profit mein hai, yahan sirf seedhe batch.
-  const costs = useMemo(() => pieceCostSummary(db, db.customers[0]?.id)
-    .filter((c) => !(db.forgingBatches ?? []).find((b) => b.number === c.batchNumber)?.jobCard), [db]);
+export function BurningLoss() {
+  const { db, money, note } = useSection();
   const burning = useMemo(() => burningLossReport(db), [db]);
-  const heats = useMemo(() => heatLotSummary(db), [db]);
-  const dual = useMemo(() => dualUnitSummary(db), [db]);
-  const fuel = useMemo(() => fuelReport(db), [db]);
-  const power = useMemo(() => powerReport(db), [db]);
-  const energy = useMemo(() => energyAudit(db), [db]);
-  const month = todayISO().slice(0, 7);
-  const wages = useMemo(() => pieceRateMonthly(db, month), [db, month]);
-  const scrap = useMemo(() => scrapSaleReport(db), [db]);
-  const itc = useMemo(() => itc04Report(db), [db]);
-  const freight = useMemo(() => freightReport(db), [db]);
-  const tools = useMemo(() => toolRoomReport(db), [db]);
-
-  const [heat, setHeat] = useState({ heatNumber: "", itemId: "", qtyKg: "", cert: "", trace: "" });
-  const trace = useMemo(() => heat.trace ? heatTraceability(db, heat.trace) : null, [db, heat.trace]);
-  const [cut, setCut] = useState({ barItemId: "", billetItemId: "", scrapItemId: "", heatNumber: "", barLengthMm: "6000", cutLengthMm: "145", barWeightKg: "118", bars: "2" });
-  const cutCalc = billetCuttingCalc({
-    barLengthMm: +cut.barLengthMm || 0, cutLengthMm: +cut.cutLengthMm || 1,
-    barWeightKg: +cut.barWeightKg || 0, bars: +cut.bars || 0,
-  });
-  const [dualF, setDualF] = useState({ itemId: "", secondaryUnit: "Kg", weightPerPieceKg: "", theoretical: "" });
-  const [en, setEn] = useState({ fuelType: "PNG Gas", litres: "", fuelRate: "52", batchNumber: "", productionKg: "700", meterStart: "", meterEnd: "", powerRate: "8.5" });
-  const [ss, setSs] = useState({ scrapItemId: "", customerId: "", qtyKg: "", ratePerKg: "", vehicle: "", km: "" });
-  const [ht, setHt] = useState({ partyName: "", itemId: "", qty: "", weightKg: "", process: "Hardening + Tempering", ratePerKg: "14", expected: "", returnId: "", returnQty: "", returnKg: "" });
-  const [cr, setCr] = useState({ customerId: "", itemId: "", gradeId: "", rate: "" });
-  const [ops, setOps] = useState({
-    vehicle: "", grossKg: "", tareKg: "", invoiceKg: "",
-    transporter: "", freightKg: "", freightAmount: "", tdsRate: "1",
-    toolCode: "", toolName: "", rack: "", issueTo: "",
-    expItemId: "", expPieces: "", perBox: "50", perPallet: "12", boxTare: "1.2", palletTare: "18",
-    ppapItemId: "", ppapDoc: "Control Plan", ppapStatus: "Ready",
-  });
-  const expCalc = exportPackingCalc({
-    pieces: +ops.expPieces || 0, piecesPerBox: +ops.perBox || 1,
-    boxesPerPallet: +ops.perPallet || 1,
-    netWeightPerPieceKg: item(ops.expItemId)?.weightPerPieceKg ?? 0,
-    boxTareKg: +ops.boxTare || 0, palletTareKg: +ops.palletTare || 0,
-  });
-  const ppap = ops.ppapItemId ? ppapChecklist(db, ops.ppapItemId, db.customers[0]?.id) : null;
-
-  const tabs: [string, string][] = [
-    ["cost", "Burning loss"],
-    ["heat", "Heat numbers"],
-    ["cut", "Cutting + Dual Unit"],
-    ["energy", "Fuel + Power"],
-    ["wages", "Wages"],
-    ["scrap", "Scrap Sale"],
-    ["quality", "Heat treatment + PPAP"],
-    ["ops", "Operations"],
-  ];
-  const itemOptions = (list: typeof allItems) => list.map((i) =>
-    <option key={i.id} value={i.id}>{i.code} — {i.name}</option>);
-
   return (
-    <div className="card mt">
-      <h2>Forging records</h2>
-      <p className="muted">Dies, breakdowns and service are on <Link href="/machines">Dies & Machines</Link>. Tests and certificates are on <Link href="/quality">Quality</Link>.</p>
-      {err && <div className="alert alert-error mt">{err}</div>}
-      {msg && <div className="alert alert-ok mt">{msg}</div>}
-      <div className="mt" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {tabs.map(([k, label]) => (
-          <button key={k} className={tab === k ? "btn" : "btn btn-ghost"}
-            onClick={() => setTab(k)}>{label}</button>))}
-      </div>
-
-      {tab === "cost" && (
-        <div className="mt">
-          {isManager && <p>Profit and cost of every job card is on <Link href="/profit">Profit</Link>.</p>}
-          {costs.length > 0 && <>
-          <h3>Batches without a job card: piece cost — iron + fuel + power + die + labour + packing − scrap</h3>
-          <div className="table-wrap mt"><table>
-            <thead><tr><th>Batch</th><th>Item</th><th>Good pc</th><th>Iron</th>
-              <th>Burning ₹</th><th>Fuel</th><th>Power</th><th>Die</th><th>Labour</th>
-              <th>Scrap value</th><th>Cost/pc</th><th>Sale rate</th><th>Margin</th></tr></thead>
-            <tbody>{costs.map((c) => (
-              <tr key={c.batchNumber}><td>{c.batchNumber}</td><td>{c.itemName}</td>
-                <td>{c.goodPieces}</td><td>{money(c.rawCost)}</td>
-                <td>{money(c.burningValue)}</td><td>{money(c.fuelCost)}</td>
-                <td>{money(c.powerCost)}</td><td>{money(c.dieCost)}</td>
-                <td>{money(c.wages)}</td><td>{money(c.scrapValue)}</td>
-                <td><b>{money(c.costPerPiece)}</b></td><td>{money(c.saleRate)}</td>
-                <td><Badge tone={c.profitable ? "green" : "red"}>
-                  {canSeeRate ? `${inr(c.marginPerPiece)} (${c.marginPct}%)` : "—"}</Badge></td></tr>))}
-              {costs.length === 0 && <tr><td colSpan={13}>Create a forging batch first.</td></tr>}
-            </tbody></table></div>
-          </>}
-          <h3 className="mt">Burning loss % — red above {burning.targetPct}%, or above {burning.jobTargetPct}% for job cards, where saw loss is included</h3>
+    <section className="card mt">
+          <h2>Burning loss</h2>
+            <p className="muted">Red means above {burning.targetPct}%. For job cards the limit is {burning.jobTargetPct}%, because saw loss is included.</p>
           <div className="alert alert-info mt">
             Total issued {burning.totalIssueKg} kg · burning {burning.totalBurningKg} kg
             ({burning.overallPct}%) · loss {money(burning.totalLossValue)} ·
@@ -150,11 +67,18 @@ export default function ForgingModules() {
             `${g.name} ${g.burningPct}%`).join(" · ") || "-"} ·
             Operator-wise: {burning.byOperator.map((g) =>
             `${g.name} ${g.burningPct}%`).join(" · ") || "-"}</p>
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "heat" && (
-        <div className="mt">
-          <h3>Heat / lot traceability</h3>
+export function HeatNumbers() {
+  const { db, act, saving, user, done, rawItems, itemOptions, note } = useSection();
+  const heats = useMemo(() => heatLotSummary(db), [db]);
+  const [heat, setHeat] = useState({ heatNumber: "", itemId: "", qtyKg: "", cert: "", trace: "" });
+  const trace = useMemo(() => heat.trace ? heatTraceability(db, heat.trace) : null, [db, heat.trace]);
+  return (
+    <section className="card mt">
+          <h2>Heat numbers</h2>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Heat</th><th>Received kg</th><th>Issue kg</th><th>Balance</th>
               <th>Yield %</th><th>Rejection %</th><th>Dispatch pc</th></tr></thead>
@@ -191,51 +115,17 @@ export default function ForgingModules() {
             cutting {trace.cuttings.length} · dispatch: {trace.dispatches.map((d) =>
               `${d.dispatchNumber} ${d.customerName} × ${d.qty}`).join(" · ") || "none yet"}
           </div>}
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "cut" && (
-        <div className="mt">
-          <h3>Billet cutting — billets from bar, remnant to scrap</h3>
-          <div className="form-grid mt">
-            <Field label="Bar item"><select value={cut.barItemId}
-              onChange={(e) => setCut({ ...cut, barItemId: e.target.value })}>
-              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
-            <Field label="Billet item"><select value={cut.billetItemId}
-              onChange={(e) => setCut({ ...cut, billetItemId: e.target.value })}>
-              <option value="">Select</option>{itemOptions(allItems)}</select></Field>
-            <Field label="Scrap item (remnant)"><select value={cut.scrapItemId}
-              onChange={(e) => setCut({ ...cut, scrapItemId: e.target.value })}>
-              <option value="">Select</option>{itemOptions(rawItems)}</select></Field>
-            <Field label="Heat number"><input value={cut.heatNumber}
-              onChange={(e) => setCut({ ...cut, heatNumber: e.target.value })} /></Field>
-            <Field label="Bar length (mm)"><input type="number" value={cut.barLengthMm}
-              onChange={(e) => setCut({ ...cut, barLengthMm: e.target.value })} /></Field>
-            <Field label="Cut length (mm)"><input type="number" value={cut.cutLengthMm}
-              onChange={(e) => setCut({ ...cut, cutLengthMm: e.target.value })} /></Field>
-            <Field label="Weight per bar (kg)"><input type="number" value={cut.barWeightKg}
-              onChange={(e) => setCut({ ...cut, barWeightKg: e.target.value })} /></Field>
-            <Field label="Number of bars"><input type="number" value={cut.bars}
-              onChange={(e) => setCut({ ...cut, bars: e.target.value })} /></Field>
-          </div>
-          <div className="alert alert-info mt">
-            Calculation: {cutCalc.piecesPerBar} pieces/bar · total {cutCalc.pieces} billets ·
-            billet {cutCalc.billetKg} kg · remnant {cutCalc.remnantKg} kg
-            ({cutCalc.remnantLengthMm} mm) · cutting loss {cutCalc.cuttingLossKg} kg
-            ({cutCalc.cuttingLossPct}%) · cut weight {cutCalc.cutWeightPerPieceKg} kg/pc
-          </div>
-          <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
-            const r = recordBilletCutting(d, {
-              barItemId: cut.barItemId, billetItemId: cut.billetItemId,
-              scrapItemId: cut.scrapItemId || undefined,
-              heatNumber: cut.heatNumber || undefined,
-              barLengthMm: +cut.barLengthMm, cutLengthMm: +cut.cutLengthMm,
-              barWeightKg: +cut.barWeightKg, bars: +cut.bars,
-              createdBy: user?.username,
-            });
-            if ("error" in r) return r.error;
-          }), "Cutting recorded — bar deducted, billets added, remnant to scrap, heat linked.")}>
-            Save Cutting</button>
-          <h3 className="mt">Kg + piece both ways (dual unit)</h3>
+export function DualUnit() {
+  const { db, act, saving, isManager, done, money, allItems, itemOptions, note } = useSection();
+  const dual = useMemo(() => dualUnitSummary(db), [db]);
+  const [dualF, setDualF] = useState({ itemId: "", secondaryUnit: "Kg", weightPerPieceKg: "", theoretical: "" });
+  return (
+    <section className="card mt">
+          <h2>Kg and pieces of one item</h2>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Item</th><th>Stock</th><th>Kg</th><th>Piece</th>
               <th>Theoretical kg</th><th>Difference</th><th>Rate/kg</th><th>Rate/pc</th></tr></thead>
@@ -267,11 +157,19 @@ export default function ForgingModules() {
             if ("error" in r) return r.error;
           }), "Dual unit set — stock will show in both kg and pieces.")}>
             Set Dual Unit {isManager ? "" : "(Manager)"}</button>
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "energy" && (
-        <div className="mt">
-          <h3>Furnace fuel per kg + power per batch</h3>
+export function Energy() {
+  const { db, act, saving, user, isManager, done, money, note } = useSection();
+  const fuel = useMemo(() => fuelReport(db), [db]);
+  const power = useMemo(() => powerReport(db), [db]);
+  const energy = useMemo(() => energyAudit(db), [db]);
+  const [en, setEn] = useState({ fuelType: "PNG Gas", litres: "", fuelRate: "52", batchNumber: "", productionKg: "700", meterStart: "", meterEnd: "", powerRate: "8.5" });
+  return (
+    <section className="card mt">
+          <h2>Furnace fuel and power</h2>
           <div className="alert alert-info mt">
             Fuel: {fuel.totalLitres} litre / {fuel.totalKg} kg = {fuel.fuelPerKg} litre/kg
             ({money(fuel.costPerKg)}/kg) · {fuel.overLimitCount} entries above limit ·
@@ -316,7 +214,7 @@ export default function ForgingModules() {
             Record Power Entry</button>
           <p className="muted">These entries only work out the cost per kg. The monthly bill goes into accounts once,
             {isManager ? <> from <Link href="/accounts?tab=Bills">Accounts, Bills</Link>.</> : " entered by the Manager."}</p>
-          <h3 className="mt">Energy audit — month by month</h3>
+          <h3 className="mt">Month by month</h3>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Month</th><th>Fuel ₹</th><th>Power ₹</th><th>Production kg</th>
               <th>Energy ₹/kg</th><th>Vs Previous Month</th></tr></thead>
@@ -328,11 +226,18 @@ export default function ForgingModules() {
             </tbody></table></div>
           {energy.costliestBatch && <p className="muted">Most expensive batch (energy):
             {energy.costliestBatch.batchNumber} — {money(energy.costliestBatch.energyCost)}</p>}
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "wages" && (
-        <div className="mt">
-          <h3>Piece-rate monthly summary ({month}) — QC-passed pieces only</h3>
+export function Wages() {
+  const { db, act, saving, user, isManager, done, money, note } = useSection();
+  const month = todayISO().slice(0, 7);
+  const wages = useMemo(() => pieceRateMonthly(db, month), [db, month]);
+  return (
+    <section className="card mt">
+          <h2>Piece-rate wages, {month}</h2>
+            <p className="muted">Only pieces that passed quality are counted.</p>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Operator</th><th>Good pc</th><th>Reject</th><th>Days</th>
               <th>Amount</th><th>Advance</th><th>Payable</th></tr></thead>
@@ -348,11 +253,17 @@ export default function ForgingModules() {
             if ("error" in r) return r.error;
           }), "Wages draft created — approve it in Accounts to make payment.")}>
             Create Monthly Wages Draft {isManager ? "" : "(Manager)"}</button>
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "scrap" && (
-        <div className="mt">
-          <h3>Scrap</h3>
+export function ScrapSale() {
+  const { db, act, saving, user, isManager, done, money, note } = useSection();
+  const scrap = useMemo(() => scrapSaleReport(db), [db]);
+  const [ss, setSs] = useState({ scrapItemId: "", customerId: "", qtyKg: "", ratePerKg: "", vehicle: "", km: "" });
+  return (
+    <section className="card mt">
+          <h2>Scrap</h2>
           <dl className="job-facts">
             <div><dt>Made in production</dt><dd>{scrap.generatedKg} kg</dd></div>
             <div><dt>Sold</dt><dd>{scrap.soldKg} kg{isManager ? `, ${money(scrap.income)}` : ""}</dd></div>
@@ -402,11 +313,17 @@ export default function ForgingModules() {
                 <td>{x.kg} kg</td><td>{money(x.amount)}</td>
                 <td>{x.dispatchId && x.invoiceNumber ? <Link href={`/print/invoice/${x.dispatchId}`}>{x.invoiceNumber}</Link> : x.number}</td></tr>))}</tbody>
           </table></div>}
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "quality" && (
-        <div className="mt">
-          <h3 className="mt">Job-work heat treatment + ITC-04</h3>
+export function HeatTreatmentWork() {
+  const { db, act, saving, user, done, money, outputItems, itemOptions, note } = useSection();
+  const itc = useMemo(() => itc04Report(db), [db]);
+  const [ht, setHt] = useState({ partyName: "", itemId: "", qty: "", weightKg: "", process: "Hardening + Tempering", ratePerKg: "14", expected: "", returnId: "", returnQty: "", returnKg: "" });
+  return (
+    <section className="card mt">
+          <h2>Heat treatment outside</h2>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Challan</th><th>Party</th><th>Process</th><th>Sent</th>
               <th>Returned</th><th>Pending</th><th>Overdue Days</th><th>Charges</th></tr></thead>
@@ -465,8 +382,22 @@ export default function ForgingModules() {
               if ("error" in r) return r.error;
             }), "Return recorded — pending figures updated.")}>
             Record Return</button>
-          <h3 className="mt">PPAP documents</h3>
+          
+          {note}
+    </section>);
+}
+
+export function Ppap() {
+  const { db, act, saving, user, done, outputItems, itemOptions, customers, note } = useSection();
+  const [ops, setOps] = useState({ customerId: "", ppapItemId: "", ppapDoc: "Control Plan", ppapStatus: "Ready" });
+  const ppap = ops.ppapItemId ? ppapChecklist(db, ops.ppapItemId, ops.customerId || undefined) : null;
+  return (
+    <section className="card mt">
+          <h2>PPAP documents</h2>
           <div className="form-grid mt">
+            {customers.length > 0 && <Field label="Customer"><select value={ops.customerId}
+              onChange={(e) => setOps({ ...ops, customerId: e.target.value })}>
+              <option value="">Select</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
             <Field label="Part / item"><select value={ops.ppapItemId}
               onChange={(e) => setOps({ ...ops, ppapItemId: e.target.value })}>
               <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
@@ -479,7 +410,7 @@ export default function ForgingModules() {
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
             const r = addPpapDoc(d, {
-              itemId: ops.ppapItemId, customerId: d.customers[0]?.id,
+              itemId: ops.ppapItemId, customerId: ops.customerId || undefined,
               docType: ops.ppapDoc,
               status: ops.ppapStatus as "Pending" | "Ready" | "Submitted" | "Approved",
               createdBy: user?.username,
@@ -495,11 +426,16 @@ export default function ForgingModules() {
                   : r.expiryDate || "-"}</td></tr>))}
             </tbody></table>
             <p className="muted">PPAP {ppap.ready}/{ppap.total} ready ({ppap.completePct}%)</p></div>}
-        </div>)}
+          {note}
+    </section>);
+}
 
-      {tab === "ops" && (
-        <div className="mt">
-          <h3 className="mt">Weighbridge slip</h3>
+export function Weighbridge() {
+  const { db, act, saving, user, done, note } = useSection();
+  const [ops, setOps] = useState({ vehicle: "", grossKg: "", tareKg: "", invoiceKg: "" });
+  return (
+    <section className="card mt">
+          <h2>Weighbridge slip</h2>
           <div className="form-grid mt">
             <Field label="Vehicle"><input value={ops.vehicle}
               onChange={(e) => setOps({ ...ops, vehicle: e.target.value })} /></Field>
@@ -527,9 +463,21 @@ export default function ForgingModules() {
                 <td><Badge tone={o.status === "Matched" ? "green" : "red"}>
                   {String(o.data.differenceKg ?? 0)} kg</Badge></td></tr>))}
             </tbody></table></div>
+          {note}
+    </section>);
+}
 
-          <h3 className="mt">Transporter / freight — payable {money(freight.totalPayable)}</h3>
+export function Freight() {
+  const { db, act, saving, user, done, money, note } = useSection();
+  const freight = useMemo(() => freightReport(db), [db]);
+  const [ops, setOps] = useState({ dispatch: "", transporter: "", freightKg: "", freightAmount: "", tdsRate: "1" });
+  return (
+    <section className="card mt">
+          <h2>Freight, {money(freight.totalPayable)} to pay</h2>
           <div className="form-grid mt">
+            <Field label="Dispatch note"><select value={ops.dispatch}
+              onChange={(e) => setOps({ ...ops, dispatch: e.target.value })}>
+              <option value="">Select</option>{db.dispatches.slice(0, 50).map((d) => <option key={d.id} value={d.number}>{d.number}, {d.vehicle}</option>)}</select></Field>
             <Field label="Transporter"><input value={ops.transporter}
               onChange={(e) => setOps({ ...ops, transporter: e.target.value })} /></Field>
             <Field label="Weight kg"><input type="number" value={ops.freightKg}
@@ -543,16 +491,25 @@ export default function ForgingModules() {
             const r = recordFreight(d, {
               transporter: ops.transporter, weightKg: +ops.freightKg,
               freightAmount: +ops.freightAmount, tdsRate: +ops.tdsRate,
-              paidBy: "Us", createdBy: user?.username,
+              paidBy: "Us", dispatchNumber: ops.dispatch || undefined, createdBy: user?.username,
             });
             if ("error" in r) return r.error;
           }), "Freight recorded — payable after TDS deduction is in the accounting draft.")}>
             Record Freight</button>
           <p className="muted">{freight.byTransporter.map((t) =>
             `${t.transporter}: ${t.trips} trips, payable ${money(t.payable)}`).join(" · ")}</p>
+          {note}
+    </section>);
+}
 
-          <h3 className="mt">Tool room — issued {tools.issued.length} ·
-            calibration due {tools.calibrationDue.length}</h3>
+export function ToolRoom() {
+  const { db, act, saving, user, done, note } = useSection();
+  const tools = useMemo(() => toolRoomReport(db), [db]);
+  const [ops, setOps] = useState({ toolCode: "", toolName: "", rack: "", issueTo: "" });
+  return (
+    <section className="card mt">
+          <h2>Tool room — issued {tools.issued.length} ·
+            calibration due {tools.calibrationDue.length}</h2>
           <div className="table-wrap mt"><table>
             <thead><tr><th>Tool</th><th>Rack</th><th>Status</th><th>Issued To</th><th>Use count</th></tr></thead>
             <tbody>{tools.tools.map((t) => (
@@ -588,9 +545,26 @@ export default function ForgingModules() {
               const r = returnTool(d, ops.toolCode);
               if ("error" in r) return r.error;
             }), "Tool returned.")}>Return Tool</button>
+          {note}
+    </section>);
+}
 
-          <h3 className="mt">Export packing</h3>
+export function ExportPacking() {
+  const { db, act, saving, user, done, item, outputItems, itemOptions, customers, note } = useSection();
+  const [ops, setOps] = useState({ customerId: "", expItemId: "", expPieces: "", perBox: "50", perPallet: "12", boxTare: "1.2", palletTare: "18" });
+  const expCalc = exportPackingCalc({
+    pieces: +ops.expPieces || 0, piecesPerBox: +ops.perBox || 1,
+    boxesPerPallet: +ops.perPallet || 1,
+    netWeightPerPieceKg: item(ops.expItemId)?.weightPerPieceKg ?? 0,
+    boxTareKg: +ops.boxTare || 0, palletTareKg: +ops.palletTare || 0,
+  });
+  return (
+    <section className="card mt">
+          <h2>Export packing</h2>
           <div className="form-grid mt">
+            {customers.length > 0 && <Field label="Customer"><select value={ops.customerId}
+              onChange={(e) => setOps({ ...ops, customerId: e.target.value })}>
+              <option value="">Select</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
             <Field label="Item"><select value={ops.expItemId}
               onChange={(e) => setOps({ ...ops, expItemId: e.target.value })}>
               <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
@@ -611,7 +585,7 @@ export default function ForgingModules() {
           </div>
           <button className="btn mt" disabled={saving} onClick={() => done(act((d) => {
             const r = recordExportPacking(d, {
-              itemId: ops.expItemId, customerId: d.customers[0]?.id,
+              itemId: ops.expItemId, customerId: ops.customerId || undefined,
               pieces: +ops.expPieces, piecesPerBox: +ops.perBox,
               boxesPerPallet: +ops.perPallet,
               netWeightPerPieceKg: item(ops.expItemId)?.weightPerPieceKg ?? 0,
@@ -630,36 +604,6 @@ export default function ForgingModules() {
                 <td>{pl.pieces}</td><td>{pl.boxes}</td><td>{pl.pallets}</td>
                 <td>{pl.netKg} kg</td><td>{pl.grossKg} kg</td></tr>;
             })}</tbody></table></div>
-
-          <h3 className="mt">Customer-wise grade rate {isManager ? "" : "(Manager)"}</h3>
-          <div className="form-grid mt">
-            <Field label="Customer"><select value={cr.customerId} disabled={!isManager}
-              onChange={(e) => setCr({ ...cr, customerId: e.target.value })}>
-              <option value="">Select</option>
-              {db.customers.filter((c) => !c.deleted).map((c) =>
-                <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-            <Field label="Item"><select value={cr.itemId}
-              onChange={(e) => setCr({ ...cr, itemId: e.target.value })}>
-              <option value="">Select</option>{itemOptions(outputItems)}</select></Field>
-            <Field label="Grade"><select value={cr.gradeId}
-              onChange={(e) => setCr({ ...cr, gradeId: e.target.value })}>
-              <option value="">Select</option>
-              {grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
-            <Field label="Rate ₹/piece"><input type="number" value={cr.rate}
-              onChange={(e) => setCr({ ...cr, rate: e.target.value })} /></Field>
-          </div>
-          {cr.customerId && cr.itemId && cr.gradeId && (
-            <p className="muted">Current rate: {money(customerGradeRate(db, cr.customerId, cr.itemId, cr.gradeId))}/piece</p>)}
-          <button className="btn mt" disabled={saving || !isManager} onClick={() => done(act((d) => {
-            if (!isManager) return "Only the Manager sets customer rates.";
-            const r = setCustomerGradeRate(d, {
-              customerId: cr.customerId, itemId: cr.itemId,
-              gradeId: cr.gradeId, rate: +cr.rate, createdBy: user?.username,
-            });
-            if ("error" in r) return r.error;
-          }), "Customer grade rate set — this rate will apply on bills.")}>
-            Set Rate</button>
-        </div>)}
-    </div>
-  );
+          {note}
+    </section>);
 }

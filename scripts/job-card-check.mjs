@@ -386,5 +386,43 @@ console.log("10. Quality: kuch piece reject, baaki paas, certificate");
   check("bina job card ka lot: test aur certificate", !st.err && Q.certificate(st.db, bt).number === `TC/${bt}`, st.err ?? Q.certificate(st.db, bt).error);
   check("job card ka lot yahan se nahi", /job card/.test(Q.saveTest(clone(r.db), { ...t, lot: b.number }).error ?? ""));
 }
+console.log("Rework, B/C aur scrap ek hi quality entry se");
+{
+  const q = run(start().db, "qc").db, itemId = card(q).itemId, g = (c) => q.grades.find((x) => x.code === c).id, A = data(q).gradeId;
+  const qty = (db, c) => F.gradeStockOf(db, itemId, c).qty, scrapId = data(q).scrapItemId;
+  const split = { ...FULL.qc, rew: 3, [`g_${g("B")}`]: 3, [`g_${g("C")}`]: 1, rej: 1, rejWhy: "Crack" };
+  check("bina wajah ruke", /why/.test(save(q, { ...split, rejWhy: "" }).err ?? ""));
+  check("lot se zyada nahi", /Only 49/.test(save(q, { ...split, rew: 60 }).err ?? ""));
+  check("adhoora piece nahi", /whole/.test(save(q, { ...split, rew: 1.5 }).err ?? ""));
+  check("A grade mein reject nahi", /rejected pieces/.test(save(q, { ...split, [`g_${A}`]: 1 }).err ?? ""));
+  const r = save(q, split), db = r.db;
+  check("49 = 41 A, 3 rework, 3 B, 1 C, 1 scrap", !r.err && J.goodOf(data(db), 50) === 41 && qty(db, A) - qty(q, A) === 41 && qty(db, g("B")) - qty(q, g("B")) === 3 && qty(db, g("C")) - qty(q, g("C")) === 1 && J.reworkOpen(data(db)) === 3, r.err);
+  check("scrap sirf 1 piece ka", Math.abs(F.itemStockOf(db, scrapId) - F.itemStockOf(q, scrapId) - 2.8) < 0.01);
+  const b = db.forgingBatches.find((x) => x.jobCard === "JC-001"), each = (c) => { const o = b.outputs.find((x) => x.gradeId === c); return o.value / o.qty; };
+  check("B/C ki keemat A se kam", each(g("B")) < each(A) && each(g("C")) < each(A), JSON.stringify(b.outputs));
+  check("rework ki lagat WIP mein", jobWip(db, "JC-001") > 0 && wipSummary(db).jobs >= 1, jobWip(db, "JC-001"));
+  check("Store Keeper bhi bhar sake", !save(q, split, "store_keeper").err, save(q, split, "store_keeper").err);
+  const sp = J.steelSplit(card(db));
+  check("steel ka hisaab poora", Math.abs(sp.parts.reduce((t, x) => t + x.kg, 0) - sp.kg) < 0.01, JSON.stringify(sp));
+  const hack = (fn) => { const n = clone(q); J.saveStage(n, "JC-001", split, "t"); fn(n); return validateTransition(jsonb(clone(q)), n, "manager"); };
+  check("B ko chupke se A banana", !!hack((n) => { const e = n.gradeStock.filter((x) => x.gradeId === g("B")).at(-1); e.gradeId = A; }));
+  check("rework chhupana", !!hack((n) => { delete data(n).qc.rew; }));
+
+  const back = (from, x, role) => step(from, (d) => J.saveRework(d, "JC-001", { good: 2, rej: 1, rejWhy: "Crack", by: "Harpreet", ...x }, "t"), role);
+  check("rework ka hisaab poora hona chahiye", /not accounted/.test(back(db, { good: 1 }).err ?? "") && /Only 3/.test(back(db, { good: 5 }).err ?? ""));
+  const early = back(db);
+  check("packing se pehle aaye to lot mein jude", !early.err && J.goodOf(data(early.db), 50) === 43 && qty(early.db, A) - qty(q, A) === 43, early.err);
+  check("rework band hote hi WIP zero", Math.abs(jobWip(early.db, "JC-001")) < 0.02, jobWip(early.db, "JC-001"));
+  check("dobara wapas nahi", /No pieces/.test(back(early.db).err ?? ""));
+  const sent = run(db, "done", { disp: { qty: 41, why: "Rest in rework" } });
+  check("41 bhej diye, rework baad mein stock mein", !sent.err && data(sent.db).disp.qty === 41, sent.err);
+  const late = back(sent.db, {}, "store_keeper");
+  check("band card par bhi rework wapas, 2 A stock mein", !late.err && qty(late.db, A) - qty(sent.db, A) === 2 && !data(late.db).rw.joined && Math.abs(jobWip(late.db, "JC-001")) < 0.02, late.err);
+  const v = late.db.vouchers.filter((x) => x.source === "JobRework");
+  check("rework ki entry barabar aur ek", v.length === 1 && Math.abs(v[0].lines.reduce((t, l) => t + l.debit - l.credit, 0)) < 0.01);
+  const sum = Q.sortSummary(late.db);
+  check("quality report: 3 gaye, 2 bache, 2 scrap", sum.rework === 3 && sum.saved === 2 && sum.open === 0 && sum.scrap === 2, JSON.stringify(sum));
+  check("reject report rework se bache ko nahi ginta", Q.rejectSummary(late.db, "reason").pieces === 1 + 4 + 1 + 1, JSON.stringify(Q.rejectSummary(late.db, "reason")));
+}
 console.log(`\nJob card: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

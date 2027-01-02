@@ -14,13 +14,28 @@ import { useFilterParam, useQueryParam, scrollToId } from "@/lib/use-filter";
 import FilterBanner from "@/components/FilterBanner";
 import FirmSelect from "@/components/FirmSelect";
 import InvoicePanel from "@/components/InvoicePanel";
+import PageTabs from "@/components/PageTabs";
+import SalesReturns from "@/components/SalesReturns";
+import { ExportPacking, Freight, ScrapSale, Weighbridge } from "@/components/ForgingSections";
 import { agreedRate, orderLineFor } from "@/lib/billing";
 import { stampFirm } from "@/lib/firms";
 import { holdProblem } from "@/lib/lot-hold";
-import { dataOf, jobCards } from "@/lib/job-card";
-import { applyPacking, gradeLabel, gradeStockOf } from "@/lib/forging";
+import { dataOf, jobCards, packedLeft } from "@/lib/job-card";
+import { applyPacking, gradeLabel, gradeStockOf, gradeUnitCost, packingRuleFor } from "@/lib/forging";
 
 export default function DispatchPage() {
+  const { role } = useStore();
+  return <PageTabs title="Dispatch" tabs={[
+    { key: "dispatch", label: "Dispatch", view: <Dispatch /> },
+    { key: "returns", label: "Sales return", view: <SalesReturns /> },
+    { key: "scrap", label: "Scrap sale", view: <ScrapSale /> },
+    { key: "weighbridge", label: "Weighbridge", view: <Weighbridge /> },
+    { key: "freight", label: "Freight", view: <Freight />, show: role !== "store_keeper" },
+    { key: "export", label: "Export packing", view: <ExportPacking /> },
+  ]} />;
+}
+
+function Dispatch() {
   const { db, act, role, saving } = useStore();
   const isManager = role === "manager";
   const [err, setErr] = useState<string | null>(null);
@@ -39,7 +54,11 @@ export default function DispatchPage() {
   const [f, setF] = useState({ customerId: "", orderNumber: "", transporter: "", lrNumber: "", vehicle: "", firmId: "",
     salesOrderId: "", ewayDistanceKm: "", transporterId: "" });
   const [serials, setSerials] = useState<string[]>([]);
-  const [spare, setSpare] = useState({ itemId: "", qty: "", gradeId: "" });
+  const [spare, setSpare] = useState({ itemId: "", qty: "", gradeId: "", boxes: "" });
+  const packed = spare.itemId ? packedLeft(db, spare.itemId, spare.gradeId || undefined) : 0;
+  /** Job card par band ho chuka maal: dabba dobara stock se nahi nikalta. */
+  const inBoxes = spare.boxes ? spare.boxes === "yes" : packed > 0 && +spare.qty <= packed;
+  const graded = (db.gradeStock ?? []).some((e) => e.itemId === spare.itemId);
   const inStockUnits = db.finishedUnits.filter((u) => u.status === "In Stock");
   const toggleSerial = (s: string) =>
     setSerials(serials.includes(s) ? serials.filter((x) => x !== s) : [...serials, s]);
@@ -89,6 +108,7 @@ export default function DispatchPage() {
       if (!it) return "Spare item not found.";
       if (stockOf(d, it.id) < +spare.qty)
         return `Not enough stock of ${it.name}: available ${stockOf(d, it.id)} ${it.unit}.`;
+      if (graded && !spare.gradeId) return `Choose the grade of ${it.name}.`;
       // Forging grade chuna ho to usi grade stock se katega.
       if (spare.gradeId && gradeStockOf(d, it.id, spare.gradeId).qty < +spare.qty)
         return `${gradeLabel(d, spare.gradeId)} stock is insufficient: ${gradeStockOf(d, it.id, spare.gradeId).qty} available.`;
@@ -104,7 +124,7 @@ export default function DispatchPage() {
     const number = nextNumber(d, "DSP");
     // Packing bori counting + grade stock out — dispatch se interconnected.
     for (const line of lines) {
-      const packing = applyPacking(d, line.itemId, line.qty, number);
+      const packing = inBoxes && line.itemId === spare.itemId && !line.serials.length ? { bags: 0, packingItemId: undefined } : applyPacking(d, line.itemId, line.qty, number);
       if ("error" in packing) return packing.error;
       line.packingQty = packing.bags || undefined;
       line.packingItemId = packing.packingItemId;
@@ -114,7 +134,7 @@ export default function DispatchPage() {
           id: uid(), date: todayISO(), itemId: line.itemId, gradeId: line.gradeId,
           docNumber: number, type: "Dispatch", qtyIn: 0, qtyOut: line.qty,
           weightInKg: 0, weightOutKg: line.weightKg ?? 0,
-          valueRate: (d.grades ?? []).find((g) => g.id === line.gradeId)?.valueRate ?? 0,
+          valueRate: Math.round(gradeUnitCost(d, line.itemId, line.gradeId) * 100) / 100,
           note: `${number} dispatch ${gradeLabel(d, line.gradeId)}`,
         });
       }
@@ -158,7 +178,7 @@ export default function DispatchPage() {
     });
     done(e, "Dispatch note created — finished stock reduced. Now click Create Invoice in the list below.");
     if (e) return; // galti par form bhara rahe
-    setSerials([]); setSpare({ itemId: "", qty: "", gradeId: "" }); setRates({});
+    setSerials([]); setSpare({ itemId: "", qty: "", gradeId: "", boxes: "" }); setRates({});
     setF({ customerId: "", orderNumber: "", transporter: "", lrNumber: "", vehicle: "", firmId: "",
       salesOrderId: "", ewayDistanceKm: "", transporterId: "" });
   };
@@ -205,62 +225,12 @@ export default function DispatchPage() {
     }), "E-way bill number saved. An alert will appear in Owner Control before the validity expires.");
   };
 
-  /* Sales return */
-  const [sr, setSr] = useState({ customerId: "", itemId: "", qty: "1", serial: "", reason: "" });
-  const createSalesReturn = () => done(act((d) => {
-    if (!isManager) return "Only the Manager records sales returns (the Manager selects the customer).";
-    if (!d.customers.some((c) => c.id === sr.customerId)) return "Select the customer.";
-    const it = d.items.find((i) => i.id === sr.itemId);
-    if (!it || +sr.qty <= 0) return "Select item and quantity.";
-    if (sr.serial.trim()) {
-      const u0 = d.finishedUnits.find((x) => x.serial === sr.serial.trim().toUpperCase());
-      if (!u0 || u0.status !== "Dispatched") return `Serial ${sr.serial} is not dispatched — a sales return is not possible.`;
-      if (u0.customerId !== sr.customerId) return `Serial ${sr.serial} was dispatched to another customer.`;
-      if (u0.itemId !== it.id) return `The item for serial ${sr.serial} does not match.`;
-    }
-    const number = nextNumber(d, "SRET");
-    d.salesReturns.unshift({
-      id: uid(), number, date: todayISO(), customerId: sr.customerId, itemId: it.id,
-      qty: +sr.qty, serial: sr.serial.trim().toUpperCase() || undefined,
-      reason: sr.reason || "Customer return", status: "Inspection",
-      dispatchId: sr.serial.trim()
-        ? d.dispatches.find((x) => x.lines.some((l) => l.serials.includes(sr.serial.trim().toUpperCase())))?.id
-        : undefined,
-      firmId: sr.serial.trim()
-        ? d.dispatches.find((x) => x.lines.some((l) => l.serials.includes(sr.serial.trim().toUpperCase())))?.firmId
-        : undefined,
-      firmSnapshot: sr.serial.trim()
-        ? d.dispatches.find((x) => x.lines.some((l) => l.serials.includes(sr.serial.trim().toUpperCase())))?.firmSnapshot
-        : undefined,
-    });
-    if (sr.serial.trim()) {
-      const u = d.finishedUnits.find((x) => x.serial === sr.serial.trim().toUpperCase());
-      if (u) u.status = "Returned - Inspection";
-    }
-  }), "Sales return recorded — goods go to INSPECTION first, stock is not added yet.");
-
-  const decideReturn = (id: string, decision: "To Stock" | "To Rework" | "Scrapped") =>
-    done(act((d) => {
-      if (role === "purchase") return "Purchase role cannot decide sales returns.";
-      const r = d.salesReturns.find((x) => x.id === id);
-      if (!r || r.status !== "Inspection") return "This return is not waiting for inspection.";
-      r.status = decision;
-      const u = r.serial ? d.finishedUnits.find((x) => x.serial === r.serial) : undefined;
-      if (decision === "To Stock") {
-        addLedger(d, r.itemId, r.number, "Sales Return", r.qty, 0, `Inspection passed — ${customer(r.customerId)}`);
-        if (u) { u.status = "In Stock"; u.customerId = undefined; u.dispatchId = undefined; u.dispatchDate = undefined; }
-      }
-      if (decision === "To Rework" && u) u.status = "Rework";
-    }), decision === "To Stock" ? "Inspection passed — stock added back."
-      : decision === "To Rework" ? "Sent to rework — stock not added." : "Scrapped — stock not added.");
-
   const jobOf = (dsp: string) => jobCards(db).find((j) => dataOf(j).disp?.dsp === dsp)?.number;
   const notInvoiced = db.dispatches.filter((d) => !d.invoiced);
   const shownDispatches = filter === "not-invoiced" ? notInvoiced : db.dispatches;
 
   return (
     <>
-      <h1>Dispatch &amp; Sales Return</h1>
       <p className="sub">The dispatch note is proof of sale. Create the GST tax invoice from the same row, then print it and download the e-way file. <b>The e-way bill is not generated here</b> — the file
         carries the invoice figures, and the bill is generated by uploading it on the NIC portal (ewaybillgst.gov.in). One-click fully automatic e-way bill generation is a custom feature.
         An e-way bill is mandatory for dispatches above ₹50,000.</p>
@@ -269,8 +239,8 @@ export default function DispatchPage() {
       {presetSerial && isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is selected for dispatch — enter the customer and order number to create the dispatch note.</div>}
       {presetSerial && !isManager && <div className="alert alert-info">Machine <strong>{presetSerial}</strong> is ready for dispatch — the Manager will create the dispatch note.</div>}
 
-      {!isManager && <div className="alert alert-info">Dispatch notes and sales returns are created by the <b>Manager</b>. You can view the dispatch list, attach photos and give sales-return inspection decisions.</div>}
-      {isManager && <div className="grid grid-2">
+      {!isManager && <div className="alert alert-info">Dispatch notes are created by the <b>Manager</b>. You can see the list and attach photos.</div>}
+      {isManager && <>
         <section className="card" id="dispatch-form">
           <h2>New Dispatch Note</h2>
           <div className="form-grid">
@@ -303,9 +273,9 @@ export default function DispatchPage() {
                 onChange={() => toggleSerial(u.serial)} />
               <span><strong>{u.serial}</strong> — {item(u.itemId)?.name}</span>
             </label>))}
-          <h3 className="mt">Or dispatch spare / sub-assembly (no serial)</h3>
+          <h3 className="mt">Or dispatch pieces without a serial number</h3>
           <div className="form-grid">
-            <Field label="Spare Item"><select value={spare.itemId} onChange={(e) => setSpare({ ...spare, itemId: e.target.value })}>
+            <Field label="Spare Item"><select value={spare.itemId} onChange={(e) => setSpare({ ...spare, itemId: e.target.value, gradeId: "", boxes: "" })}>
               <option value="">Select item…</option>
               {db.items.filter((i) => i.category === "Semi-Finished" || i.category === "Finished Good"
                 || (db.salesOrders ?? []).find((o) => o.id === f.salesOrderId)?.lines.some((l) => l.itemId === i.id))
@@ -316,6 +286,8 @@ export default function DispatchPage() {
               {(db.grades ?? []).filter((g) => !g.deleted).map((g) => <option key={g.id} value={g.id}>
                 {g.name}{spare.itemId ? ` (grade stock ${gradeStockOf(db, spare.itemId, g.id).qty})` : ""}</option>)}
             </select></Field>
+            {spare.itemId && packingRuleFor(db, spare.itemId) && <Field label="Already in boxes?"><select value={inBoxes ? "yes" : "no"} onChange={(e) => setSpare({ ...spare, boxes: e.target.value })}>
+              <option value="no">No, take boxes from the store</option><option value="yes">Yes, packed on the job card</option></select></Field>}
             {needRate.map((p) => <Field key={p.itemId} label={`Sale Rate — ${item(p.itemId)?.name} (₹, excl. GST) *`}>
               <input type="number" inputMode="decimal" min="0" step="0.01" value={rates[p.itemId] ?? suggested(p.itemId, p.gradeId)}
                 onChange={(e) => setRates({ ...rates, [p.itemId]: e.target.value })} /></Field>)}
@@ -323,53 +295,7 @@ export default function DispatchPage() {
           <button className="btn" disabled={saving} onClick={createDispatch}>{saving ? "Please wait…" : "Create Dispatch Note"}</button>
         </section>
 
-        <section className="card">
-          <h2>Sales Return (customer sent goods back)</h2>
-          <div className="form-grid">
-            <Field label="Customer"><select value={sr.customerId} onChange={(e) => setSr({ ...sr, customerId: e.target.value })}>
-              <option value="">Select customer…</option>
-              {db.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-            <Field label="Item"><select value={sr.itemId} onChange={(e) => setSr({ ...sr, itemId: e.target.value })}>
-              <option value="">Select item…</option>
-              {db.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></Field>
-            <Field label="Quantity"><input type="number" inputMode="decimal" min="0" value={sr.qty} onChange={(e) => setSr({ ...sr, qty: e.target.value })} /></Field>
-            <Field label="Serial Number (if machine)"><input value={sr.serial} onChange={(e) => setSr({ ...sr, serial: e.target.value })} /></Field>
-            <Field label="Reason"><input value={sr.reason} onChange={(e) => setSr({ ...sr, reason: e.target.value })} /></Field>
-          </div>
-          <button className="btn" disabled={saving} onClick={createSalesReturn}>{saving ? "Please wait…" : "Record Sales Return"}</button>
-          <div className="table-wrap mt"><table>
-            <thead><tr><th>Return</th><th>Customer / Item</th><th>Status</th><th>Inspection Decision</th></tr></thead>
-            <tbody>{db.salesReturns.map((r) => (
-              <tr key={r.id}><td><strong>{r.number}</strong><div className="muted">{fmtDate(r.date)}{r.createdBy ? ` · @${r.createdBy}` : ""}</div></td>
-                <td>{customer(r.customerId)}<div className="muted">{item(r.itemId)?.name} × {r.qty}{r.serial ? ` · S/N ${r.serial}` : ""} · {r.reason}</div></td>
-                <td><Badge tone={r.status === "Inspection" ? "amber" : r.status === "To Stock" ? "green" : "red"}>{r.status}</Badge></td>
-                <td><PhotoAttach docType="sales_return" docId={r.id} label="Inspection photo" />
-                  {r.status === "Inspection" && <span className="flex">
-                  <button className="btn btn-sm" onClick={() => decideReturn(r.id, "To Stock")}>To Stock</button>
-                  <button className="btn btn-sm btn-ghost" onClick={() => decideReturn(r.id, "To Rework")}>Rework</button>
-                  <button className="btn btn-sm btn-danger" onClick={() => decideReturn(r.id, "Scrapped")}>Scrap</button></span>}</td></tr>))}
-            </tbody></table></div>
-          {db.salesReturns.length === 0 && <p className="muted">No sales return yet.</p>}
-        </section>
-      </div>}
-
-      {!isManager && db.salesReturns.length > 0 && (
-        <section className="card mt">
-          <h2>Sales Return — Inspection</h2>
-          <div className="table-wrap"><table>
-            <thead><tr><th>Return</th><th>Item</th><th>Status</th><th>Inspection Decision</th></tr></thead>
-            <tbody>{db.salesReturns.map((r) => (
-              <tr key={r.id}><td><strong>{r.number}</strong><div className="muted">{fmtDate(r.date)}</div></td>
-                <td>{item(r.itemId)?.name} × {r.qty}{r.serial ? <div className="muted">S/N {r.serial} · {r.reason}</div> : <div className="muted">{r.reason}</div>}</td>
-                <td><Badge tone={r.status === "Inspection" ? "amber" : r.status === "To Stock" ? "green" : "red"}>{r.status}</Badge></td>
-                <td><PhotoAttach docType="sales_return" docId={r.id} label="Inspection photo" />
-                  {r.status === "Inspection" && role === "store_keeper" && <span className="flex">
-                  <button className="btn btn-sm" onClick={() => decideReturn(r.id, "To Stock")}>To Stock</button>
-                  <button className="btn btn-sm btn-ghost" onClick={() => decideReturn(r.id, "To Rework")}>Rework</button>
-                  <button className="btn btn-sm btn-danger" onClick={() => decideReturn(r.id, "Scrapped")}>Scrap</button></span>}</td></tr>))}
-            </tbody></table></div>
-        </section>
-      )}
+      </>}
 
       {isManager && panelId && <InvoicePanel key={panelId} dispatchId={panelId}
         onClose={() => setPanelId(null)} onDone={done} />}

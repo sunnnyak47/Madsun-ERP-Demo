@@ -536,7 +536,7 @@ export function controlTower(db: DB, today = todayISO()): TowerRow[] {
     detail: burning.rows.filter((r) => r.overTarget)
       .map((r) => `${r.batchNumber} ${r.burningPct}%`).join(" · "),
     value: burning.totalLossValue, days: 0,
-    href: "/forging", action: "Burning report", tone: "amber",
+    href: "/reports?tab=burning", action: "Burning report", tone: "amber",
   });
 
   const toneRank = { red: 0, amber: 1, green: 2 } as const;

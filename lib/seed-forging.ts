@@ -6,10 +6,10 @@ import {
 import { saveBill, samePartyWork, type BillType } from "./bills.ts";
 import { ensureGrades, itemStockOf, recordGradeSale } from "./forging.ts";
 import {
-  addDie, addTool, dieStatus, issueTool, pieceRateWagesDraft, recordFreight, recordFuelEntry, recordHeatLot, recordPowerEntry, recordScrapSale,
+  setCustomerGradeRate, addDie, addTool, dieStatus, issueTool, pieceRateWagesDraft, recordFreight, recordFuelEntry, recordHeatLot, recordPowerEntry, recordScrapSale,
 } from "./forging-modules.ts";
 import { runJobAccounts } from "./job-accounts.ts";
-import { closeJob, createJob, dataOf, heatTreatAgain, jobByNumber, openOrderLines, saveStage, stageCalc, type Input } from "./job-card.ts";
+import { closeJob, createJob, dataOf, heatTreatAgain, jobByNumber, openOrderLines, reworkOpen, saveRework, saveStage, stageCalc, type Input } from "./job-card.ts";
 import { heatBalance } from "./lot-hold.ts";
 import { saveChemistry } from "./quality.ts";
 import { doService, openRepair, planService, receiveDie, sendDie, servicesOf, startMachine, stopMachine } from "./shop-floor.ts";
@@ -203,6 +203,7 @@ function build(today: string): DB {
     db.gradeStock.push({ id: "gs-open-" + key, date: start, itemId: item.id, gradeId: gradeA, docNumber: "OPEN-001", type: "Opening Stock", qtyIn: p.opening, qtyOut: 0,
       weightInKg: r2(p.opening * p.piece), weightOutKg: 0, valueRate: item.rate, note: "Opening stock" });
     must(addDie(db, { code: `D-${p.code}`, name: `${p.name} forging die`, itemId: item.id, lifeShots: p.life, cost: p.die, currentShots: Math.round(p.life * rnd(0.12, 0.4) / 50) * 50 }));
+    for (const [g, part] of [["grade-b", 0.6], ["grade-c", 0.4]] as const) must(setCustomerGradeRate(db, { itemId: item.id, gradeId: g, rate: Math.round(p.sale * part), createdBy: "Manager" }));
     db.packingRules.push({ id: "pr-" + key, itemId: item.id, packingItemId: byCode(p.box).id, piecesPerPack: p.per, ratePerPack: 0, active: true });
     db.boms.push({ id: "bom-" + key, itemId: item.id, note: "Per piece", lines: [
       { itemId: byCode(p.steel).id, qtyPerUnit: p.cut, kind: "Consumption" }, { itemId: byCode("SCRAP-MS").id, qtyPerUnit: r2(p.cut * 0.988 - p.piece), kind: "Byproduct" }] });
@@ -353,7 +354,9 @@ function build(today: string): DB {
     on(backOn, () => { const q = cur().ht!.qty; stage({ back: q - (twist === "short" ? 6 : 0), rate: "", why: "6 pieces damaged in the furnace basket, party has agreed" }); });
     const lo = p.test.lo, hi = p.test.hi, test = (fail: boolean, crack = false) => stage({
       tested: int(8, 14), read: fail && !crack ? lo - (p.test.unit === "HRC" ? 4 : 22) : lo + int(1, 2), high: fail && !crack ? lo - 1 : hi - int(1, 2),
-      crack: crack ? "Crack found" : "No crack", method: x.i % 2 ? "MPI (magnetic)" : "By eye", size: "OK", rej: fail ? 0 : Math.round(planned * rnd(0.002, 0.006)), rejWhy: x.i % 2 ? "Wrong size" : "Handling dent", by: "Quality A" });
+      crack: crack ? "Crack found" : "No crack", method: x.i % 2 ? "MPI (magnetic)" : "By eye", size: "OK", rej: fail ? 0 : Math.round(planned * rnd(0.002, 0.006)),
+      // Har teesre lot mein kuch piece grinding se bach jaate hain, kuch second quality mein bikte hain.
+      ...(!fail && x.i % 3 === 0 ? { rew: 4, "g_grade-b": 3, "g_grade-c": x.i % 2 } : {}), rejWhy: x.i % 2 ? "Wrong size" : "Handling dent", by: "Quality A" });
     let qcOn = backOn + 1;
     if (twist === "failed") { on(qcOn, () => test(true)); continue; }
     if (twist === "scrapped") { on(qcOn, () => test(true, true)); on(qcOn + 2, () => must(closeJob(db, no(), "Rejected", "Quench cracks in the whole lot", "Manager"))); continue; }
@@ -363,6 +366,7 @@ function build(today: string): DB {
       qcOn += 4;
     }
     on(qcOn, () => test(false));
+    if (x.i % 3 === 0) on(qcOn + 4, () => { if (reworkOpen(cur())) must(saveRework(db, no(), { good: 3, rej: 1, rejWhy: "Crack", by: "Quality A" }, "Store")); });
     on(qcOn, () => { if (x.at < -7) stage({ per: p.per, boxItemId: byCode(p.box).id, tare: p.tare }); });
     if (x.at >= -7) on(qcOn + 1, () => stage({ per: p.per, boxItemId: byCode(p.box).id, tare: p.tare }));
     on(qcOn + (x.at >= -7 ? 2 : 1), () => {

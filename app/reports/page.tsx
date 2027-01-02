@@ -4,6 +4,8 @@ import { useStore, stockOf, poPendingQty } from "@/lib/store";
 import { fmtDate, inr, isOpenPO, todayISO } from "@/lib/types";
 import { challanBill } from "@/lib/bills";
 import { Badge, StockCell, statusTone } from "@/components/ui";
+import PageTabs from "@/components/PageTabs";
+import { BurningLoss, Energy } from "@/components/ForgingSections";
 
 import { downloadCSV, downloadXLSX } from "@/lib/xlsx";
 function ExportButtons({ name, rows }: { name: string; rows: () => (string | number)[][] }) {
@@ -13,7 +15,15 @@ function ExportButtons({ name, rows }: { name: string; rows: () => (string | num
   </span>;
 }
 
-export default function Reports() {
+export default function ReportsPage() {
+  return <PageTabs title="Reports" tabs={[
+    { key: "all", label: "Reports", view: <Reports /> },
+    { key: "burning", label: "Burning loss", view: <BurningLoss /> },
+    { key: "energy", label: "Fuel and power", view: <Energy /> },
+  ]} />;
+}
+
+function Reports() {
   const { db, role } = useStore();
   const showValue = role !== "store_keeper";
   const isManager = role === "manager";
@@ -66,7 +76,6 @@ export default function Reports() {
 
   return (
     <>
-      <h1>Reports</h1>
       <p className="sub">Store, production, dispatch and accounts-proof reports. CSV opens directly in Excel.</p>
       <div className="alert alert-info">
         Owner reports — What Is Stuck Today, Money Held Outside, Rate Increases, Idle Money,

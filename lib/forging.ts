@@ -1,13 +1,13 @@
 import type {
   BillCorrection, DB, Dispatch, ForgingBatch, Grade, GradeStockEntry,
-  Gstr2bLine, PackingRule, SalesReturn, Voucher, VoucherLine,
+  Gstr2bLine, PackingRule, Voucher, VoucherLine,
 } from "./types.ts";
-import { todayISO } from "./types.ts";
+import { fmtDate, todayISO } from "./types.ts";
 import {
   accByCode, accById, ensureChart, ensurePartyAccount, gstSplit,
   isInterState, nextVoucherNumber, r2, saleVoucherFor, validateVoucher,
 } from "./accounting.ts";
-import { agreedRate, dispatchBill } from "./billing.ts";
+import { agreedRate, dispatchBill, itemGradeRate } from "./billing.ts";
 import { stampFirm } from "./firms.ts";
 import { heatProblem, holdProblem } from "./lot-hold.ts";
 import { dieProblem, machineProblem } from "./shop-floor.ts";
@@ -38,7 +38,7 @@ import { createDispatchInvoice } from "./sales.ts";
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 export const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
-const nextNum = (db: DB, prefix: string) => {
+export const nextNum = (db: DB, prefix: string) => {
   db.counters[prefix] = (db.counters[prefix] || 0) + 1;
   return `${prefix}-${String(db.counters[prefix]).padStart(3, "0")}`;
 };
@@ -125,10 +125,22 @@ export const itemStockOf = (db: DB, itemId: string) =>
   r3(db.ledger.filter((e) => e.itemId === itemId)
     .reduce((s, e) => s + e.qtyIn - e.qtyOut, 0));
 
-function pushGradeEntry(db: DB, e: Omit<GradeStockEntry, "id">) {
+/** Ek piece ki keemat jis par ye grade stock mein pada hai. */
+export function gradeUnitCost(db: DB, itemId: string, gradeId: string): number {
+  const s = gradeStockOf(db, itemId, gradeId);
+  return (s.qty > 0 ? s.value / s.qty : 0) || db.items.find((i) => i.id === itemId)?.rate || 0;
+}
+/** B/C ke ek piece ki stock keemat: jitne mein bikega, par lagat se zyada kabhi nahi.
+ *  Rate set nahi to kam se kam scrap ka bhaav, taaki stock jhootha bada na dikhe. */
+export function secondValue(db: DB, itemId: string, gradeId: string, cost: number, scrapRate = 0): number {
+  const scrap = scrapRate || (db.items.find((i) => !i.deleted && i.forgingKind === "Scrap")?.rate ?? 0);
+  const worth = itemGradeRate(db, itemId, gradeId) || scrap * (db.items.find((i) => i.id === itemId)?.weightPerPieceKg ?? 0);
+  return worth > 0 ? Math.min(cost, worth) : cost;
+}
+export function pushGradeEntry(db: DB, e: Omit<GradeStockEntry, "id">) {
   db.gradeStock.push({ ...e, id: "gst-" + uid() });
 }
-function pushLedger(db: DB, date: string, itemId: string, docNumber: string,
+export function pushLedger(db: DB, date: string, itemId: string, docNumber: string,
   type: string, qtyIn: number, qtyOut: number, note: string, gradeId?: string) {
   db.ledger.push({
     id: "led-" + uid(), date, itemId, docNumber, type,
@@ -239,7 +251,10 @@ export interface ForgingBatchInput {
   burningLossKg?: number;
   /** Weight farak is % se zyada ho to warning/block (confirmVariance se aage). */
   tolerancePct?: number; confirmVariance?: boolean;
+  /** Dabba bikri ya job card ki packing par kat-ta hai; yahan sirf kaha jaye tabhi. */
   applyPackingRule?: boolean;
+  /** Itne piece rework mein hain: unki lagat bane maal mein nahi jodni. */
+  reworkQty?: number;
   machine?: string; operator?: string; createdBy?: string;
   heatNumber?: string; dieId?: string; shift?: string; furnace?: string;
   /** Job Card number: loha, scrap aur die shots stage par chadh chuke hain. */
@@ -261,17 +276,20 @@ export function weightBalance(input: ForgingBatchInput, pieceWeightKg = 0) {
 }
 
 /** Batch ki lagat grade mein baanto: raw − scrap/dust − burning. Packing alag
- *  expense hai (yahan nahi, warna double). Baant grade valueRate ke wazan se. */
+ *  expense hai (yahan nahi, warna double). B/C apni bikne wali keemat par chadhte
+ *  hain, baaki lagat pehli quality uthati hai. */
 type BatchCost = Pick<ForgingBatch, "issueKg" | "rawRatePerKg" | "scrapKg" | "scrapRatePerKg" |
   "dustKg" | "dustRatePerKg" | "burningLossKg" | "packingCost">;
 const poolOf = (b: BatchCost) => Math.max(0, r2(r2(b.issueKg * b.rawRatePerKg) -
   r2(b.scrapKg * b.scrapRatePerKg) - r2(b.dustKg * b.dustRatePerKg) - r2(b.burningLossKg * b.rawRatePerKg)));
-function costOutputs(db: DB, cost: BatchCost, outputs: Omit<ForgingBatch["outputs"][number], "value">[]) {
-  const pool = poolOf(cost);
-  const weights = outputs.map((o) => {
-    const rate = o.valueRate || gradeById(db, o.gradeId)?.valueRate || 0;
-    return rate > 0 ? o.qty * rate : o.qty;
-  });
+function costOutputs(db: DB, cost: BatchCost, itemId: string, outputs: Omit<ForgingBatch["outputs"][number], "value">[], reworkQty = 0) {
+  const all = outputs.reduce((s, o) => s + o.qty, 0), whole = poolOf(cost);
+  const pool = r2(whole - r2(whole * reworkQty / (all + reworkQty || 1))), each = pool / (all || 1);
+  const second = (o: { gradeId: string }) => !!gradeById(db, o.gradeId)?.isRejection;
+  const firsts = outputs.filter((o) => !second(o)).reduce((s, o) => s + o.qty, 0);
+  const low = outputs.map((o) => (firsts && second(o) ? o.qty * secondValue(db, itemId, o.gradeId, each, cost.scrapRatePerKg) : 0));
+  const rest = pool - low.reduce((s, v) => s + v, 0);
+  const weights = outputs.map((o, i) => (firsts && second(o) ? low[i] : rest * o.qty / (firsts || all || 1)));
   const sum = weights.reduce((s, w) => s + w, 0) || 1;
   let allocated = 0;
   return outputs.map((o, i) => {
@@ -314,7 +332,8 @@ export function priceMaskedBatches(prev: DB, next: DB) {
     b.dustRatePerKg = rate(b.dustItemId);
     const rule = b.packingQty ? packingRuleFor(next, b.outputItemId) : undefined;
     b.packingCost = r2(b.packingQty * (rule?.ratePerPack || rate(b.packingItemId)));
-    b.outputs = costOutputs(next, b, b.outputs.map(({ value: _v, ...o }) => ({ ...o, valueRate: 0 })));
+    const rework = b.jobCard ? (next.forgingOps ?? []).find((o) => o.kind === "JobCard" && o.number === b.jobCard)?.data.qc as { rew?: number } | undefined : undefined;
+    b.outputs = costOutputs(next, b, b.outputItemId, b.outputs.map(({ value: _v, ...o }) => ({ ...o, valueRate: 0 })), rework?.rew);
     for (const e of next.gradeStock ?? []) if (e.docNumber === b.number)
       e.valueRate = b.outputs.find((o) => o.gradeId === e.gradeId)?.valueRate ?? e.valueRate;
     b.journalVoucherId = batchJournal(next, b)?.id;
@@ -386,7 +405,7 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
 
   const totalPieces = outputs.reduce((s, o) => s + o.qty, 0);
   // Packing pehle check karo — bori na ho to poori entry rukegi.
-  const rule = input.applyPackingRule === false ? undefined : packingRuleFor(db, outputItem.id);
+  const rule = input.applyPackingRule ? packingRuleFor(db, outputItem.id) : undefined;
   const bags = rule ? bagsForQty(rule, totalPieces) : 0;
   const packingItem = rule ? db.items.find((i) => i.id === rule.packingItemId) : undefined;
   if (rule && !packingItem) return { error: "Bag item for the packing rule not found." };
@@ -402,10 +421,10 @@ export function postForgingBatch(db: DB, input: ForgingBatchInput):
     issueKg: input.issueKg, rawRatePerKg: rawRate, scrapKg: bal.scrapKg, scrapRatePerKg: scrapRate,
     dustKg: bal.dustKg, dustRatePerKg: dustRate, burningLossKg: bal.burningKg, packingCost,
   };
-  const batchOutputs = costOutputs(db, cost, outputs.map((o) => ({
+  const batchOutputs = costOutputs(db, cost, outputItem.id, outputs.map((o) => ({
     gradeId: o.gradeId, qty: o.qty, weightKg: r3(o.weightKg ?? o.qty * pieceWeight),
     valueRate: o.valueRate ?? 0,
-  })));
+  })), input.reworkQty);
 
   const number = nextNum(db, "FB");
   // Stock movements — raw kam, finished plus (kul), grade partition,
@@ -518,7 +537,7 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
     date, itemId: item.id, gradeId: grade.id, docNumber: number,
     type: grade.isRejection ? "Rejection Resale" : "Grade Sale",
     qtyIn: 0, qtyOut: input.qty, weightInKg: 0, weightOutKg: weightKg,
-    valueRate: grade.valueRate || rate,
+    valueRate: r2(gradeUnitCost(db, item.id, grade.id)),
     note: `${number} ${grade.name} sold to ${customer.name}`,
     createdBy: input.createdBy,
   });
@@ -547,70 +566,6 @@ export function recordGradeSale(db: DB, input: GradeSaleInput):
   return { dispatch, invoice, bags: packing.bags };
 }
 
-/** Rejection/grade maal wapas aaya: stock plus + credit note draft. */
-export function recordGradeReturn(db: DB, input: {
-  date?: string; customerId: string; itemId: string; gradeId: string;
-  qty: number; rate?: number; gstRate?: number; reason: string;
-  dispatchId?: string; createdBy?: string;
-}): { salesReturn: SalesReturn; creditNote?: Voucher } | { error: string } {
-  ensureGrades(db); ensureChart(db);
-  const date = input.date ?? todayISO();
-  const customer = db.customers.find((c) => c.id === input.customerId);
-  const item = db.items.find((i) => i.id === input.itemId);
-  const grade = gradeById(db, input.gradeId);
-  if (!customer || !item || !grade) return { error: "Customer/item/grade not found." };
-  if (!(input.qty > 0)) return { error: "Enter the return qty." };
-  if (!input.reason?.trim()) return { error: "Return reason is compulsory." };
-  const rate = input.rate ?? (grade.saleRate > 0 ? grade.saleRate : item.rate * 1.4);
-  const gstRate = input.gstRate ?? item.gstRate ?? 18;
-  const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
-  const number = nextNum(db, "SRET");
-  pushLedger(db, date, item.id, number, "Sales Return", input.qty, 0,
-    `${grade.name} returned from ${customer.name} — ${input.reason}`, grade.id);
-  pushGradeEntry(db, {
-    date, itemId: item.id, gradeId: grade.id, docNumber: number,
-    type: "Sales Return", qtyIn: input.qty, qtyOut: 0,
-    weightInKg: weightKg, weightOutKg: 0,
-    valueRate: grade.valueRate || rate,
-    note: `${number} ${grade.name} returned — ${input.reason}`,
-    createdBy: input.createdBy,
-  });
-  const salesReturn: SalesReturn = {
-    id: "sret-" + uid(), number, date, customerId: customer.id, itemId: item.id,
-    dispatchId: input.dispatchId, qty: input.qty, reason: input.reason,
-    status: "To Stock", gradeId: grade.id, rate: r2(rate), weightKg,
-    createdBy: input.createdBy,
-  };
-  db.salesReturns.unshift(salesReturn);
-  const party = ensurePartyAccount(db, "Customer", customer.id, customer.name, customer.gst);
-  const firmState = db.firms?.find((f) => f.isDefault)?.stateCode || "03";
-  const g = gstSplit(input.qty * rate, gstRate, isInterState(customer.gst, firmState));
-  const salesAcc = grade.isRejection ? "4005" : "4001";
-  const lines: VoucherLine[] = [
-    L(accId(db, salesAcc), g.taxable, 0, `${grade.name} return ${number}`),
-  ];
-  if (g.cgst) lines.push(L(accId(db, "2101"), g.cgst, 0));
-  if (g.sgst) lines.push(L(accId(db, "2102"), g.sgst, 0));
-  if (g.igst) lines.push(L(accId(db, "2103"), g.igst, 0));
-  lines.push(L(party.id, 0, Math.round(g.total), "Credit to customer"));
-  const roundOff = r2(g.total - Math.round(g.total));
-  if (roundOff > 0) lines.push(L(accId(db, "6008"), 0, roundOff, "Round off"));
-  if (roundOff < 0) lines.push(L(accId(db, "6008"), -roundOff, 0, "Round off"));
-  const creditNote: Voucher = {
-    id: "vch-" + uid(), number: nextVoucherNumber(db, "Credit Note"),
-    type: "Credit Note", date, partyAccountId: party.id,
-    narration: `${number} ${grade.name} return — ${item.name} × ${input.qty} — ${customer.name}`,
-    lines, status: "Draft", source: "GradeReturn", sourceId: salesReturn.id,
-  };
-  if (!validateVoucher(db, creditNote)) db.vouchers.unshift(creditNote);
-  const cogsBack = r2(input.qty * (grade.valueRate || item.rate || 0));
-  if (cogsBack > 0) pushJournalDraft(db, date,
-    `Stock wapas ${number} — ${grade.name} cost reversal`,
-    [L(accId(db, "1203"), cogsBack, 0), L(accId(db, "5002"), 0, cogsBack)],
-    "GradeReturnCOGS", salesReturn.id);
-  return { salesReturn, creditNote };
-}
-
 /** Quality rejection: A se B/C grade mein transfer, downgrade loss draft. */
 export function transferGradeQuality(db: DB, input: {
   date?: string; itemId: string; fromGradeId: string; toGradeId: string;
@@ -629,23 +584,25 @@ export function transferGradeQuality(db: DB, input: {
   if (stock.qty < input.qty)
     return { error: `${from.name} stock is insufficient: ${input.qty} required, ${stock.qty} available.` };
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
+  const unit = gradeUnitCost(db, item.id, from.id);
+  const toUnit = to.isRejection ? r2(secondValue(db, item.id, to.id, unit)) : r2(unit);
   const docNumber = nextNum(db, "QTR");
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: from.id, docNumber, type: "Grade Transfer",
     qtyIn: 0, qtyOut: input.qty, weightInKg: 0, weightOutKg: weightKg,
-    valueRate: from.valueRate || item.rate,
+    valueRate: r2(unit),
     note: `${docNumber} ${from.name} → ${to.name}: ${input.reason}`,
     createdBy: input.createdBy,
   });
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: to.id, docNumber, type: "Grade Transfer",
     qtyIn: input.qty, qtyOut: 0, weightInKg: weightKg, weightOutKg: 0,
-    valueRate: to.valueRate || item.rate,
+    valueRate: toUnit,
     note: `${docNumber} ${from.name} → ${to.name}: ${input.reason}`,
     createdBy: input.createdBy,
   });
-  const fromValue = r2(input.qty * (from.valueRate || item.rate || 0));
-  const toValue = r2(input.qty * (to.valueRate || item.rate || 0));
+  const fromValue = r2(input.qty * unit);
+  const toValue = r2(input.qty * toUnit);
   const loss = r2(fromValue - toValue);
   if (loss > 0) pushJournalDraft(db, date,
     `Grade downgrade ${docNumber}: ${item.name} ${from.code} → ${to.code} × ${input.qty} — ${input.reason}`,
@@ -676,7 +633,7 @@ export function transferGradeToScrap(db: DB, input: {
     return { error: "Enter the weight of one piece (kg) in the item master — scrap is calculated from kg." };
   const scrapRate = input.scrapRatePerKg ?? scrapItem.rate ?? 0;
   const scrapValue = r2(scrapKg * scrapRate);
-  const gradeValue = r2(input.qty * (grade.valueRate || item.rate || 0));
+  const unit = gradeUnitCost(db, item.id, grade.id), gradeValue = r2(input.qty * unit);
   const docNumber = nextNum(db, "SCR");
   pushLedger(db, date, item.id, docNumber, "Scrap Transfer", 0, input.qty,
     `${grade.name} moved to scrap — ${input.reason}`, grade.id);
@@ -685,7 +642,7 @@ export function transferGradeToScrap(db: DB, input: {
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: grade.id, docNumber, type: "Scrap Transfer",
     qtyIn: 0, qtyOut: input.qty, weightInKg: 0, weightOutKg: scrapKg,
-    valueRate: grade.valueRate || item.rate,
+    valueRate: r2(unit),
     note: `${docNumber} scrap transfer — ${input.reason}`,
     createdBy: input.createdBy,
   });
@@ -714,6 +671,8 @@ export function transferGradeToScrap(db: DB, input: {
 export function correctBillGrade(db: DB, input: {
   date?: string; dispatchId: string; itemId: string;
   fromGradeId: string; toGradeId: string; qty: number;
+  /** Sahi grade ka rate. Khaali = is customer ka tay rate. */
+  rate?: number;
   reason: string; correctedBy: string;
 }): { correction: BillCorrection } | { error: string } {
   ensureGrades(db); ensureChart(db);
@@ -741,7 +700,9 @@ export function correctBillGrade(db: DB, input: {
   const billedLine = dispatch.invoice?.lines.find((l) =>
     l.itemId === item.id && (l.gradeId ?? "") === (line.gradeId ?? ""));
   const oldRate = line.rate ?? billedLine?.rate ?? from.saleRate ?? item.rate;
-  const newRate = to.saleRate > 0 ? to.saleRate : oldRate;
+  const newRate = input.rate ?? agreedRate(db, dispatch.customerId, item.id, to.id);
+  if (!(newRate > 0)) return { error: `Enter the correct rate for ${to.name}.` };
+  const fromUnit = r2(gradeUnitCost(db, item.id, from.id)), toUnit = r2(gradeUnitCost(db, item.id, to.id));
   const valueDifference = r2(input.qty * (newRate - oldRate));
   const number = nextNum(db, "BCOR");
   const weightKg = r3(input.qty * (item.weightPerPieceKg ?? 0));
@@ -760,14 +721,14 @@ export function correctBillGrade(db: DB, input: {
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: from.id, docNumber: number,
     type: "Bill Correction", qtyIn: input.qty, qtyOut: 0,
-    weightInKg: weightKg, weightOutKg: 0, valueRate: from.valueRate || oldRate,
+    weightInKg: weightKg, weightOutKg: 0, valueRate: fromUnit,
     note: `${number} bill correction ${dispatch.number}: ${from.code} was deducted by mistake, restored — ${input.reason}`,
     createdBy: input.correctedBy,
   });
   pushGradeEntry(db, {
     date, itemId: item.id, gradeId: to.id, docNumber: number,
     type: "Bill Correction", qtyIn: 0, qtyOut: input.qty,
-    weightInKg: 0, weightOutKg: weightKg, valueRate: to.valueRate || newRate,
+    weightInKg: 0, weightOutKg: weightKg, valueRate: toUnit,
     note: `${number} bill correction ${dispatch.number}: actual goods were ${to.code} grade — ${input.reason}`,
     createdBy: input.correctedBy,
   });
@@ -781,7 +742,8 @@ export function correctBillGrade(db: DB, input: {
     const gstRate = line.gstRate ?? item.gstRate ?? 18;
     const g = gstSplit(Math.abs(valueDifference), gstRate,
       dispatchBill(db, dispatch).invoice.interState);
-    const salesAcc = to.isRejection ? "4005" : "4001";
+    // Jis khaate mein bikri chadhi thi usi mein sudhaar.
+    const salesAcc = from.isRejection ? "4005" : "4001";
     const lines: VoucherLine[] = [];
     if (valueDifference > 0) {
       // Sahi grade mehenga tha — party se aur lena hai.
@@ -801,9 +763,16 @@ export function correctBillGrade(db: DB, input: {
     if (roundOff !== 0) lines.push((valueDifference > 0) === (roundOff > 0)
       ? L(accId(db, "6008"), 0, Math.abs(roundOff), "Round off")
       : L(accId(db, "6008"), Math.abs(roundOff), 0, "Round off"));
-    journal = pushJournalDraft(db, date,
-      `Bill correction ${number} (${dispatch.number}): ${item.name} ${from.name} → ${to.name} × ${input.qty}, rate ₹${oldRate} → ₹${newRate} — ${input.reason}`,
-      lines, "BillCorrection", number) ?? undefined;
+    // Bill ja chuka hai: kam lena ho to credit note, zyada lena ho to debit note, purane bill ke number ke saath.
+    const type = valueDifference < 0 ? "Credit Note" as const : "Debit Note" as const;
+    const note: Voucher = {
+      id: "vch-" + uid(), number: nextVoucherNumber(db, type), type, date, partyAccountId: party?.id,
+      narration: `Against invoice ${dispatch.invoiceNumber ?? dispatch.number}${dispatch.invoicedDate ? ` dated ${fmtDate(dispatch.invoicedDate)}` : ""}: ${item.name}, ${input.qty} pieces were ${to.name}, billed as ${from.name}. Rate ₹${r2(oldRate)} to ₹${r2(newRate)}. ${input.reason}`,
+      lines, status: "Draft", source: "BillCorrection", sourceId: number,
+    };
+    const wrong = validateVoucher(db, note);
+    if (wrong) return { error: wrong };
+    db.vouchers.unshift(note); journal = note;
   }
   const correction: BillCorrection = {
     id: "bcor-" + uid(), number, date, dispatchId: dispatch.id,
